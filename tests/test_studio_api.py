@@ -27,12 +27,23 @@ def studio_env(tmp_path, monkeypatch):
     """Isolate scenario storage and outputs, and clear the in-memory caches."""
     scenarios = tmp_path / "scenarios"
     scenarios.mkdir()
-    monkeypatch.setenv("LONDONTAG_SCENARIOS", str(scenarios))
+    monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
+    monkeypatch.delenv("LONDONTAG_SCENARIOS", raising=False)
     monkeypatch.setattr(web, "PROJECT_ROOT", tmp_path)
     web._CACHE.clear()
     web._SUMMARY_CACHE.clear()
     web._SUGGEST_CACHE.clear()
     return tmp_path
+
+
+def test_legacy_londontag_scenarios_env_still_resolves(tmp_path, monkeypatch):
+    """The pre-rename LONDONTAG_SCENARIOS variable keeps working."""
+    from imperialtag.config import scenarios_dir
+
+    legacy = tmp_path / "legacy-scenarios"
+    monkeypatch.delenv("IMPERIALTAG_SCENARIOS", raising=False)
+    monkeypatch.setenv("LONDONTAG_SCENARIOS", str(legacy))
+    assert scenarios_dir() == legacy
 
 
 def _payload(toy_scenario, slug, name="Studio Toy"):
@@ -116,10 +127,20 @@ def test_suggest_returns_naptan_and_boundary_zones(server, studio_env):
     r = requests.get(server + "/api/suggest", params={"lon": -0.12, "lat": 51.5}, timeout=120)
     assert r.status_code == 200
     body = r.json()
+    for key in ("msoa", "lsoa", "naptan"):
+        assert key in body
     assert body["naptan"]["name"]
     assert body["msoa"]["name"]
     assert body["lsoa"]["name"]
     assert body["naptan"]["distance_m"] >= 0
+
+
+def test_suggest_uk_place_query_without_coordinates(server, studio_env):
+    r = requests.get(server + "/api/suggest", params={"q": "Manchester"}, timeout=120)
+    assert r.status_code == 200
+    body = r.json()
+    assert "Manchester" in body["name"]
+    assert body["lon"] is not None and body["lat"] is not None
 
 def test_create_rejects_negative_interchange_penalty(server, studio_env, toy_scenario):
     payload = _payload(toy_scenario, "studio-bad-penalty")
@@ -169,3 +190,36 @@ def test_routes_reject_path_traversal(server, studio_env):
     r = requests.get(server + "/api/suggest", timeout=30,
                      params={"lon": -0.12, "lat": 51.5, "scenario": "../wlo"})
     assert r.status_code == 404
+
+
+UK_CITY_COORDS = [
+    ("Manchester", -2.2426, 53.4808),
+    ("Leeds", -1.5497, 53.8008),
+    ("Birmingham", -1.8904, 52.4862),
+]
+
+
+def test_create_runs_uk_creator_scenario(server, studio_env, toy_scenario):
+    """A creator-saved scenario with real UK city coordinates runs end to end."""
+    payload = _payload(toy_scenario, "studio-uk-toy", name="UK Toy Network")
+    zones = [dict(zone) for zone in payload["zones"]]
+    for i, zone in enumerate(zones):
+        borough, lon, lat = UK_CITY_COORDS[i % len(UK_CITY_COORDS)]
+        zone.update(lon=lon + 0.005 * i, lat=lat + 0.002 * i, borough=borough)
+    zone_of = {zone["id"]: zone for zone in zones}
+    stations = [dict(station) for station in payload["stations"]]
+    for station in stations:
+        station.update(lon=zone_of[station["zone"]]["lon"],
+                       lat=zone_of[station["zone"]]["lat"])
+    payload["zones"], payload["stations"] = zones, stations
+
+    r = requests.post(server + "/api/scenarios", timeout=300, json=payload)
+    assert r.status_code == 201, r.text
+    state = r.json()
+    assert state["schema"] == "imperialtag.state/1"
+    assert state["scenario"]["slug"] == "studio-uk-toy"
+    out = studio_env / "outputs" / "studio-uk-toy"
+    files = [p.name for p in out.iterdir() if p.is_file()]
+    assert len(files) == 20, files
+    saved = json.loads((studio_env / "scenarios" / "studio-uk-toy.json").read_text(encoding="utf-8"))
+    assert {zone["borough"] for zone in saved["zones"]} == {"Manchester", "Leeds", "Birmingham"}

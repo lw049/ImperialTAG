@@ -10,12 +10,20 @@ detour assumption for a fine-grained grid.
 from __future__ import annotations
 
 import heapq
+import itertools
 import math
 from dataclasses import dataclass, field
 from typing import Iterable
 
 WALK_THRESHOLDS_M = (400, 800)
 DETOUR_FACTOR = 1.3
+_METRES_PER_DEGREE = 111320.0
+
+
+def _ring_margin_m(ring: int, lat: float) -> float:
+    """Conservative metres guaranteed covered by rings 0..ring around a cell."""
+    per_deg = _METRES_PER_DEGREE * min(1.0, max(0.01, math.cos(math.radians(lat))))
+    return ring * per_deg
 
 
 def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
@@ -217,3 +225,84 @@ def stop_access_scores(station_ids: Iterable[str], services: list[dict], network
                 score += f * math.exp(-d / decay_m)
         access[zid] = score
     return access
+
+
+class NearestIndex:
+    """Grid-bucket nearest-neighbour index over lon/lat points.
+
+    Points are bucketed into integer degree cells, so a query only scans the
+    cells around it (expanding a ring at a time until one holds a hit) instead
+    of every point.  ``items`` are the original dicts or ``(id, lon, lat)``
+    tuples; ``nearest`` returns the item plus its great-circle distance.
+    """
+
+    def __init__(self, items: Iterable):
+        self._cells: dict[tuple[int, int], list[tuple[float, float, object]]] = {}
+        self._items: list = []
+        for item in items:
+            if isinstance(item, dict):
+                lon, lat = float(item["lon"]), float(item["lat"])
+            else:
+                _, lon, lat = item[0], float(item[1]), float(item[2])
+            self._items.append(item)
+            cell = (math.floor(lon), math.floor(lat))
+            self._cells.setdefault(cell, []).append((lon, lat, item))
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def _rings(self, lon: float, lat: float):
+        """Yield (ring, candidates) with every cell of the ring already scanned."""
+        cx, cy = math.floor(lon), math.floor(lat)
+        seen: set[tuple[int, int]] = set()
+        ring = 0
+        while seen or ring == 0:
+            candidates = []
+            for dx in range(-ring, ring + 1):
+                for dy in range(-ring, ring + 1):
+                    if max(abs(dx), abs(dy)) != ring:
+                        continue
+                    cell = (cx + dx, cy + dy)
+                    if cell in seen or cell not in self._cells:
+                        continue
+                    candidates.extend(self._cells[cell])
+            seen.update((cx + dx, cy + dy) for dx in range(-ring, ring + 1)
+                        for dy in range(-ring, ring + 1) if max(abs(dx), abs(dy)) == ring)
+            yield ring, candidates
+            if ring > 180:
+                return
+            ring += 1
+
+    def nearest(self, lon: float, lat: float):
+        """(item, distance_m) of the closest point, or (None, inf) when empty."""
+        best = None
+        best_d = math.inf
+        for ring, candidates in self._rings(lon, lat):
+            for plon, plat, item in candidates:
+                d = haversine_m(lon, lat, plon, plat)
+                if d < best_d:
+                    best, best_d = item, d
+            # One more ring guarantees correctness: a closer point can only sit
+            # within the current best distance, whose cells have been scanned.
+            margin_m = _ring_margin_m(ring, lat)
+            if best is not None and best_d <= margin_m:
+                break
+        return best, best_d
+
+    def nearest_k(self, lon: float, lat: float, k: int = 5) -> list[tuple[object, float]]:
+        """The k closest (item, distance_m) pairs, nearest first."""
+        heap: list[tuple[float, int, object]] = []
+        counter = 0
+        for ring, candidates in self._rings(lon, lat):
+            for plon, plat, item in candidates:
+                counter += 1
+                d = haversine_m(lon, lat, plon, plat)
+                heapq.heappush(heap, (-d, counter, item))
+                if len(heap) > k:
+                    heapq.heappop(heap)
+            if len(heap) == k:
+                # Same margin argument as nearest(): one extra ring is enough.
+                if -heap[0][0] <= _ring_margin_m(ring, lat):
+                    break
+        return [(item, -neg) for neg, _, item in sorted(heap, reverse=True)]
+

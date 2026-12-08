@@ -58,7 +58,14 @@
     evalTimer: null,
     tab: 'overview',
     view: 'appraisal',
-    map: { x: 0, y: 0, k: 1, colourZones: true, selected: null, basemap: 'osm', projection: null },
+    map: {
+      colourZones: true,
+      selected: null,
+      basemap: 'osm',
+      layers: { zones: true, corridors: true, stations: true },
+      view: null,
+      highlight: null,
+    },
     studio: defaultStudio(),
   };
 
@@ -273,7 +280,7 @@
     state.loading = true;
     state.error = null;
     state.evalError = null;
-    state.map = { ...state.map, x: 0, y: 0, k: 1, selected: null };
+    state.map = { ...state.map, selected: null, highlight: null, view: null };
     renderAll();
     try {
       const data = await getJSON(`/api/scenario/${encodeURIComponent(slug)}`);
@@ -414,7 +421,10 @@
       renderAll();
     });
 
-    window.addEventListener('resize', positionStationTooltip);
+    window.addEventListener('resize', () => {
+      positionStationTooltip();
+      if (mapInstance) mapInstance.invalidateSize();
+    });
   }
 
   function activateTab(name, options = {}) {
@@ -432,7 +442,16 @@
     $$('.tab-panel').forEach((panel) => {
       panel.hidden = panel.id !== `panel-${name}`;
     });
-    if (name === 'map') positionStationTooltip();
+    if (name === 'map') {
+      positionStationTooltip();
+      setTimeout(() => {
+        if (!mapInstance) return;
+        mapInstance.invalidateSize();
+        if (!state.map.view && mapLayers?.bounds?.isValid()) {
+          mapInstance.fitBounds(mapLayers.bounds.pad(0.08), { maxZoom: 14 });
+        }
+      }, 0);
+    }
   }
 
   function closeStudio() {
@@ -856,197 +875,126 @@
   }
 
   /* ---------------------------------------------------------------------- *
-   * Web Mercator XYZ basemap (offline tiles served by /tiles/{z}/{x}/{y}.png)
+   * Leaflet map over offline XYZ tiles (served by /tiles/{z}/{x}/{y}.png)
    * ---------------------------------------------------------------------- */
-  function tileFraction(lon, lat, zoom) {
-    const n = 2 ** zoom;
-    const latRad = Math.max(-85.05112878, Math.min(85.05112878, lat)) * (Math.PI / 180);
-    return {
-      x: ((lon + 180) / 360) * n,
-      y: ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n,
+  const L = window.L;
+
+  // High-contrast network palette; Imperial blue stays for UI chrome only.
+  const MAP_PALETTE = {
+    existing: { colour: '#64748B', weight: 2.5, label: 'Baseline service' },
+    proposed: { colour: '#D9480F', weight: 5, label: 'Proposed new service' },
+    upgraded: { colour: '#0F766E', weight: 4.5, label: 'Upgraded service' },
+    bypassed: { colour: '#B91C1C', label: 'Bypassed station' },
+  };
+
+  const SERVICE_CLASSES = [
+    ['existing', 'Existing'],
+    ['proposed', 'Proposed New'],
+    ['upgraded', 'Upgraded'],
+    ['bypassed', 'Bypassed'],
+  ];
+  const SERVICE_CLASS_LABELS = Object.fromEntries(SERVICE_CLASSES);
+
+  let mapInstance = null;
+  let mapLayers = null;
+
+  function serviceClass(service) {
+    if (!service) return 'existing';
+    if (service.in_scheme === false) return 'bypassed';
+    if (service.in_base === true && service.policy_target === true) return 'upgraded';
+    if (service.in_base !== true) return 'proposed';
+    return 'existing';
+  }
+
+  function osmLayer() {
+    return L.tileLayer('/tiles/{z}/{x}/{y}.png', {
+      className: 'basemap-layer',
+      minZoom: 9,
+      maxZoom: 19,
+      maxNativeZoom: 14,
+    });
+  }
+
+  function schematicLayer() {
+    const layer = L.gridLayer({ className: 'basemap-layer basemap-layer--schematic', minZoom: 9, maxZoom: 19 });
+    layer.createTile = function createTile() {
+      const size = this.getTileSize();
+      const tile = document.createElement('canvas');
+      tile.width = size.x;
+      tile.height = size.y;
+      const context = tile.getContext('2d');
+      context.fillStyle = '#F5F5F5';
+      context.fillRect(0, 0, size.x, size.y);
+      context.strokeStyle = 'rgba(112, 128, 144, 0.3)';
+      context.lineWidth = 1;
+      context.strokeRect(0.5, 0.5, size.x - 1, size.y - 1);
+      return tile;
     };
+    return layer;
   }
 
-  function tileBounds(zoom, x, y) {
-    const n = 2 ** zoom;
-    const lonMin = (x / n) * 360 - 180;
-    const lonMax = ((x + 1) / n) * 360 - 180;
-    const latMax = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
-    const latMin = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
-    return [lonMin, latMin, lonMax, latMax];
-  }
-
-  function tileRange(bounds, zoom) {
-    const n = 2 ** zoom;
-    const topLeft = tileFraction(bounds.minLon, bounds.maxLat, zoom);
-    const bottomRight = tileFraction(bounds.maxLon, bounds.minLat, zoom);
-    return {
-      x0: Math.max(0, Math.floor(topLeft.x)),
-      x1: Math.min(n - 1, Math.floor(bottomRight.x)),
-      y0: Math.max(0, Math.floor(topLeft.y)),
-      y1: Math.min(n - 1, Math.floor(bottomRight.y)),
-    };
-  }
-
-  function chooseBasemapZoom(bounds, maxTiles = 36) {
-    for (let zoom = 14; zoom >= 10; zoom -= 1) {
-      const range = tileRange(bounds, zoom);
-      if ((range.x1 - range.x0 + 1) * (range.y1 - range.y0 + 1) <= maxTiles) return zoom;
+  function setBasemap(value) {
+    if (!value || state.map.basemap === value) return;
+    state.map.basemap = value;
+    if (mapInstance && mapLayers) {
+      mapInstance.removeLayer(mapLayers.tiles);
+      mapLayers.tiles = value === 'schematic' ? schematicLayer() : osmLayer();
+      mapLayers.tiles.addTo(mapInstance);
     }
-    return 10;
+    $$('[data-basemap]').forEach((button) => button.setAttribute('aria-pressed', String(button.getAttribute('data-basemap') === value)));
+    const attribution = $('.map-attribution');
+    if (attribution) attribution.hidden = value !== 'osm';
   }
 
-  function basemapMarkup(project, bounds, zoom) {
-    const range = tileRange(bounds, zoom);
-    const tiles = [];
-    for (let x = range.x0; x <= range.x1; x += 1) {
-      for (let y = range.y0; y <= range.y1; y += 1) {
-        const [lonMin, latMin, lonMax, latMax] = tileBounds(zoom, x, y);
-        const topLeft = project(lonMin, latMax);
-        const bottomRight = project(lonMax, latMin);
-        const width = bottomRight.x - topLeft.x;
-        const height = bottomRight.y - topLeft.y;
-        if (width <= 0 || height <= 0) continue;
-        tiles.push(`<image class="basemap-tile" href="/tiles/${zoom}/${x}/${y}.png" x="${topLeft.x.toFixed(2)}" y="${topLeft.y.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" preserveAspectRatio="none"/>`);
-      }
-    }
-    return tiles.join('');
+  function updateMapZoomLabel() {
+    const level = $('#map-zoom-level');
+    if (level) level.textContent = mapInstance ? `z${mapInstance.getZoom()}` : '';
   }
 
   function renderMapTab() {
     const element = $('#panel-map');
-    if (!element || gatePanel(element, 'map')) return;
+    if (!element) return;
+    // The Leaflet instance is rebuilt whenever the tab re-renders; the view is kept in state.
+    if (mapInstance) {
+      mapInstance.remove();
+      mapInstance = null;
+    }
+    mapLayers = null;
+    if (gatePanel(element, 'map')) return;
     const authoring = authoringActive();
-    const map = authoring ? workingMapData() : (state.result.map || {});
-    const zones = (Array.isArray(map.zones) ? map.zones : []).filter((zone) => toNum(zone.lon) !== null && toNum(zone.lat) !== null);
-    const stations = (Array.isArray(map.stations) ? map.stations : []).filter((station) => toNum(station.lon) !== null && toNum(station.lat) !== null);
-    const corridors = Array.isArray(map.corridors) ? map.corridors : [];
+    const mapData = authoring ? workingMapData() : (state.result.map || {});
+    const zones = (Array.isArray(mapData.zones) ? mapData.zones : []).filter((zone) => toNum(zone.lon) !== null && toNum(zone.lat) !== null);
+    const stations = (Array.isArray(mapData.stations) ? mapData.stations : []).filter((station) => toNum(station.lon) !== null && toNum(station.lat) !== null);
+    const corridors = Array.isArray(mapData.corridors) ? mapData.corridors : [];
 
     if (!zones.length && !stations.length) {
       element.innerHTML = `<div class="card">${stateBlock('empty', 'No map data', 'This scenario does not include zone or station coordinates.')}</div>`;
       return;
     }
 
-    const W = 1000;
-    const H = 600;
-    const PAD = 64;
-    const points = [...zones, ...stations];
-    const lons = points.map((point) => Number(point.lon));
-    const lats = points.map((point) => Number(point.lat));
-    let minLon = Math.min(...lons);
-    let maxLon = Math.max(...lons);
-    let minLat = Math.min(...lats);
-    let maxLat = Math.max(...lats);
-    if (minLon === maxLon) { minLon -= 0.01; maxLon += 0.01; }
-    if (minLat === maxLat) { minLat -= 0.01; maxLat += 0.01; }
-    // Web Mercator projection: matches the XYZ basemap tiles exactly.
-    const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2));
-    const mercMin = merc(minLat);
-    const mercMax = merc(maxLat);
-    const spanX = maxLon - minLon;
-    const spanY = Math.max(mercMax - mercMin, 1e-9);
-    const scale = Math.min((W - 2 * PAD) / spanX, (H - 2 * PAD) / spanY);
-    const offsetX = (W - spanX * scale) / 2;
-    const offsetY = (H - spanY * scale) / 2;
-    const project = (lon, lat) => ({
-      x: offsetX + (lon - minLon) * scale,
-      y: offsetY + (mercMax - merc(lat)) * scale,
-    });
-    const bounds = { minLon, minLat, maxLon, maxLat };
-    state.map.projection = { minLon, maxLat, scale, offsetX, offsetY, mercMax };
-
-    const lookups = new Map();
-    stations.forEach((station) => lookups.set(String(station.id), station));
-    zones.forEach((zone) => lookups.set(String(zone.id), zone));
-
     const maxPopulation = Math.max(1, ...zones.map((zone) => toNum(zone.population) ?? 0));
-    const deltaValues = zones.map((zone) => toNum(zone.delta_access_pct)).filter((value) => value !== null);
-    const classes = accessClasses(deltaValues);
+    const classes = accessClasses(zones.map((zone) => toNum(zone.delta_access_pct)).filter((value) => value !== null));
 
-    const graticule = [];
-    for (let index = 1; index < 4; index += 1) {
-      const lon = minLon + ((maxLon - minLon) * index) / 4;
-      const a = project(lon, minLat);
-      const b = project(lon, maxLat);
-      graticule.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#708090" stroke-opacity="0.12" stroke-dasharray="2 5"/>`);
-    }
-    for (let index = 1; index < 3; index += 1) {
-      const lat = minLat + ((maxLat - minLat) * index) / 3;
-      const a = project(minLon, lat);
-      const b = project(maxLon, lat);
-      graticule.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#708090" stroke-opacity="0.12" stroke-dasharray="2 5"/>`);
-    }
-
-    const shockMode = authoring && state.studio.authoring.mode === 'shock';
-    const zoneMarkup = zones.map((zone) => {
-      const point = project(Number(zone.lon), Number(zone.lat));
-      const population = toNum(zone.population) ?? 0;
-      const radius = 6 + Math.sqrt(population / maxPopulation) * 22;
-      const delta = toNum(zone.delta_access_pct);
-      const klass = classFor(delta, classes);
-      const accessFill = klass ? klass.colour : '#FFFFFF';
-      const fill = state.map.colourZones ? accessFill : '#FFFFFF';
-      const description = `${zone.name || zone.id}: population ${fmtNum(population, 0)}, accessibility change ${fmtSignedPct(delta)}`;
-      const authoringAttrs = shockMode
-        ? ` tabindex="0" role="button" aria-label="${escAttr(`${zone.name || zone.id}: assign zonal shock`)}"`
-        : '';
-      return `<circle class="zone-bubble${authoring ? ' is-authoring' : ''}" data-zone-id="${escAttr(zone.id)}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="${radius.toFixed(1)}" fill="${fill}" data-access-fill="${accessFill}" data-neutral-fill="#FFFFFF" stroke="#708090" stroke-opacity="0.55" stroke-width="1" opacity="0.9"${authoringAttrs}><title>${esc(description)}</title></circle>`;
-    }).join('');
-
-    const corridorMarkup = corridors.map((corridor) => {
-      const pathPoints = (Array.isArray(corridor.path) ? corridor.path : [])
-        .map((id) => lookups.get(String(typeof id === 'object' && id ? id.id : id)))
-        .filter(Boolean)
-        .map((point) => project(Number(point.lon), Number(point.lat)));
-      if (pathPoints.length < 2) return '';
-      const style = corridorStyle(corridor.mode);
-      const d = pathPoints.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
-      const baseOnly = corridor.in_scheme === false;
-      return `<path d="${d}" fill="none" stroke="${style.colour}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="${baseOnly ? 0.55 : 0.92}"${baseOnly ? ' stroke-dasharray="7 6"' : ''}><title>${esc(corridor.service || style.label)} (${esc(style.label)})</title></path>`;
-    }).join('');
-
-    const stationMarkup = stations.map((station) => {
-      const point = project(Number(station.lon), Number(station.lat));
-      const modes = Array.isArray(station.modes) ? station.modes : station.modes ? [station.modes] : [];
-      const style = modes.length ? corridorStyle(modes[0]) : { colour: '#708090', label: 'Station' };
-      const interchange = modes.length > 1 || Boolean(station.interchange);
-      const bypassed = Boolean(station.bypassed);
-      const network = station.base && station.scheme
-        ? 'Served in base and scheme'
-        : station.base ? 'Base network only' : station.scheme ? 'Scheme network only' : 'Not served';
-      const selected = String(station.id) === String(state.map.selected) ? ' is-selected' : '';
-      const label = `${station.name || station.id}, ${modes.length ? modes.join(', ') : 'station'}, ${network}${bypassed ? ', bypassed in the scheme case' : ''}`;
-      const dot = interchange
-        ? `<circle class="station-dot${selected}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5.5" fill="#000080" stroke="#FFFFFF" stroke-width="1.5"/>`
-        : `<circle class="station-dot${selected}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="4.5" fill="#FFFFFF" stroke="${style.colour}" stroke-width="2.5"/>`;
-      return `<g class="station${bypassed ? ' is-bypassed' : ''}" data-station-id="${escAttr(station.id)}" data-bypassed="${bypassed}" tabindex="0" role="button" aria-label="${escAttr(label)}">
-        ${dot}
-        <circle class="station-hit" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="13" fill="transparent"/>
-        <title>${esc(label)}</title>
-      </g>`;
-    }).join('');
-
-    const basemapZoom = chooseBasemapZoom(bounds);
-    const basemapTiles = state.map.basemap === 'osm' ? basemapMarkup(project, bounds, basemapZoom) : '';
-    const basemapLabel = state.map.basemap === 'osm'
-      ? `OpenStreetMap basemap at zoom ${basemapZoom}`
-      : 'Schematic grid basemap';
-
-    const presentKeys = new Set(corridors.map((corridor) => corridorStyle(corridor.mode).key));    const extraLegend = [];
+    const presentKeys = new Set(corridors.map((corridor) => corridorStyle(corridor.mode).key));
+    const extraLegend = [];
     corridors.forEach((corridor) => {
       const style = corridorStyle(corridor.mode);
       if (!CORRIDOR_LEGEND.some((entry) => entry.key === style.key) && !extraLegend.some((entry) => entry.key === style.key)) {
         extraLegend.push({ key: style.key, label: style.label, colour: style.colour });
       }
     });
-    const legendEntries = [...CORRIDOR_LEGEND, ...extraLegend];
-    const legendMarkup = legendEntries.map((entry) => {
+    const modeLegendMarkup = [...CORRIDOR_LEGEND, ...extraLegend].map((entry) => {
       const absent = !presentKeys.has(entry.key);
       return `<li${absent ? ' class="is-absent"' : ''}><span class="legend-swatch" style="background:${entry.colour}"></span>${esc(entry.label)}${absent ? '<span class="sr-only"> (not in this scenario)</span>' : ''}</li>`;
     }).join('');
     const zoneLegendMarkup = classes.map((klass) => `<div class="zone-legend-row"><i style="background:${klass.colour}"></i>${esc(klass.label)}</div>`).join('');
+    const classLegendMarkup = SERVICE_CLASSES.map(([key, label]) => {
+      if (key === 'bypassed') return `<li><span class="legend-x" aria-hidden="true">×</span>${esc(label)} station</li>`;
+      const palette = MAP_PALETTE[key];
+      return `<li><span class="legend-line" style="border-top-color:${palette.colour};border-top-width:${palette.weight}px"></span>${esc(label)}</li>`;
+    }).join('');
 
-    const description = `Map of ${zones.length} zones, ${stations.length} stations and ${corridors.length} corridors over ${basemapLabel}. Rail corridors are Imperial Blue, bus corridors magenta and stopping bus corridors teal. Zoom with the buttons or the mouse wheel, drag to pan, switch the basemap between OSM and schematic, and select a station for details.`;
+    const description = `Map of ${zones.length} zones, ${stations.length} stations and ${corridors.length} corridors over the local basemap. Baseline services are slate, proposed new services vermilion, upgraded services teal, and bypassed stations carry a crimson X. Drag to pan, scroll to zoom, switch the basemap and select a station for details.`;
 
     const carPct = (value) => {
       const number = toNum(value);
@@ -1058,12 +1006,12 @@
       return `<tr><td>${esc(station.name || station.id)}</td><td>${esc(modes.join(', ') || '–')}</td><td>${station.base ? 'Yes' : 'No'}</td><td>${station.scheme ? 'Yes' : 'No'}</td></tr>`;
     }).join('');
     const zoneRows = zones.map((zone) => `<tr><td>${esc(zone.name || zone.id)}</td><td class="num">${fmtNum(zone.population, 0)}</td><td class="num">${esc(zone.imd_decile ?? '–')}</td><td class="num">${carPct(zone.car_ownership)}</td><td class="num">${fmtSignedPct(zone.delta_access_pct)}</td><td class="num">${fmtMoney(zone.benefit_m)}</td></tr>`).join('');
-    const corridorRows = corridors.map((corridor) => `<tr><td>${esc(corridor.service || corridor.id)}</td><td>${esc(corridorStyle(corridor.mode).label)}</td><td>${corridor.in_base ? 'Yes' : 'No'}</td><td>${corridor.in_scheme ? 'Yes' : 'No'}</td></tr>`).join('');
+    const corridorRows = corridors.map((corridor) => `<tr><td>${esc(corridor.service || corridor.id)}</td><td>${esc(corridorStyle(corridor.mode).label)}</td><td>${esc(SERVICE_CLASS_LABELS[serviceClass(corridor)] || '–')}</td><td>${corridor.in_base ? 'Yes' : 'No'}</td><td>${corridor.in_scheme ? 'Yes' : 'No'}</td></tr>`).join('');
     const networkTables = `<details class="chart-data">
       <summary>Data tables</summary>
       ${stationRows ? `<div class="table-wrap"><table class="data-table"><caption>Stations shown on the map.</caption><thead><tr><th scope="col">Station</th><th scope="col">Modes</th><th scope="col">In base</th><th scope="col">In scheme</th></tr></thead><tbody>${stationRows}</tbody></table></div>` : ''}
       ${zoneRows ? `<div class="table-wrap"><table class="data-table"><caption>Zones by population, deprivation, car ownership, accessibility change and annual benefit (£ million).</caption><thead><tr><th scope="col">Zone</th><th scope="col" class="num">Population</th><th scope="col" class="num">IMD decile</th><th scope="col" class="num">Car ownership</th><th scope="col" class="num">Access change</th><th scope="col" class="num">Benefit</th></tr></thead><tbody>${zoneRows}</tbody></table></div>` : ''}
-      ${corridorRows ? `<div class="table-wrap"><table class="data-table"><caption>Corridors shown on the map.</caption><thead><tr><th scope="col">Service</th><th scope="col">Mode</th><th scope="col">In base</th><th scope="col">In scheme</th></tr></thead><tbody>${corridorRows}</tbody></table></div>` : ''}
+      ${corridorRows ? `<div class="table-wrap"><table class="data-table"><caption>Corridors shown on the map.</caption><thead><tr><th scope="col">Service</th><th scope="col">Mode</th><th scope="col">Classification</th><th scope="col">In base</th><th scope="col">In scheme</th></tr></thead><tbody>${corridorRows}</tbody></table></div>` : ''}
     </details>`;
 
     element.innerHTML = `<div class="stack">
@@ -1081,7 +1029,7 @@
             <button type="button" class="icon-btn" data-map-action="zoom-in" aria-label="Zoom in">+</button>
             <button type="button" class="icon-btn" data-map-action="zoom-out" aria-label="Zoom out">−</button>
             <button type="button" class="icon-btn icon-btn--text" data-map-action="reset">Reset</button>
-            <span class="map-zoom" id="map-zoom-level">${Math.round(state.map.k * 100)}%</span>
+            <span class="map-zoom" id="map-zoom-level"></span>
           </div>
           <label class="toggle" for="zone-colour-toggle">
             <input type="checkbox" id="zone-colour-toggle"${state.map.colourZones ? ' checked' : ''}>
@@ -1093,155 +1041,243 @@
           </div>
         </div>
         <div class="map-wrap">
-          <svg id="map-svg" class="map-svg" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="map-svg-title map-svg-desc" preserveAspectRatio="xMidYMid meet">
-            <title id="map-svg-title">Corridor map for this scenario</title>
-            <desc id="map-svg-desc">${esc(description)}</desc>
-            <rect width="${W}" height="${H}" fill="#F5F5F5"/>
-            ${graticule.join('')}
-            <g id="map-viewport" transform="translate(${state.map.x.toFixed(2)} ${state.map.y.toFixed(2)}) scale(${state.map.k.toFixed(4)})">
-              <g class="basemap-layer" aria-hidden="true"${basemapTiles ? '' : ' hidden'}>${basemapTiles}</g>
-              ${zoneMarkup}
-              ${corridorMarkup}
-              ${stationMarkup}
-            </g>
-          </svg>
+          <div id="leaflet-map" class="map-canvas" role="region" aria-label="${escAttr(description)}"></div>
           <div class="map-legend" aria-label="Map legend">
-            <h3>Corridors</h3>
-            <ul>${legendMarkup}</ul>
+            <h3>Services</h3>
+            <ul>${classLegendMarkup}</ul>
+            <div class="legend-toggles">
+              <h3>Layers</h3>
+              <label class="toggle"><input type="checkbox" data-layer-toggle="zones"${state.map.layers.zones !== false ? ' checked' : ''}> Zones</label>
+              <label class="toggle"><input type="checkbox" data-layer-toggle="corridors"${state.map.layers.corridors !== false ? ' checked' : ''}> Corridors</label>
+              <label class="toggle"><input type="checkbox" data-layer-toggle="stations"${state.map.layers.stations !== false ? ' checked' : ''}> Stations</label>
+            </div>
+            <div class="legend-toggles">
+              <h3>Corridor modes</h3>
+              <ul>${modeLegendMarkup}</ul>
+            </div>
             <div class="zone-legend" id="zone-legend"${state.map.colourZones ? '' : ' hidden'}>
               <h3>Accessibility change</h3>
               ${zoneLegendMarkup || '<div class="zone-legend-row">No data</div>'}
             </div>
           </div>
           <div class="map-tooltip" id="station-tooltip" role="status" aria-live="polite" hidden></div>
-          ${state.map.basemap === 'osm' ? '<div class="map-attribution">© OpenStreetMap contributors</div>' : ''}
+          <div class="map-attribution"${state.map.basemap === 'osm' ? '' : ' hidden'}>© OpenStreetMap contributors</div>
         </div>
         <p class="map-hint">Drag to pan, scroll to zoom. Stations are reachable with Tab and open with Enter or Space.</p>
         ${networkTables}
       </section>
     </div>`;
 
-    bindMapInteractions();
+    mountMap(element, { zones, stations, corridors, classes, maxPopulation }, authoring);
+    bindMapControls(element);
     restoreStationTooltip();
   }
 
-  function bindMapInteractions() {
-    const svg = $('#map-svg');
-    const wrap = $('.map-wrap');
-    if (!svg || !wrap) return;
+  function mountMap(element, data, authoring) {
+    const host = $('#leaflet-map', element);
+    if (!host || !L) return;
+    const map = L.map(host, {
+      zoomControl: false,
+      attributionControl: false,
+      minZoom: 9,
+      maxZoom: 19,
+    });
+    mapInstance = map;
 
-    const clientToSvg = (clientX, clientY) => {
-      const matrix = svg.getScreenCTM();
-      if (!matrix) return { x: 0, y: 0 };
-      const point = svg.createSVGPoint();
-      point.x = clientX;
-      point.y = clientY;
-      return point.matrixTransform(matrix.inverse());
+    const points = [...data.zones, ...data.stations]
+      .map((point) => (toNum(point.lat) !== null && toNum(point.lon) !== null ? L.latLng(Number(point.lat), Number(point.lon)) : null))
+      .filter(Boolean);
+    const bounds = points.length ? L.latLngBounds(points) : null;
+
+    const view = state.map.view;
+    if (view && isNum(view.lat) && isNum(view.lng)) {
+      map.setView(L.latLng(view.lat, view.lng), isNum(view.zoom) ? view.zoom : 13);
+    } else if (bounds && bounds.isValid()) {
+      map.fitBounds(bounds.pad(0.08), { maxZoom: 14 });
+    } else {
+      map.setView(L.latLng(51.5072, -0.1276), 11);
+    }
+
+    const layers = {
+      tiles: state.map.basemap === 'schematic' ? schematicLayer() : osmLayer(),
+      groups: { zones: L.layerGroup(), corridors: L.layerGroup(), stations: L.layerGroup() },
+      zoneEntries: [],
+      corridorLayers: new Map(),
+      bounds,
     };
+    layers.tiles.addTo(map);
+    Object.entries(layers.groups).forEach(([key, group]) => {
+      if (state.map.layers[key] !== false) group.addTo(map);
+    });
+    mapLayers = layers;
 
-    let dragging = false;
-    let moved = false;
-    let lastX = 0;
-    let lastY = 0;
-    let startX = 0;
-    let startY = 0;
+    map.on('moveend zoomend', () => {
+      if (!host.offsetWidth || !host.offsetHeight) return;
+      const centre = map.getCenter();
+      state.map.view = { lat: centre.lat, lng: centre.lng, zoom: map.getZoom() };
+      updateMapZoomLabel();
+    });
+    map.on('move zoom', positionStationTooltip);
 
-    svg.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
-      dragging = true;
-      moved = false;
-      lastX = startX = event.clientX;
-      lastY = startY = event.clientY;
-      if (svg.setPointerCapture) {
-        try { svg.setPointerCapture(event.pointerId); } catch { /* pointer capture is best effort */ }
-      }
+    // Authoring: a plain map click places a stop (lon first for placeStation).
+    map.on('click', (event) => {
+      if (!authoringActive() || state.studio.authoring.mode !== 'station') return;
+      placeStation(event.latlng.lng, event.latlng.lat);
     });
 
-    svg.addEventListener('pointermove', (event) => {
-      if (!dragging) return;
-      if (Math.abs(event.clientX - startX) + Math.abs(event.clientY - startY) > 4) moved = true;
-      const from = clientToSvg(lastX, lastY);
-      const to = clientToSvg(event.clientX, event.clientY);
-      state.map.x += to.x - from.x;
-      state.map.y += to.y - from.y;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      applyMapTransform();
-    });
+    const lookups = new Map();
+    data.stations.forEach((station) => lookups.set(String(station.id), station));
+    data.zones.forEach((zone) => lookups.set(String(zone.id), zone));
 
-    const endDrag = () => { dragging = false; };
-    svg.addEventListener('pointerup', endDrag);
-    svg.addEventListener('pointercancel', endDrag);
-    svg.addEventListener('pointerleave', (event) => {
-      if (dragging && event.buttons === 0) endDrag();
-    });
-
-    svg.addEventListener('click', (event) => {
-      if (moved) return;
-      const station = event.target.closest?.('[data-station-id]');
-      const zone = event.target.closest?.('[data-zone-id]');
-      if (authoringActive()) {
-        const mode = state.studio.authoring.mode;
-        if (mode === 'station') {
-          if (station) {
-            state.studio.authoring.selectedStation = station.getAttribute('data-station-id');
-            renderAll();
-          } else {
-            const point = clientToSvg(event.clientX, event.clientY);
-            const geo = svgToLonLat({ x: (point.x - state.map.x) / state.map.k,
-                                     y: (point.y - state.map.y) / state.map.k });
-            if (geo) placeStation(geo.lon, geo.lat);
-          }
-        } else if (mode === 'link' && station) {
-          toggleLinkStop(station.getAttribute('data-station-id'));
-        } else if (mode === 'bypass' && station) {
-          toggleBypass(station.getAttribute('data-station-id'));
-        } else if (mode === 'shock' && zone) {
-          applyShock(zone.getAttribute('data-zone-id'));
+    // Zones: population-scaled bubbles, accessibility-change fill.
+    const shockMode = authoring && state.studio.authoring.mode === 'shock';
+    data.zones.forEach((zone) => {
+      const lat = toNum(zone.lat);
+      const lon = toNum(zone.lon);
+      if (lat === null || lon === null) return;
+      const population = toNum(zone.population) ?? 0;
+      const radius = 5 + Math.sqrt(population / data.maxPopulation) * 18;
+      const klass = classFor(toNum(zone.delta_access_pct), data.classes);
+      const accessFill = klass ? klass.colour : '#FFFFFF';
+      const marker = L.circleMarker(L.latLng(lat, lon), {
+        radius,
+        className: `zone-bubble${shockMode ? ' is-authoring' : ''}`,
+        color: '#708090',
+        weight: 1,
+        opacity: 0.55,
+        fillColor: state.map.colourZones ? accessFill : '#FFFFFF',
+        fillOpacity: 0.85,
+        bubblingMouseEvents: false,
+      });
+      marker.bindTooltip(esc(`${zone.name || zone.id}: population ${fmtNum(population, 0)}, accessibility change ${fmtSignedPct(zone.delta_access_pct)}`), { direction: 'top' });
+      marker.addTo(layers.groups.zones);
+      if (shockMode) {
+        marker.on('click', () => applyShock(zone.id));
+        const zoneElement = marker.getElement();
+        if (zoneElement) {
+          zoneElement.setAttribute('tabindex', '0');
+          zoneElement.setAttribute('role', 'button');
+          zoneElement.setAttribute('aria-label', `${zone.name || zone.id}: assign zonal shock`);
+          zoneElement.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            applyShock(zone.id);
+          });
         }
-        return;
       }
-      if (!station) return;
-      selectStation(station.getAttribute('data-station-id'));
+      layers.zoneEntries.push({ marker, accessFill });
     });
 
-    svg.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      const station = event.target.closest?.('[data-station-id]');
-      const zone = event.target.closest?.('[data-zone-id]');
-      if (!station && !zone) return;
-      event.preventDefault();
-      if (authoringActive()) {
-        const mode = state.studio.authoring.mode;
-        if (station && mode === 'link') toggleLinkStop(station.getAttribute('data-station-id'));
-        else if (station && mode === 'bypass') toggleBypass(station.getAttribute('data-station-id'));
-        else if (station && mode === 'station') {
-          state.studio.authoring.selectedStation = station.getAttribute('data-station-id');
-          renderAll();
-        } else if (zone && mode === 'shock') applyShock(zone.getAttribute('data-zone-id'));
-        return;
+    // Corridors: polylines through their stop sequences, classified by service state.
+    data.corridors.forEach((corridor) => {
+      const path = (Array.isArray(corridor.path) ? corridor.path : [])
+        .map((id) => lookups.get(String(typeof id === 'object' && id ? id.id : id)))
+        .filter((point) => point && toNum(point.lat) !== null && toNum(point.lon) !== null)
+        .map((point) => L.latLng(Number(point.lat), Number(point.lon)));
+      if (path.length < 2) return;
+      const klass = serviceClass(corridor);
+      const palette = MAP_PALETTE[klass === 'bypassed' ? 'existing' : klass] || MAP_PALETTE.existing;
+      const entries = [];
+      if (klass === 'proposed') {
+        const halo = L.polyline(path, { color: '#FFFFFF', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layers.groups.corridors);
+        entries.push({ layer: halo, weight: 9, opacity: 0.85 });
       }
-      if (station) selectStation(station.getAttribute('data-station-id'));
+      const line = L.polyline(path, {
+        color: palette.colour,
+        weight: palette.weight,
+        opacity: klass === 'bypassed' ? 0.55 : 0.92,
+        dashArray: klass === 'bypassed' ? '7 6' : null,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(layers.groups.corridors);
+      line.bindTooltip(esc(`${corridor.service || corridor.id} (${corridorStyle(corridor.mode).label})`), { sticky: true });
+      entries.push({ layer: line, weight: palette.weight, opacity: klass === 'bypassed' ? 0.55 : 0.92 });
+      layers.corridorLayers.set(String(corridor.id), entries);
     });
 
-    svg.addEventListener('wheel', (event) => {
-      event.preventDefault();
-      const point = clientToSvg(event.clientX, event.clientY);
-      const factor = Math.exp(-event.deltaY * 0.0015);
-      zoomAt(point, state.map.k * factor);
-    }, { passive: false });
+    // Stations: keyboard-reachable divIcon markers; bypassed stops carry a crimson X.
+    data.stations.forEach((station) => {
+      const lat = toNum(station.lat);
+      const lon = toNum(station.lon);
+      if (lat === null || lon === null) return;
+      const modes = Array.isArray(station.modes) ? station.modes : station.modes ? [station.modes] : [];
+      const style = modes.length ? corridorStyle(modes[0]) : { colour: '#708090', label: 'Station' };
+      const interchange = modes.length > 1 || Boolean(station.interchange);
+      const bypassed = Boolean(station.bypassed);
+      const selected = String(station.id) === String(state.map.selected);
+      const network = station.base && station.scheme
+        ? 'Served in base and scheme'
+        : station.base ? 'Base network only' : station.scheme ? 'Scheme network only' : 'Not served';
+      const label = `${station.name || station.id}, ${modes.length ? modes.join(', ') : 'station'}, ${network}${bypassed ? ', bypassed in the scheme case' : ''}`;
+      const dot = bypassed
+        ? `<span class="station-dot station-dot--bypassed${selected ? ' is-selected' : ''}"><span class="station-x" aria-hidden="true">×</span></span>`
+        : `<span class="station-dot${selected ? ' is-selected' : ''}" style="--station-colour:${interchange ? '#FFFFFF' : style.colour};--station-fill:${interchange ? '#000080' : '#FFFFFF'};--station-width:${interchange ? '2px' : '2.5px'}"></span>`;
+      const marker = L.marker(L.latLng(lat, lon), {
+        icon: L.divIcon({ className: 'station', html: dot, iconSize: [30, 30], iconAnchor: [15, 15] }),
+        keyboard: false,
+        bubblingMouseEvents: false,
+        title: label,
+      });
+      marker.addTo(layers.groups.stations);
+      const markerElement = marker.getElement();
+      if (markerElement) {
+        markerElement.setAttribute('data-station-id', station.id);
+        markerElement.setAttribute('data-bypassed', String(bypassed));
+        markerElement.setAttribute('tabindex', '0');
+        markerElement.setAttribute('role', 'button');
+        markerElement.setAttribute('aria-label', label);
+        markerElement.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          handleStationActivate(station.id);
+        });
+      }
+      marker.on('click', () => handleStationActivate(station.id));
+    });
 
-    $$('[data-map-action]').forEach((button) => {
+    applyCorridorHighlight();
+    updateMapZoomLabel();
+    // applyView() may unhide the panel after this mount, so size-check on the next frame.
+    requestAnimationFrame(() => {
+      if (mapInstance !== map) return;
+      map.invalidateSize();
+      if (!state.map.view && bounds && bounds.isValid()) map.fitBounds(bounds.pad(0.08), { maxZoom: 14 });
+    });
+  }
+
+  function handleStationActivate(stationId) {
+    if (authoringActive()) {
+      const mode = state.studio.authoring.mode;
+      if (mode === 'link') {
+        state.map.selected = String(stationId);
+        toggleLinkStop(stationId);
+        return;
+      }
+      if (mode === 'bypass') {
+        state.map.selected = String(stationId);
+        toggleBypass(stationId);
+        return;
+      }
+      if (mode === 'station') {
+        state.map.selected = String(stationId);
+        state.studio.authoring.selectedStation = stationId;
+        renderAll();
+        return;
+      }
+    }
+    selectStation(stationId);
+  }
+
+  function bindMapControls(element) {
+    $$('[data-map-action]', element).forEach((button) => {
       button.addEventListener('click', () => {
+        if (!mapInstance) return;
         const action = button.getAttribute('data-map-action');
-        const centre = { x: 500, y: 300 };
-        if (action === 'zoom-in') zoomAt(centre, state.map.k * 1.25);
-        else if (action === 'zoom-out') zoomAt(centre, state.map.k / 1.25);
+        if (action === 'zoom-in') mapInstance.zoomIn();
+        else if (action === 'zoom-out') mapInstance.zoomOut();
         else {
-          state.map.x = 0;
-          state.map.y = 0;
-          state.map.k = 1;
-          applyMapTransform();
+          state.map.view = null;
+          if (mapLayers?.bounds?.isValid()) mapInstance.fitBounds(mapLayers.bounds.pad(0.08), { maxZoom: 14 });
         }
       });
     });
@@ -1250,45 +1286,53 @@
     if (toggle) {
       toggle.addEventListener('change', () => {
         state.map.colourZones = toggle.checked;
-        $$('.zone-bubble').forEach((bubble) => {
-          bubble.setAttribute('fill', toggle.checked ? bubble.dataset.accessFill : bubble.dataset.neutralFill);
-        });
+        if (mapLayers) {
+          mapLayers.zoneEntries.forEach(({ marker, accessFill }) => {
+            marker.setStyle({ fillColor: toggle.checked ? accessFill : '#FFFFFF' });
+          });
+        }
         const legend = $('#zone-legend');
         if (legend) legend.hidden = !toggle.checked;
       });
     }
 
-    $$('[data-basemap]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const value = button.getAttribute('data-basemap');
-        if (!value || state.map.basemap === value) return;
-        state.map.basemap = value;
-        renderMapTab();
+    $$('[data-basemap]', element).forEach((button) => {
+      button.addEventListener('click', () => setBasemap(button.getAttribute('data-basemap')));
+    });
+
+    $$('[data-layer-toggle]', element).forEach((input) => {
+      input.addEventListener('change', () => {
+        const key = input.dataset.layerToggle;
+        state.map.layers[key] = input.checked;
+        if (!mapInstance || !mapLayers) return;
+        const group = mapLayers.groups[key];
+        if (!group) return;
+        if (input.checked) group.addTo(mapInstance);
+        else mapInstance.removeLayer(group);
       });
     });
 
-    wrap.addEventListener('click', (event) => {
-      if (event.target.closest?.('[data-tooltip-close]')) clearStation();
-    });
-  }
-
-  function zoomAt(point, nextK) {
-    const k = Math.max(0.4, Math.min(10, nextK));
-    const ratio = k / state.map.k;
-    state.map.x = point.x - (point.x - state.map.x) * ratio;
-    state.map.y = point.y - (point.y - state.map.y) * ratio;
-    state.map.k = k;
-    applyMapTransform();
-  }
-
-  function applyMapTransform() {
-    const viewport = $('#map-viewport');
-    if (viewport) {
-      viewport.setAttribute('transform', `translate(${state.map.x.toFixed(2)} ${state.map.y.toFixed(2)}) scale(${state.map.k.toFixed(4)})`);
+    const wrap = $('.map-wrap', element);
+    if (wrap) {
+      wrap.addEventListener('click', (event) => {
+        if (event.target.closest?.('[data-tooltip-close]')) clearStation();
+      });
     }
-    const level = $('#map-zoom-level');
-    if (level) level.textContent = `${Math.round(state.map.k * 100)}%`;
-    positionStationTooltip();
+  }
+
+  function applyCorridorHighlight() {
+    if (!mapLayers) return;
+    mapLayers.corridorLayers.forEach((entries, id) => {
+      const highlighted = state.map.highlight !== null && String(id) === String(state.map.highlight);
+      const dimmed = state.map.highlight !== null && !highlighted;
+      entries.forEach((entry) => {
+        entry.layer.setStyle({
+          weight: highlighted ? entry.weight + 3 : entry.weight,
+          opacity: dimmed ? 0.25 : entry.opacity,
+        });
+        if (highlighted) entry.layer.bringToFront();
+      });
+    });
   }
 
   function stationById(id) {
@@ -1311,11 +1355,13 @@
     if (!station) return;
     updateStationSelection();
     showStationTooltip(station);
+    updateServiceStationHighlight();
   }
 
   function clearStation() {
     state.map.selected = null;
     updateStationSelection();
+    updateServiceStationHighlight();
     const tooltip = $('#station-tooltip');
     if (tooltip) {
       tooltip.hidden = true;
@@ -1365,22 +1411,26 @@
   function positionStationTooltip() {
     const wrap = $('.map-wrap');
     const tooltip = $('#station-tooltip');
-    if (!wrap || !tooltip || tooltip.hidden || !state.map.selected) return;
+    if (!wrap || !tooltip || tooltip.hidden || !state.map.selected || !mapInstance) return;
     if (!wrap.offsetWidth || !wrap.offsetHeight) return;
-    const dot = wrap.querySelector(`[data-station-id="${cssEscape(state.map.selected)}"]`);
-    if (!dot) return;
-    const wrapRect = wrap.getBoundingClientRect();
-    const dotRect = dot.getBoundingClientRect();
+    // Cheap lookup: this runs on every map move, so avoid rebuilding the authoring network.
+    const source = authoringActive()
+      ? (state.studio.working?.stations || [])
+      : (Array.isArray(state.result?.map?.stations) ? state.result.map.stations : []);
+    const station = source.find((item) => String(item.id) === String(state.map.selected));
+    const lat = toNum(station?.lat);
+    const lon = toNum(station?.lon);
+    if (lat === null || lon === null) return;
+    const point = mapInstance.latLngToContainerPoint(L.latLng(lat, lon));
     const tooltipWidth = tooltip.offsetWidth;
     const tooltipHeight = tooltip.offsetHeight;
-    let left = dotRect.left + dotRect.width / 2 - wrapRect.left + 14;
-    let top = dotRect.top - wrapRect.top - tooltipHeight / 2;
-    left = Math.max(8, Math.min(left, wrapRect.width - tooltipWidth - 8));
-    top = Math.max(8, Math.min(top, wrapRect.height - tooltipHeight - 8));
+    let left = point.x + 16;
+    let top = point.y - tooltipHeight / 2;
+    left = Math.max(8, Math.min(left, wrap.clientWidth - tooltipWidth - 8));
+    top = Math.max(8, Math.min(top, wrap.clientHeight - tooltipHeight - 8));
     tooltip.style.left = `${left}px`;
     tooltip.style.top = `${top}px`;
   }
-
   /* ---------------------------------------------------------------------- *
    * Demand
    * ---------------------------------------------------------------------- */
@@ -2021,7 +2071,9 @@
       error: null,
       rawOpen: false,
       jsonTimer: null,
+      jsonStatus: null,
       compare: [],
+      place: { query: '', results: [], selectedIndex: null, busy: false, error: null },
       authoring: {
         mode: 'pan',
         selectedStation: null,
@@ -2143,15 +2195,6 @@
     };
   }
 
-  function svgToLonLat(point) {
-    const projection = state.map.projection;
-    if (!projection) return null;
-    const x = (point.x - projection.offsetX) / projection.scale;
-    const mercatorY = projection.mercMax - (point.y - projection.offsetY) / projection.scale;
-    const lat = (2 * Math.atan(Math.exp(mercatorY)) - Math.PI / 2) * (180 / Math.PI);
-    return { lon: projection.minLon + x, lat };
-  }
-
   function openStudio(kind) {
     const studio = state.studio;
     const base = state.scenario ? deepCopy(state.scenario) : blankScenario();
@@ -2171,6 +2214,10 @@
     studio.error = null;
     studio.busy = false;
     studio.authoring = defaultStudio().authoring;
+    studio.place = defaultStudio().place;
+    studio.jsonStatus = null;
+    state.map.view = null;
+    state.map.highlight = null;
     state.view = 'studio';
     if (location.hash !== '#studio') history.pushState(null, '', '#studio');
     renderAll();
@@ -2235,23 +2282,242 @@
     </label>`;
   }
 
+  /* UK place search jump (calls /api/suggest?q=…; shape-tolerant of the response). */
+  function normalisePlaceResults(data) {
+    const raw = Array.isArray(data) ? data
+      : Array.isArray(data?.results) ? data.results
+        : Array.isArray(data?.places) ? data.places
+          : Array.isArray(data?.items) ? data.items
+            : Array.isArray(data?.suggestions) ? data.suggestions
+              : Array.isArray(data?.matches) ? data.matches
+                : data && typeof data === 'object' && toNum(data.lon ?? data.lng) !== null ? [data] : [];
+    const fallbackLad = typeof data?.lad === 'object' ? data.lad?.name : data?.lad;
+    return raw.map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const centre = Array.isArray(item.centre) ? item.centre
+        : Array.isArray(item.coordinates) ? item.coordinates : null;
+      const lon = toNum(item.lon ?? item.lng ?? item.longitude ?? centre?.[0] ?? item.centre?.lon);
+      const lat = toNum(item.lat ?? item.latitude ?? centre?.[1] ?? item.centre?.lat);
+      if (lon === null || lat === null) return null;
+      return {
+        name: String(item.name || item.label || item.title || 'Unnamed place'),
+        lad: String(item.lad?.name || item.local_authority || item.local_authority_district || item.borough || item.district || fallbackLad || ''),
+        lon,
+        lat,
+      };
+    }).filter(Boolean);
+  }
+
+  async function searchPlaces() {
+    const input = $('#studio-place-q');
+    const place = state.studio.place;
+    const query = String(input ? input.value : place.query || '').trim();
+    place.query = query;
+    if (!query) {
+      place.results = [];
+      place.error = null;
+      renderStudio();
+      return;
+    }
+    place.busy = true;
+    place.error = null;
+    place.selectedIndex = null;
+    renderStudio();
+    try {
+      const data = await getJSON(`/api/suggest?q=${encodeURIComponent(query)}`);
+      place.results = normalisePlaceResults(data);
+      if (!place.results.length) place.error = 'No matching UK places were returned.';
+    } catch (error) {
+      place.results = [];
+      place.error = error?.message || 'The place search failed.';
+    } finally {
+      place.busy = false;
+      renderStudio();
+    }
+  }
+
+  function centreMapOn(lat, lon, zoom = 15) {
+    if (mapInstance && L) {
+      mapInstance.setView(L.latLng(lat, lon), Math.max(mapInstance.getZoom(), zoom));
+    }
+    state.map.view = { lat, lng: lon, zoom };
+  }
+
+  function selectPlace(index) {
+    const place = state.studio.place.results[index];
+    if (!place) return;
+    state.studio.place.selectedIndex = index;
+    centreMapOn(place.lat, place.lon, 15);
+    renderStudio();
+  }
+
+  function addPlaceStop(index) {
+    const place = state.studio.place.results[index];
+    if (!place) return;
+    centreMapOn(place.lat, place.lon, 16);
+    placeStation(place.lon, place.lat);
+  }
+
+  function placeSearchMarkup() {
+    const place = state.studio.place;
+    const results = Array.isArray(place.results) ? place.results : [];
+    const list = results.length
+      ? `<ul class="place-results" aria-label="UK place search results">${results.map((item, index) => `<li class="place-result${place.selectedIndex === index ? ' is-selected' : ''}">
+          <button type="button" class="place-result-main" data-studio-action="select-place" data-place-index="${index}">
+            <strong>${esc(item.name)}</strong>
+            <span>${esc(item.lad || 'Local authority unknown')}</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-small" data-studio-action="add-place-stop" data-place-index="${index}">Add stop here</button>
+        </li>`).join('')}</ul>`
+      : place.query && !place.busy
+        ? `<p class="studio-note">${esc(place.error || 'Search for a UK place to jump the map there.')}</p>`
+        : '';
+    return `<div class="place-search">
+      <label class="field" for="studio-place-q">
+        <span class="field-label">UK place search</span>
+        <span class="place-search-row">
+          <input id="studio-place-q" type="search" value="${escAttr(place.query || '')}" placeholder="e.g. Camden, Salford, Bristol" data-place-search autocomplete="off">
+          <button type="button" class="btn btn-secondary btn-small" data-studio-action="place-search"${place.busy ? ' disabled' : ''}>${place.busy ? 'Searching…' : 'Search'}</button>
+        </span>
+      </label>
+      ${list}
+    </div>`;
+  }
+
+  function serviceRow(service, working, scope) {
+    const klass = serviceClass(service);
+    const stops = (service.stops || []).map((id) => working.stations?.find((station) => String(station.id) === String(id))?.name || id);
+    const servesSelected = state.map.selected !== null && (service.stops || []).some((id) => String(id) === String(state.map.selected));
+    const highlighted = state.map.highlight !== null && String(state.map.highlight) === String(service.id);
+    return `<tr class="service-row${highlighted ? ' is-highlight' : ''}${servesSelected ? ' is-station-highlight' : ''}" data-service-row="${escAttr(service.id)}" data-service-stops="${escAttr((service.stops || []).join(' '))}" tabindex="0">
+      <th scope="row">${esc(service.name || service.id)}</th>
+      <td>${esc(titleCase(service.mode || '–'))}</td>
+      <td class="service-stops">${esc(stops.join(' → ') || '–')}</td>
+      <td><select id="service-class-${escAttr(scope)}-${escAttr(service.id)}" class="cell-select service-class" data-service-id="${escAttr(service.id)}" data-service-class aria-label="${escAttr(`${service.name || service.id}: network classification`)}">
+        ${SERVICE_CLASSES.map(([key, label]) => `<option value="${key}"${klass === key ? ' selected' : ''}>${label}</option>`).join('')}
+      </select></td>
+    </tr>`;
+  }
+
+  function networkTableMarkup(id, title, note, services, working, scope) {
+    return `<div class="network-table">
+      <h4 class="studio-subtitle" id="${id}">${esc(title)}</h4>
+      <p class="studio-note">${esc(note)}</p>
+      ${services.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="${escAttr(title)}">
+        <table class="data-table service-table">
+          <caption>${esc(title)}. Click a row to highlight its corridor on the map.</caption>
+          <thead><tr><th scope="col">Service</th><th scope="col">Mode</th><th scope="col">Stops</th><th scope="col">Classification</th></tr></thead>
+          <tbody>${services.map((service) => serviceRow(service, working, scope)).join('')}</tbody>
+        </table>
+      </div>` : stateBlock('empty', `No ${title.toLowerCase()}`, 'Use a preset, the map authoring tools or the JSON drawer to add services.')}
+    </div>`;
+  }
+
+  function classifyService(serviceId, value) {
+    const working = state.studio.working;
+    const service = (working?.services || []).find((item) => String(item.id) === String(serviceId));
+    if (!service) return;
+    if (value === 'existing') {
+      service.in_base = true;
+      service.in_scheme = true;
+      service.policy_target = false;
+    } else if (value === 'proposed') {
+      service.in_base = false;
+      service.in_scheme = true;
+      service.policy_target = false;
+    } else if (value === 'upgraded') {
+      service.in_base = true;
+      service.in_scheme = true;
+      service.policy_target = true;
+    } else if (value === 'bypassed') {
+      service.in_scheme = false;
+    }
+    syncBypassedFlags();
+    state.studio.message = `${service.name || service.id}: ${SERVICE_CLASS_LABELS[value] || value}.`;
+    renderAll();
+  }
+
+  // A stop is bypassed when some service calls there but none runs it in the scheme.
+  function syncBypassedFlags() {
+    const working = state.studio.working;
+    if (!working) return;
+    const services = Array.isArray(working.services) ? working.services : [];
+    const stations = Array.isArray(working.stations) ? working.stations : [];
+    const served = new Set();
+    const calledAt = new Set();
+    services.forEach((service) => {
+      (service.stops || []).forEach((id) => {
+        calledAt.add(String(id));
+        if (service.in_scheme !== false) served.add(String(id));
+      });
+    });
+    stations.forEach((station) => {
+      if (!calledAt.has(String(station.id))) return;
+      station.bypassed = !served.has(String(station.id));
+    });
+  }
+
+  function toggleServiceHighlight(serviceId) {
+    state.map.highlight = state.map.highlight !== null && String(state.map.highlight) === String(serviceId) ? null : serviceId;
+    $$('[data-service-row]').forEach((row) => {
+      row.classList.toggle('is-highlight', row.getAttribute('data-service-row') === String(state.map.highlight));
+    });
+    applyCorridorHighlight();
+  }
+
+  function updateServiceStationHighlight() {
+    $$('[data-service-row]').forEach((row) => {
+      const stops = (row.getAttribute('data-service-stops') || '').split(' ');
+      const serves = state.map.selected !== null && stops.includes(String(state.map.selected));
+      row.classList.toggle('is-station-highlight', serves);
+    });
+  }
+
   function studioFormMarkup(working) {
     const appraisal = ensurePath(working, 'assumptions.appraisal');
     const discount = ensurePath(working, 'assumptions.discount');
+    const growth = ensurePath(appraisal, 'land_use_growth');
     const policy = (working.services || []).filter((service) => service.policy_target);
     const headway = policy.length ? policy[0].headway_min : '';
     const fare = policy.length ? policy[0].fare : '';
+    const services = Array.isArray(working.services) ? working.services : [];
+    const existingServices = services.filter((service) => service.in_base === true);
+    const proposedServices = services.filter((service) => service.in_base !== true || service.policy_target === true);
     const zoneRows = (working.zones || []).map((zone) => `<tr>
       <th scope="row">${esc(zone.name || zone.id)}</th>
       <td class="num">${esc(zone.borough || '–')}</td>
       ${['o_growth_pct', 'd_growth_pct', 'car_surcharge_gbp'].map((field) => `<td class="num"><input class="cell-input" type="number" step="1" value="${escAttr(zone[field] ?? 0)}" data-zone-id="${escAttr(zone.id)}" data-zone-field="${field}" aria-label="${escAttr(`${zone.name || zone.id}: ${field}`)}"></td>`).join('')}
     </tr>`).join('');
     return `<div class="stack">
-      <section class="card" aria-labelledby="studio-scheme-title">
-        <div class="card-head"><div><p class="eyebrow">Scheme</p><h3 id="studio-scheme-title">Identity and costs</h3></div></div>
+      <section class="card" aria-labelledby="studio-context-title">
+        <div class="card-head"><div><p class="eyebrow">Step 1</p><h3 id="studio-context-title">Strategic context</h3><p class="card-sub">Name the scheme, locate it in the UK and choose a policy archetype.</p></div></div>
         <div class="studio-grid">
           ${fieldRow('Scheme name', 'name', working.name)}
           ${fieldRow('Slug', 'slug', working.slug, { placeholder: 'lowercase-hyphenated' })}
+          <div class="field field--wide">
+            <label class="field" for="studio-description"><span class="field-label">Description</span>
+              <textarea id="studio-description" rows="3" data-studio-field="description">${esc(working.description || '')}</textarea>
+            </label>
+          </div>
+        </div>
+        ${placeSearchMarkup()}
+        <div class="studio-subhead"><h4 class="studio-subtitle">Policy archetypes</h4><p class="studio-note">Apply a starting pattern; everything stays editable below.</p></div>
+        <div class="preset-grid" role="group" aria-label="Archetype presets">
+          ${PRESETS.map((preset) => `<button type="button" class="preset-btn${state.studio.preset === preset.key ? ' is-active' : ''}" data-preset="${preset.key}" title="${escAttr(preset.hint)}">${esc(preset.label)}</button>`).join('')}
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="studio-network-title">
+        <div class="card-head"><div><p class="eyebrow">Step 2</p><h3 id="studio-network-title">Network</h3><p class="card-sub">Classify each service as existing, proposed, upgraded or bypassed.</p></div></div>
+        ${networkTableMarkup('studio-existing-services', 'Existing baseline services', 'Services that run in the base network.', existingServices, working, 'existing')}
+        ${networkTableMarkup('studio-proposed-services', 'Proposed services', 'New services and policy-target upgrades.', proposedServices, working, 'proposed')}
+        <p class="studio-note">Click a row to highlight its corridor on the map; click a station on the map to highlight the services that call there.</p>
+      </section>
+
+      <section class="card" aria-labelledby="studio-inputs-title">
+        <div class="card-head"><div><p class="eyebrow">Step 3</p><h3 id="studio-inputs-title">Appraisal inputs</h3><p class="card-sub">Costs, growth assumptions, zonal shocks and the raw document.</p></div></div>
+        <h4 class="studio-subtitle">Costs and appraisal settings</h4>
+        <div class="studio-grid">
           ${fieldRow('Capex (£m)', 'capex_m', appraisal.capex_m, { type: 'number', step: '1', min: 0 })}
           ${fieldRow('Opex (£m/yr)', 'opex_m_per_year', appraisal.opex_m_per_year, { type: 'number', step: '0.5', min: 0 })}
           ${fieldRow('Optimism bias (%)', 'optimism_bias_pct', appraisal.optimism_bias_pct, { type: 'number', step: '1', min: 0 })}
@@ -2259,16 +2525,15 @@
           ${fieldRow('Appraisal horizon (years)', 'horizon_years', discount.horizon_years ?? 60, { type: 'number', step: '1', min: 1 })}
           ${fieldRow('Policy-target headway (min)', 'policy_headway', headway, { type: 'number', step: '0.5', min: 1 })}
           ${fieldRow('Policy-target fare (£)', 'policy_fare', fare, { type: 'number', step: '0.1', min: 0 })}
-          <div class="field field--wide">
-            <label class="field" for="studio-description"><span class="field-label">Description</span>
-              <textarea id="studio-description" rows="3" data-studio-field="description">${esc(working.description || '')}</textarea>
-            </label>
-          </div>
         </div>
-        <p class="studio-note">Headway and fare apply to every service flagged as a policy target (the scheme services).</p>
-      </section>
-      <section class="card" aria-labelledby="studio-zonal-title">
-        <div class="card-head"><div><p class="eyebrow">Zonal shocks</p><h3 id="studio-zonal-title">O<sub>i</sub>/D<sub>j</sub> growth and car surcharges</h3><p class="card-sub">Two-way with the map: click a zone in Zonal shock mode to write the same values.</p></div></div>
+        <p class="studio-note">Headway and fare apply to every service flagged as a policy target.</p>
+        <h4 class="studio-subtitle">Land-use growth</h4>
+        <div class="studio-grid">
+          ${fieldRow('Population growth (%)', 'population_growth_pct', growth.population_pct ?? 0, { type: 'number', step: '1' })}
+          ${fieldRow('Employment growth (%)', 'employment_growth_pct', growth.employment_pct ?? 0, { type: 'number', step: '1' })}
+        </div>
+        <h4 class="studio-subtitle">Zonal O<sub>i</sub>/D<sub>j</sub> growth and car surcharges</h4>
+        <p class="studio-note">Two-way with the map: click a zone in Zonal shock mode to write the same values.</p>
         ${zoneRows ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Zonal shock table">
           <table class="data-table studio-zones">
             <caption>Origin growth (%), destination growth (%) and car cost surcharge (£) by zone.</caption>
@@ -2276,6 +2541,14 @@
             <tbody>${zoneRows}</tbody>
           </table>
         </div>` : stateBlock('empty', 'No zones', 'This scenario has no zones yet; place a stop on the map to create one.')}
+        <h4 class="studio-subtitle">Document sync</h4>
+        ${rawDrawerMarkup(working)}
+        <div class="studio-actions studio-actions--primary">
+          <button class="btn btn-primary" type="button" data-studio-action="save-run"${state.studio.busy ? ' disabled' : ''}>${state.studio.busy ? 'Running appraisal…' : 'Save & Run Appraisal'}</button>
+          ${state.studio.mode === 'clone' ? '<button class="btn btn-secondary" type="button" data-studio-action="clone-save">Clone Option</button>' : ''}
+          <span class="studio-note">Runs the full model, 1,000 Monte Carlo draws and writes 20 export files to outputs/${esc(working.slug || 'slug')}/.</span>
+        </div>
+        <div class="studio-compare">${comparisonMarkup()}</div>
       </section>
     </div>`;
   }
@@ -2290,7 +2563,7 @@
         <button class="btn btn-secondary btn-small" type="button" data-studio-action="download-json">Download JSON</button>
         <input type="file" id="studio-import" accept=".json,application/json" hidden>
       </div>
-      <p class="studio-json-status" id="studio-json-status" role="status"></p>
+      <p class="studio-json-status${state.studio.jsonStatus?.ok ? ' is-ok' : state.studio.jsonStatus ? ' is-error' : ''}" id="studio-json-status" role="status">${esc(state.studio.jsonStatus?.text || '')}</p>
     </details>`;
   }
 
@@ -2367,7 +2640,7 @@
           <div>
             <p class="eyebrow">Author · ${esc(studio.mode === 'clone' ? 'option variant' : studio.mode === 'edit' ? 'editing saved scenario' : 'new scenario')}</p>
             <h2 id="studio-title">Scenario Studio</h2>
-            <p class="card-sub">Name the scheme, tune its appraisal inputs, then edit stops, corridors and zonal shocks on the Map tab.</p>
+            <p class="card-sub">Work through strategic context, the network and appraisal inputs; the map beside the form stays in two-way sync.</p>
           </div>
           <div class="studio-head-actions">
             <button class="btn btn-secondary btn-small" type="button" data-studio-action="close">Back to appraisal</button>
@@ -2375,21 +2648,8 @@
           </div>
         </div>
         ${status}
-        <div class="preset-grid" role="group" aria-label="Archetype presets">
-          ${PRESETS.map((preset) => `<button type="button" class="preset-btn${studio.preset === preset.key ? ' is-active' : ''}" data-preset="${preset.key}" title="${escAttr(preset.hint)}">${esc(preset.label)}</button>`).join('')}
-        </div>
-        <div class="studio-actions studio-actions--primary">
-          <button class="btn btn-primary" type="button" data-studio-action="save-run"${studio.busy ? ' disabled' : ''}>${studio.busy ? 'Running appraisal…' : 'Save & Run Appraisal'}</button>
-          ${studio.mode === 'clone' ? '<button class="btn btn-secondary" type="button" data-studio-action="clone-save">Clone Option</button>' : ''}
-          <span class="studio-note">Runs the full model, 1,000 Monte Carlo draws and writes 20 export files to outputs/${esc(working.slug || 'slug')}/.</span>
-        </div>
       </section>
       <div id="studio-form">${studioFormMarkup(working)}</div>
-      <section class="card" aria-labelledby="studio-json-title">
-        <div class="card-head"><div><p class="eyebrow">Data</p><h3 id="studio-json-title">Raw JSON</h3><p class="card-sub">Edit the document directly; valid JSON updates the form, and form edits update this drawer.</p></div></div>
-        ${rawDrawerMarkup(working)}
-      </section>
-      ${comparisonMarkup()}
     </div>`;
   }
 
@@ -2580,9 +2840,12 @@
     };
     const appraisal = ensurePath(working, 'assumptions.appraisal');
     const discount = ensurePath(working, 'assumptions.discount');
+    const growth = ensurePath(appraisal, 'land_use_growth');
     if (field === 'name') working.name = target.value;
     else if (field === 'slug') working.slug = slugify(target.value);
     else if (field === 'description') working.description = target.value;
+    else if (field === 'population_growth_pct') growth.population_pct = numeric(target.value);
+    else if (field === 'employment_growth_pct') growth.employment_pct = numeric(target.value);
     else if (field === 'capex_m') appraisal.capex_m = Math.max(0, numeric(target.value));
     else if (field === 'opex_m_per_year') appraisal.opex_m_per_year = Math.max(0, numeric(target.value));
     else if (field === 'optimism_bias_pct') appraisal.optimism_bias_pct = Math.max(0, numeric(target.value));
@@ -2628,8 +2891,15 @@
     shock[key] = key === 'kind' ? target.value : Number(target.value);
   }
 
-  function handleRawInput(text) {
+  function setJsonStatus(text, ok) {
+    state.studio.jsonStatus = text ? { text, ok } : null;
     const status = $('#studio-json-status');
+    if (!status) return;
+    status.textContent = text;
+    status.className = `studio-json-status${ok ? ' is-ok' : ''}`;
+  }
+
+  function handleRawInput(text) {
     try {
       const parsed = JSON.parse(text);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON must be an object');
@@ -2640,17 +2910,11 @@
         throw new Error('assumptions must be an object');
       }
       state.studio.working = parsed;
-      if (status) {
-        status.textContent = 'Applied to the form.';
-        status.className = 'studio-json-status is-ok';
-      }
+      setJsonStatus('Applied to the form.', true);
       clearTimeout(state.studio.jsonTimer);
       state.studio.jsonTimer = setTimeout(() => refreshStudioForm(), 450);
     } catch (error) {
-      if (status) {
-        status.textContent = `Not applied: ${error.message}`;
-        status.className = 'studio-json-status is-error';
-      }
+      setJsonStatus(`Not applied: ${error.message}`, false);
     }
   }
 
@@ -2784,7 +3048,7 @@
     }
   }
 
-  function handleStudioAction(action) {
+  function handleStudioAction(action, element) {
     if (action === 'new') openStudio('new');
     else if (action === 'clone') openStudio('clone');
     else if (action === 'close') closeStudio();
@@ -2798,22 +3062,37 @@
     else if (action === 'download-json') downloadJson();
     else if (action === 'create-link') createLinkFromDraft();
     else if (action === 'add-centre-stop') {
-      const projection = state.map.projection;
-      if (projection) {
-        const centre = svgToLonLat({ x: (500 - state.map.x) / state.map.k, y: (300 - state.map.y) / state.map.k });
-        if (centre) placeStation(centre.lon, centre.lat);
+      if (mapInstance) {
+        const centre = mapInstance.getCenter();
+        placeStation(centre.lng, centre.lat);
       }
     }
     else if (action === 'clear-link') {
       state.studio.authoring.link.stops = [];
       renderAll();
     }
+    else if (action === 'place-search') searchPlaces();
+    else if (action === 'select-place') selectPlace(Number(element?.dataset.placeIndex));
+    else if (action === 'add-place-stop') addPlaceStop(Number(element?.dataset.placeIndex));
   }
 
   function bindStudioEvents() {
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || state.view !== 'studio') return;
       const target = event.target;
+      if (event.key === 'Enter' && target instanceof HTMLElement) {
+        if (target.matches('[data-place-search]')) {
+          event.preventDefault();
+          searchPlaces();
+          return;
+        }
+        const row = target.closest('[data-service-row]');
+        if (row && !target.closest('select, input, button, textarea, a')) {
+          event.preventDefault();
+          toggleServiceHighlight(row.getAttribute('data-service-row'));
+          return;
+        }
+      }
+      if (event.key !== 'Escape' || state.view !== 'studio') return;
       if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
       closeStudio();
     });
@@ -2837,6 +3116,7 @@
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (target.matches('[data-compare-slug]')) toggleCompare(target);
+      else if (target.matches('[data-service-class]')) classifyService(target.dataset.serviceId, target.value);
       else if (target.matches('[data-station-field]')) handleStationField(target);
       else if (target.matches('[data-link-field]')) handleLinkField(target);
       else if (target.matches('[data-shock-field]')) handleShockField(target);
@@ -2848,7 +3128,7 @@
       const action = target.closest('[data-studio-action]');
       if (action) {
         event.preventDefault();
-        handleStudioAction(action.dataset.studioAction);
+        handleStudioAction(action.dataset.studioAction, action);
         return;
       }
       const preset = target.closest('[data-preset]');
@@ -2860,6 +3140,11 @@
       if (mode) {
         state.studio.authoring.mode = mode.dataset.authoringMode;
         renderAll();
+        return;
+      }
+      const serviceRowElement = target.closest('[data-service-row]');
+      if (serviceRowElement && !target.closest('select, input, button, a, textarea')) {
+        toggleServiceHighlight(serviceRowElement.getAttribute('data-service-row'));
       }
     });
   }

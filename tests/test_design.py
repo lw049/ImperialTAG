@@ -99,3 +99,25 @@ def test_basemap_ui_is_local_and_desaturated():
     assert "basemap-layer" in js
     assert 'data-basemap="osm"' in js and 'data-basemap="schematic"' in js
     assert "saturate(0.35)" in css
+
+
+MAP_PALETTE_TOKENS = ["#D9480F", "#0F766E", "#B91C1C", "#64748B"]
+
+
+def test_map_semantic_palette_is_present_and_documented():
+    frontend = (_text(STATIC / "app.js") + _text(STATIC / "styles.css")).lower()
+    for token in MAP_PALETTE_TOKENS:
+        assert token.lower() in frontend, f"map palette colour {token} missing from the frontend"
+    spec = (PROJECT_ROOT / "DESIGN_SPEC.md").read_text(encoding="utf-8")
+    for token in MAP_PALETTE_TOKENS:
+        assert token in spec, f"map palette colour {token} missing from DESIGN_SPEC.md"
+    for label in ("Baseline", "Proposed New", "Upgraded", "Bypassed"):
+        assert label in spec, f"map class {label!r} missing from DESIGN_SPEC.md"
+
+
+def test_leaflet_is_vendored_locally():
+    assert (STATIC / "vendor" / "leaflet.js").is_file()
+    assert (STATIC / "vendor" / "leaflet.css").is_file()
+    html = _text(STATIC / "index.html")
+    assert "/static/vendor/leaflet.js" in html
+    assert "/static/vendor/leaflet.css" in html

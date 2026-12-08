@@ -1,4 +1,5 @@
 import json
+from statistics import pstdev
 
 import networkx as nx
 import pytest
@@ -72,11 +73,15 @@ def test_tile_math_roundtrip():
 
 
 def test_tile_zoom_budget():
-    from imperialtag.data_pipeline import TILE_BBOX, choose_tile_zoom, tiles_for_bbox
+    from imperialtag.data_pipeline import UK_BBOX, UK_METROS, choose_tile_zoom, tiles_for_bbox
 
-    z = choose_tile_zoom(TILE_BBOX, max_tiles=48)
+    # The 48-tile budget is a metro-detail budget: the whole UK bbox is far too
+    # big for z10+, so only the national overview zooms apply to it.
+    bbox = UK_METROS["Manchester"]
+    z = choose_tile_zoom(bbox, max_tiles=48)
     assert 10 <= z <= 14
-    assert len(tiles_for_bbox(TILE_BBOX, z)) <= 48
+    assert len(tiles_for_bbox(bbox, z)) <= 48
+    assert len(tiles_for_bbox(UK_BBOX, 6)) <= 48
 
 
 def test_tiles_offline_cache_and_verify(tmp_path):
@@ -120,15 +125,18 @@ def test_missing_tile_is_repaired(tmp_path):
     assert ok, problems
 
 
-def test_tile_cache_covers_required_london_extent(project_root):
-    from imperialtag.data_pipeline import load_tile_manifest, tile_path
+def test_tile_cache_covers_required_uk_extent(project_root):
+    from imperialtag.data_pipeline import UK_METROS, load_tile_manifest, tile_path
 
     manifest = load_tile_manifest(project_root)
     if not manifest:
         pytest.skip("no tile cache yet")
-    assert manifest["bbox"] == [-0.52, 51.28, 0.34, 51.7]
-    assert manifest["zooms"] == [10, 11, 12, 13, 14]
+    assert manifest["schema"] == "imperialtag.tiles/1"
+    assert manifest["bbox"] == [-8.2, 49.9, 1.8, 60.9]
+    assert manifest["zooms"] == [6, 7, 8, 11, 12, 13]
     assert manifest["tile_size"] == 256
+    assert len(manifest["metros"]) == 8
+    assert sorted(manifest["metros"]) == sorted(UK_METROS)
     z, x, y = (int(v) for v in next(iter(manifest["tiles"])).split("/"))
     path = tile_path(z, x, y, project_root)
     header = path.read_bytes()[:24]
@@ -136,3 +144,60 @@ def test_tile_cache_covers_required_london_extent(project_root):
     width = int.from_bytes(header[16:20], "big")
     height = int.from_bytes(header[20:24], "big")
     assert (width, height) == (256, 256)
+
+
+def _png_stats(raw: bytes):
+    from io import BytesIO
+
+    from PIL import Image
+
+    img = Image.open(BytesIO(raw)).convert("RGB")
+    pixels = img.tobytes()
+    colours = len(set(zip(pixels[0::3], pixels[1::3], pixels[2::3])))
+    stddev = [pstdev(pixels[c::3]) for c in range(3)]
+    return img.size, colours, stddev
+
+
+def test_fallback_tiles_are_uk_rendered_not_flat():
+    from imperialtag.data_pipeline import fallback_tile_png, lonlat_to_tile
+
+    samples = {
+        "UK land (London)": (-0.1276, 51.5072, 6),
+        "UK sea/overview (North Sea)": (1.5, 55.0, 6),
+        "arbitrary ocean (Atlantic)": (-30.0, 30.0, 8),
+    }
+    for label, (lon, lat, z) in samples.items():
+        fx, fy = lonlat_to_tile(lon, lat, z)
+        size, colours, stddev = _png_stats(fallback_tile_png(z, int(fx), int(fy)))
+        assert size == (256, 256), label
+        assert colours > 32, f"{label}: only {colours} colours"
+        assert all(sd > 5 for sd in stddev), f"{label}: channel stddev {stddev}"
+
+
+def test_cached_tiles_are_not_solid_grey(project_root):
+    from imperialtag.data_pipeline import load_tile_manifest, tile_path
+
+    manifest = load_tile_manifest(project_root)
+    if not manifest:
+        pytest.skip("no tile cache yet")
+    for key in sorted(manifest["tiles"])[:4]:
+        z, x, y = (int(v) for v in key.split("/"))
+        _, _, stddev = _png_stats(tile_path(z, x, y, project_root).read_bytes())
+        assert max(stddev) > 0, f"{key} is a solid colour"
+
+
+def test_suggest_location_by_uk_place_name():
+    from imperialtag.data_pipeline import suggest_location
+
+    body = suggest_location(None, None, q="Manchester")
+    assert "Manchester" in (body["name"] or "")
+    assert body["lon"] is not None and body["lat"] is not None
+    assert body["matches"] and body["matches"][0]["name"].startswith("Manchester")
+
+
+def test_suggest_location_nearest_uk_lad_and_stop():
+    from imperialtag.data_pipeline import suggest_location
+
+    body = suggest_location(-2.2426, 53.4808)
+    assert body["lad"] and "Manchester" in body["lad"]["name"]
+    assert body["naptan"] and body["naptan"]["distance_m"] >= 0

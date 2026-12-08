@@ -1,11 +1,11 @@
-# LondonTAG Design Specification
+# ImperialTAG Design Specification
 
 Extracted from the Imperial College London design authority at
 `C:\Users\Lucas\OneDrive - Imperial College London\Design` (DESIGN.md, AGENTS.md,
 `tokens/brand.yaml`, `tokens/brand.css`, `tokens/tailwind.tokens.js`,
 `tokens/imperial_theme.py`, and the Font/Logos asset folders).
 
-Every LondonTAG view, chart, table and export MUST conform to this document.
+Every ImperialTAG view, chart, table and export MUST conform to this document.
 
 ## 1. Colour
 
@@ -49,7 +49,7 @@ Every LondonTAG view, chart, table and export MUST conform to this document.
 9. `#000080` Navy
 10. `#708090` Slate Grey
 
-Every chart in LondonTAG (Python and frontend SVG) assigns series colours in this
+Every chart in ImperialTAG (Python and frontend SVG) assigns series colours in this
 order. Framework defaults (`#1f77b4`, `#3b82f6`, `#0d6efd`) are forbidden.
 
 ### Accessibility
@@ -152,11 +152,23 @@ Extralight 200, Light 300, Regular 400, Medium 500, Semibold 600, Bold 700, Extr
 - Every chart has an accessible text summary and a data table equivalent.
 
 ### Map
-- Base fill Imperial Light Grey `#F5F5F5`, borough outlines Slate Grey 30%.
-- Rail corridor Imperial Blue 3 px; express bus Magenta `#C71585` 3 px; stopping bus Teal `#008080` 3 px.
-- Stations: 8 px white circles with 2 px mode-colour stroke; interchange 10 px filled Navy.
-- Pan/zoom via pointer drag and wheel; stations clickable; selected station ring in Orange Red `#FF4500`.
-- Legend always visible, top-left, on white card.
+- Rendered with Leaflet, vendored locally under `static/vendor/` (no CDN, no external URLs).
+- Basemap tiles from the local `/tiles/{z}/{x}/{y}.png` route; offline misses render the vector UK coastline/LAD tile, never a solid grey field.
+- Base fill Imperial Light Grey `#F5F5F5`, UK local-authority outlines Slate Grey at 30%.
+- Station/stop coordinates always use `L.latLng(lat, lon)` order; never swap the axes.
+- Corridor semantics use the high-contrast map palette below; Imperial Blue/Navy stay for UI chrome (header, tabs, buttons, links, focus).
+
+| Map class | Condition | Colour | Style |
+| :--- | :--- | :--- | :--- |
+| Baseline | `in_base = true` | Slate `#64748B` | 2.5 px solid |
+| Proposed New | `in_base = false`, `in_scheme = true` | Vermilion `#D9480F` | 5 px with halo |
+| Upgraded | `in_base = true`, `policy_target = true` | Teal `#0F766E` | 4.5 px solid |
+| Bypassed stop | `bypassed = true` | Crimson `#B91C1C` | `X` badge |
+
+- Stations: white circles with a mode-colour stroke; interchange filled Navy.
+- Pan/zoom via pointer drag and wheel; stations clickable and keyboard reachable; selected station ring in Orange Red `#FF4500`.
+- Legend always visible, top-left, on a white card, with layer toggles for zones, corridors and stations.
+- `map.invalidateSize()` runs whenever the map tab becomes visible.
 
 ### Badges / VfM chips
 - Very High: Dark Green background tint, Dark Green text.
@@ -187,7 +199,9 @@ Confident, accessible, evidence-led, active. Explain technical results in plain
 English without losing rigour. No jargon for its own sake. No "ICL".
 
 ## 7. Non-negotiables checklist
-- [ ] Imperial Blue `#0000CD` is the primary blue everywhere.
+- [ ] Imperial Blue `#0000CD` is the primary blue everywhere; Imperial Blue/Navy stay for UI chrome.
+- [ ] Corridor map semantics use the high-contrast map palette: Baseline `#64748B`, Proposed New `#D9480F`, Upgraded `#0F766E`, Bypassed `#B91C1C`.
+- [ ] Leaflet is vendored locally under `static/vendor/` and station coordinates use `L.latLng(lat, lon)`.
 - [ ] Chart series follow the 10-hue sequence.
 - [ ] Fonts are Imperial Sans Display/Text, falling back to Arial.
 - [ ] Tables use Navy header, Light Grey striping, right-aligned tabular numerics.

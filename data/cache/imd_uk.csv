@@ -1,0 +1,74 @@
+area_code,area,nation,imd_rank,decile
+E09000001,City of London,England,4344,2
+E09000002,Barking and Dagenham,England,777,1
+E09000003,Barnet,England,11288,4
+E09000004,Bexley,England,6727,3
+E09000005,Brent,England,5546,2
+E09000006,Bromley,England,10221,4
+E09000007,Camden,England,27865,9
+E09000008,Croydon,England,21481,7
+E09000009,Ealing,England,32321,10
+E09000010,Enfield,England,28660,9
+E09000011,Greenwich,England,11325,4
+E09000012,Hackney,England,7876,3
+E09000013,Hammersmith and Fulham,England,23640,8
+E09000014,Haringey,England,19193,6
+E09000015,Harrow,England,29791,10
+E09000016,Havering,England,32752,10
+E09000017,Hillingdon,England,8691,3
+E09000018,Hounslow,England,10951,4
+E09000019,Islington,England,13113,4
+E09000020,Kensington and Chelsea,England,24327,8
+E09000021,Kingston upon Thames,England,16026,5
+E09000022,Lambeth,England,10881,4
+E09000023,Lewisham,England,28226,9
+E09000024,Merton,England,18331,6
+E09000025,Newham,England,4017,2
+E09000026,Redbridge,England,718,1
+E09000027,Richmond upon Thames,England,1022,1
+E09000028,Southwark,England,25430,8
+E09000029,Sutton,England,14085,5
+E09000030,Tower Hamlets,England,31886,10
+E09000031,Waltham Forest,England,29610,9
+E09000032,Wandsworth,England,15050,5
+E09000033,Westminster,England,3868,2
+FB-5E02DADA,Manchester,England,7034,3
+FB-810C0690,Birmingham,England,20442,7
+FB-8593B9DB,Leeds,England,2265,1
+FB-B2586A6C,Sheffield,England,21011,7
+FB-13D4B96B,Bristol,England,32503,10
+FB-4F00C459,Edinburgh,Scotland,24024,8
+FB-5372372F,Cardiff,Wales,1639,1
+FB-9EDFF262,Glasgow,Scotland,25867,8
+FB-6A5ED836,Liverpool,England,12139,4
+FB-42E535BE,Newcastle upon Tyne,England,13296,5
+FB-11AB03A1,Nottingham,England,11571,4
+FB-9B8CC3C6,Leicester,England,30521,10
+FB-3C1DEF48,Southampton,England,8345,3
+FB-71B89D8B,Portsmouth,England,619,1
+FB-F3966925,Oxford,England,30989,10
+FB-086EEC07,Cambridge,England,10519,4
+FB-BF5ADE33,Brighton,England,10577,4
+FB-E452F0A3,Norwich,England,14560,5
+FB-777E88B5,York,England,32583,10
+FB-EA58DC05,Belfast,Northern Ireland,14912,5
+FB-998C18DC,Swansea,Wales,16960,6
+FB-2BAA70FA,Aberdeen,Scotland,2141,1
+FB-28CBD370,Dundee,Scotland,30829,10
+FB-3EF7E995,Exeter,England,26264,8
+FB-19372FA4,Plymouth,England,7472,3
+FB-C384826D,Coventry,England,11316,4
+FB-D79FEFDE,Hull,England,4101,2
+FB-4B3E78F8,Stoke-on-Trent,England,12834,4
+FB-013BD8AF,Wolverhampton,England,5831,2
+FB-F4A95C80,Derby,England,7620,3
+FB-042D522C,Luton,England,29547,9
+FB-463816D0,Reading,England,7104,3
+FB-4C33A0A1,Milton Keynes,England,12512,4
+FB-E34EB721,Sunderland,England,20762,7
+FB-F9BFB92C,Bradford,England,19697,6
+FB-1496126B,Wakefield,England,25542,8
+FB-C36DDF80,Doncaster,England,2708,1
+FB-F85B6596,Ipswich,England,20574,7
+FB-1F8D4925,Peterborough,England,6838,3
+FB-0FA4720E,Bournemouth,England,23200,8

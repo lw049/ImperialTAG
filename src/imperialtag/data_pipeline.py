@@ -1,10 +1,10 @@
-"""Data pipeline: download, cache and verify the London evidence base.
+"""Data pipeline: download, cache and verify the UK evidence base.
 
 Every dataset goes through :func:`ensure_dataset`, which
 
 1. returns the cached copy if present and valid;
 2. otherwise tries the live source (only when ``online=True``), with retries;
-3. otherwise writes a deterministic, London-calibrated fallback.
+3. otherwise writes a deterministic, UK-calibrated fallback.
 
 The manifest (``data/cache/manifest.json``) records source, status, checksum and
 record count for every dataset, so a reviewer can see exactly what is real and
@@ -25,18 +25,39 @@ from pathlib import Path
 from typing import Any
 
 from .config import PROJECT_ROOT
+from .spatial import NearestIndex
 
-DEFAULT_BBOX = (-0.55, 51.25, 0.25, 51.75)  # Greater London
+# United Kingdom extent (lon_min, lat_min, lon_max, lat_max), including the
+# western isles and Shetland.  Everything defaults to the UK now.
+UK_BBOX = (-8.2, 49.9, 1.8, 60.9)
+DEFAULT_BBOX = UK_BBOX
 USER_AGENT = "ImperialTAG-CIVE70120/1.0"
 MANIFEST_NAME = "manifest.json"
 
+# The eight UK metros used for detailed (z11-13) tile coverage.  London keeps
+# its full extent; the others use city-core boxes so the z13 budget stays near
+# the ~450-tile target.
+UK_METROS: dict[str, tuple[float, float, float, float]] = {
+    "London": (-0.52, 51.28, 0.34, 51.70),
+    "Manchester": (-2.30, 53.44, -2.18, 53.51),
+    "Birmingham": (-1.94, 52.45, -1.82, 52.52),
+    "Leeds": (-1.60, 53.76, -1.48, 53.83),
+    "Sheffield": (-1.52, 53.36, -1.40, 53.42),
+    "Bristol": (-2.64, 51.43, -2.52, 51.49),
+    "Edinburgh": (-3.25, 55.92, -3.13, 55.98),
+    "Cardiff": (-3.24, 51.46, -3.12, 51.52),
+}
+
 # Offline basemap tiles ------------------------------------------------------
 TILE_SIZE = 256
-TILE_BBOX = (-0.52, 51.28, 0.34, 51.70)  # Greater London
-TILE_ZOOMS = (10, 11, 12, 13, 14)
+TILE_BBOX = UK_BBOX
+TILE_ZOOMS = (6, 7, 8, 11, 12, 13)  # UK overview 6-8, metros 11-13
+TILE_WORKERS = 8
+TILE_TIMEOUT = 8
 TILE_MANIFEST = "manifest.json"
 CARTO_TILE_URL = "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"
 OSM_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +150,8 @@ def _http_get(url: str, params: dict | None = None, timeout: int = 60,
 
 
 def _arcgis_query(service: str, bbox: tuple[float, float, float, float],
-                  fields: str = "*", extra: str = "") -> bytes:
+                  fields: str = "*", extra: str = "", timeout: int = 120,
+                  retries: int = 2) -> bytes:
     base = ("https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/"
             f"{service}/FeatureServer/0/query")
     xmin, ymin, xmax, ymax = bbox
@@ -139,16 +161,17 @@ def _arcgis_query(service: str, bbox: tuple[float, float, float, float],
         "&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects"
         + extra
     )
-    return _http_get(base + params, timeout=120)
+    return _http_get(base + params, timeout=timeout, retries=retries)
 
 
 def _arcgis_query_all(service: str, bbox: tuple[float, float, float, float],
-                      fields: str = "*", page_size: int = 1000) -> dict:
+                      fields: str = "*", page_size: int = 1000,
+                      timeout: int = 120, retries: int = 2) -> dict:
     """Page through the ArcGIS feature service (it caps responses at 2000)."""
     features: list = []
     offset = 0
     while True:
-        raw = _arcgis_query(service, bbox, fields,
+        raw = _arcgis_query(service, bbox, fields, timeout=timeout, retries=retries,
                             extra=f"&resultOffset={offset}&resultRecordCount={page_size}")
         page = json.loads(raw)
         batch = page.get("features", [])
@@ -236,6 +259,89 @@ OPPORTUNITY_AREAS = [
     ("Wembley", -0.278, 51.552), ("White City", -0.224, 51.512),
     ("Wimbledon", -0.205, 51.421), ("Wood Green", -0.108, 51.597),
 ]
+
+# UK-wide calibration constants ---------------------------------------------
+# Major UK cities keyed by name; each entry carries name/lon/lat/population/nation.
+# Used by the deterministic UK fallbacks and the place-name search.
+UK_CITIES: dict[str, dict[str, Any]] = {
+    "London": {"name": "London", "lon": -0.1276, "lat": 51.5072, "population": 8899000, "nation": "England"},
+    "Manchester": {"name": "Manchester", "lon": -2.2426, "lat": 53.4808, "population": 553000, "nation": "England"},
+    "Birmingham": {"name": "Birmingham", "lon": -1.8904, "lat": 52.4862, "population": 1141000, "nation": "England"},
+    "Leeds": {"name": "Leeds", "lon": -1.5497, "lat": 53.8008, "population": 793000, "nation": "England"},
+    "Sheffield": {"name": "Sheffield", "lon": -1.4701, "lat": 53.3811, "population": 584000, "nation": "England"},
+    "Bristol": {"name": "Bristol", "lon": -2.5879, "lat": 51.4545, "population": 467000, "nation": "England"},
+    "Edinburgh": {"name": "Edinburgh", "lon": -3.1883, "lat": 55.9533, "population": 506000, "nation": "Scotland"},
+    "Cardiff": {"name": "Cardiff", "lon": -3.1791, "lat": 51.4816, "population": 362000, "nation": "Wales"},
+    "Glasgow": {"name": "Glasgow", "lon": -4.2518, "lat": 55.8642, "population": 635000, "nation": "Scotland"},
+    "Liverpool": {"name": "Liverpool", "lon": -2.9916, "lat": 53.4084, "population": 496000, "nation": "England"},
+    "Newcastle upon Tyne": {"name": "Newcastle upon Tyne", "lon": -1.6178, "lat": 54.9783,
+                            "population": 300000, "nation": "England"},
+    "Nottingham": {"name": "Nottingham", "lon": -1.1505, "lat": 52.9548, "population": 323000, "nation": "England"},
+    "Leicester": {"name": "Leicester", "lon": -1.1332, "lat": 52.6369, "population": 355000, "nation": "England"},
+    "Southampton": {"name": "Southampton", "lon": -1.4044, "lat": 50.9097, "population": 253000, "nation": "England"},
+    "Portsmouth": {"name": "Portsmouth", "lon": -1.0873, "lat": 50.8198, "population": 208000, "nation": "England"},
+    "Oxford": {"name": "Oxford", "lon": -1.2577, "lat": 51.7520, "population": 162000, "nation": "England"},
+    "Cambridge": {"name": "Cambridge", "lon": 0.1218, "lat": 52.2053, "population": 145000, "nation": "England"},
+    "Brighton": {"name": "Brighton", "lon": -0.1372, "lat": 50.8225, "population": 277000, "nation": "England"},
+    "Norwich": {"name": "Norwich", "lon": 1.2974, "lat": 52.6309, "population": 144000, "nation": "England"},
+    "York": {"name": "York", "lon": -1.0823, "lat": 53.9590, "population": 202000, "nation": "England"},
+    "Belfast": {"name": "Belfast", "lon": -5.9301, "lat": 54.5973, "population": 345000, "nation": "Northern Ireland"},
+    "Swansea": {"name": "Swansea", "lon": -3.9436, "lat": 51.6214, "population": 246000, "nation": "Wales"},
+    "Aberdeen": {"name": "Aberdeen", "lon": -2.0976, "lat": 57.1497, "population": 228000, "nation": "Scotland"},
+    "Dundee": {"name": "Dundee", "lon": -2.9707, "lat": 56.4620, "population": 148000, "nation": "Scotland"},
+    "Exeter": {"name": "Exeter", "lon": -3.5339, "lat": 50.7184, "population": 130000, "nation": "England"},
+    "Plymouth": {"name": "Plymouth", "lon": -4.1427, "lat": 50.3755, "population": 264000, "nation": "England"},
+    "Coventry": {"name": "Coventry", "lon": -1.5108, "lat": 52.4081, "population": 345000, "nation": "England"},
+    "Hull": {"name": "Hull", "lon": -0.3360, "lat": 53.7443, "population": 267000, "nation": "England"},
+    "Stoke-on-Trent": {"name": "Stoke-on-Trent", "lon": -2.1794, "lat": 53.0027,
+                       "population": 259000, "nation": "England"},
+    "Wolverhampton": {"name": "Wolverhampton", "lon": -2.1288, "lat": 52.5862,
+                      "population": 263000, "nation": "England"},
+    "Derby": {"name": "Derby", "lon": -1.4746, "lat": 52.9225, "population": 261000, "nation": "England"},
+    "Luton": {"name": "Luton", "lon": -0.4163, "lat": 51.8787, "population": 225000, "nation": "England"},
+    "Reading": {"name": "Reading", "lon": -0.9781, "lat": 51.4550, "population": 174000, "nation": "England"},
+    "Milton Keynes": {"name": "Milton Keynes", "lon": -0.7594, "lat": 52.0406,
+                      "population": 287000, "nation": "England"},
+    "Sunderland": {"name": "Sunderland", "lon": -1.3838, "lat": 54.9060, "population": 274000, "nation": "England"},
+    "Bradford": {"name": "Bradford", "lon": -1.7594, "lat": 53.7960, "population": 546000, "nation": "England"},
+    "Wakefield": {"name": "Wakefield", "lon": -1.4977, "lat": 53.6809, "population": 358000, "nation": "England"},
+    "Doncaster": {"name": "Doncaster", "lon": -1.1287, "lat": 53.5228, "population": 311000, "nation": "England"},
+    "Ipswich": {"name": "Ipswich", "lon": 1.1480, "lat": 52.0567, "population": 151000, "nation": "England"},
+    "Peterborough": {"name": "Peterborough", "lon": -0.2405, "lat": 52.5695,
+                     "population": 215000, "nation": "England"},
+    "Bournemouth": {"name": "Bournemouth", "lon": -1.8808, "lat": 50.7192,
+                    "population": 183000, "nation": "England"},
+}
+
+# Simplified UK + Ireland coastline (Natural Earth 1:50m, Douglas-Peucker 0.01 deg).
+# Closed rings, lon/lat, used by the offline tile renderer.
+UK_COASTLINE: tuple[tuple[tuple[float, float], ...], ...] = (
+    ((-2.433, 51.741), (-2.742, 51.581), (-2.979, 51.539), (-3.293, 51.39), (-3.562, 51.414), (-3.763, 51.54), (-3.891, 51.592), (-3.944, 51.598), (-4.115, 51.566), (-4.235, 51.569), (-4.174, 51.627), (-4.091, 51.66), (-4.276, 51.683), (-4.386, 51.741), (-4.601, 51.738), (-4.718, 51.684), (-4.902, 51.626), (-5.125, 51.706), (-5.168, 51.741), (-5.167, 51.808), (-5.201, 51.861), (-5.262, 51.88), (-5.183, 51.95), (-5.088, 51.996), (-4.879, 52.042), (-4.383, 52.197), (-4.149, 52.326), (-4.051, 52.475), (-3.98, 52.542), (-4.048, 52.558), (-4.079, 52.608), (-4.071, 52.659), (-4.039, 52.704), (-4.118, 52.82), (-4.101, 52.915), (-4.356, 52.897), (-4.584, 52.815), (-4.683, 52.806), (-4.681, 52.844), (-4.638, 52.891), (-4.405, 53.014), (-4.328, 53.105), (-4.269, 53.145), (-4.111, 53.219), (-3.764, 53.308), (-3.646, 53.298), (-3.326, 53.347), (-3.098, 53.26), (-3.166, 53.395), (-3.065, 53.427), (-2.919, 53.305), (-2.864, 53.293), (-2.75, 53.31), (-2.913, 53.35), (-2.97, 53.389), (-3.065, 53.513), (-3.059, 53.586), (-2.925, 53.733), (-3.032, 53.774), (-3.045, 53.844), (-3.027, 53.906), (-2.9, 53.961), (-2.862, 54.044), (-2.846, 54.135), (-2.868, 54.177), (-2.994, 54.171), (-3.11, 54.126), (-3.166, 54.128), (-3.322, 54.229), (-3.569, 54.468), (-3.592, 54.564), (-3.465, 54.773), (-3.268, 54.907), (-3.036, 54.953), (-3.434, 54.964), (-3.55, 54.947), (-3.658, 54.893), (-3.783, 54.87), (-3.958, 54.781), (-4.133, 54.779), (-4.208, 54.837), (-4.253, 54.847), (-4.517, 54.758), (-4.818, 54.846), (-4.89, 54.772), (-4.911, 54.689), (-5.032, 54.761), (-5.135, 54.858), (-5.17, 54.918), (-5.173, 54.986), (-5.117, 55.012), (-5.056, 54.988), (-4.965, 55.149), (-4.721, 55.421), (-4.677, 55.501), (-4.684, 55.554), (-4.724, 55.598), (-4.892, 55.699), (-4.872, 55.874), (-4.826, 55.93), (-4.584, 55.939), (-4.844, 56.051), (-4.8, 56.158), (-4.927, 56.028), (-5.093, 55.987), (-5.115, 55.945), (-5.196, 55.929), (-5.215, 55.889), (-5.228, 55.886), (-5.246, 55.929), (-5.247, 56.0), (-5.223, 56.066), (-5.176, 56.117), (-4.997, 56.233), (-5.282, 56.09), (-5.383, 56.019), (-5.419, 55.975), (-5.373, 55.828), (-5.386, 55.77), (-5.556, 55.39), (-5.589, 55.351), (-5.647, 55.327), (-5.731, 55.334), (-5.768, 55.363), (-5.752, 55.443), (-5.681, 55.624), (-5.605, 55.721), (-5.504, 55.802), (-5.574, 55.792), (-5.623, 55.813), (-5.61, 56.055), (-5.555, 56.135), (-5.535, 56.251), (-5.392, 56.515), (-5.329, 56.556), (-5.313, 56.619), (-5.188, 56.758), (-5.652, 56.532), (-5.865, 56.562), (-5.937, 56.606), (-5.969, 56.69), (-6.058, 56.692), (-6.134, 56.707), (-6.133, 56.718), (-6.035, 56.764), (-5.878, 56.78), (-5.731, 56.853), (-5.861, 56.903), (-5.736, 56.961), (-5.591, 57.102), (-5.562, 57.233), (-5.656, 57.334), (-5.795, 57.379), (-5.818, 57.436), (-5.802, 57.468), (-5.757, 57.499), (-5.582, 57.547), (-5.679, 57.572), (-5.715, 57.601), (-5.745, 57.668), (-5.695, 57.778), (-5.608, 57.881), (-5.349, 57.878), (-5.319, 57.904), (-5.29, 57.905), (-5.157, 57.881), (-5.413, 58.07), (-5.351, 58.144), (-5.356, 58.212), (-5.338, 58.239), (-5.008, 58.263), (-5.081, 58.345), (-5.09, 58.385), (-5.067, 58.52), (-5.017, 58.567), (-4.925, 58.588), (-4.81, 58.573), (-4.715, 58.51), (-4.492, 58.568), (-4.433, 58.513), (-4.189, 58.557), (-3.454, 58.617), (-3.259, 58.65), (-3.053, 58.635), (-3.057, 58.589), (-3.11, 58.515), (-3.101, 58.434), (-3.113, 58.409), (-3.212, 58.321), (-3.99, 57.959), (-4.036, 57.852), (-3.907, 57.84), (-3.857, 57.819), (-3.888, 57.787), (-4.078, 57.677), (-4.135, 57.578), (-3.988, 57.581), (-3.403, 57.708), (-3.295, 57.71), (-3.036, 57.672), (-2.856, 57.692), (-2.244, 57.681), (-2.074, 57.702), (-1.962, 57.677), (-1.867, 57.612), (-1.778, 57.494), (-1.781, 57.474), (-1.934, 57.352), (-2.02, 57.259), (-2.09, 57.103), (-2.26, 56.863), (-2.427, 56.731), (-2.501, 56.637), (-2.593, 56.562), (-2.681, 56.514), (-2.775, 56.483), (-3.047, 56.449), (-3.214, 56.384), (-3.31, 56.363), (-2.885, 56.398), (-2.653, 56.318), (-2.674, 56.253), (-2.768, 56.202), (-2.98, 56.194), (-3.178, 56.08), (-3.362, 56.028), (-3.695, 56.063), (-3.789, 56.095), (-3.704, 56.043), (-3.608, 56.016), (-3.049, 55.952), (-2.837, 56.026), (-2.599, 56.027), (-2.147, 55.903), (-1.83, 55.672), (-1.655, 55.57), (-1.61, 55.498), (-1.423, 55.026), (-1.292, 54.774), (-1.232, 54.704), (-1.154, 54.654), (-0.671, 54.504), (-0.37, 54.279), (-0.233, 54.19), (-0.084, 54.118), (-0.156, 54.081), (-0.206, 54.022), (-0.169, 53.942), (0.115, 53.609), (0.036, 53.641), (-0.074, 53.644), (-0.27, 53.737), (-0.461, 53.716), (-0.66, 53.724), (-0.485, 53.694), (-0.294, 53.692), (0.128, 53.468), (0.271, 53.335), (0.356, 53.16), (0.298, 53.081), (0.046, 52.906), (0.28, 52.809), (0.382, 52.825), (0.559, 52.967), (0.704, 52.977), (0.949, 52.953), (1.056, 52.959), (1.271, 52.925), (1.382, 52.894), (1.657, 52.754), (1.716, 52.677), (1.743, 52.579), (1.747, 52.469), (1.647, 52.279), (1.591, 52.12), (1.413, 51.995), (1.317, 51.957), (1.232, 51.971), (1.228, 51.949), (1.274, 51.902), (1.274, 51.845), (1.188, 51.803), (1.101, 51.785), (0.955, 51.808), (0.752, 51.73), (0.898, 51.689), (0.927, 51.647), (0.891, 51.571), (0.799, 51.538), (0.507, 51.501), (0.425, 51.466), (0.528, 51.484), (0.6, 51.468), (0.646, 51.405), (0.687, 51.387), (0.889, 51.36), (1.257, 51.375), (1.415, 51.363), (1.398, 51.182), (1.366, 51.155), (1.044, 51.047), (0.979, 50.972), (0.96, 50.926), (0.772, 50.934), (0.684, 50.886), (0.532, 50.853), (0.3, 50.776), (0.205, 50.763), (-0.204, 50.814), (-0.451, 50.81), (-0.785, 50.765), (-0.871, 50.773), (-1.133, 50.845), (-1.285, 50.857), (-1.416, 50.897), (-1.334, 50.821), (-1.517, 50.747), (-1.601, 50.733), (-1.866, 50.715), (-2.031, 50.725), (-1.962, 50.628), (-2.036, 50.603), (-2.35, 50.637), (-2.395, 50.631), (-2.433, 50.599), (-2.548, 50.616), (-2.777, 50.706), (-2.901, 50.722), (-2.999, 50.717), (-3.405, 50.632), (-3.485, 50.548), (-3.526, 50.428), (-3.584, 50.322), (-3.68, 50.24), (-3.793, 50.229), (-3.9, 50.286), (-4.103, 50.349), (-4.195, 50.393), (-4.297, 50.359), (-4.507, 50.341), (-4.728, 50.29), (-5.01, 50.161), (-5.049, 50.134), (-5.119, 50.038), (-5.225, 50.021), (-5.323, 50.083), (-5.434, 50.104), (-5.551, 50.083), (-5.622, 50.051), (-5.655, 50.077), (-5.656, 50.132), (-5.571, 50.197), (-5.342, 50.246), (-5.142, 50.374), (-5.004, 50.495), (-4.956, 50.523), (-4.894, 50.534), (-4.861, 50.582), (-4.583, 50.776), (-4.523, 50.977), (-4.296, 51.027), (-4.188, 51.189), (-3.842, 51.231), (-3.608, 51.229), (-3.375, 51.197), (-3.136, 51.205), (-3.042, 51.249), (-2.881, 51.406), (-2.59, 51.609), (-2.433, 51.741)),
+    ((-7.219, 55.092), (-7.377, 55.028), (-7.401, 55.003), (-7.451, 54.877), (-7.55, 54.768), (-7.737, 54.71), (-7.873, 54.718), (-7.911, 54.698), (-7.886, 54.666), (-7.746, 54.616), (-7.754, 54.595), (-7.794, 54.571), (-8.044, 54.512), (-8.145, 54.454), (-8.118, 54.414), (-7.884, 54.284), (-7.855, 54.215), (-7.679, 54.187), (-7.607, 54.144), (-7.409, 54.137), (-7.355, 54.121), (-7.325, 54.133), (-7.155, 54.24), (-7.203, 54.302), (-7.05, 54.408), (-7.008, 54.407), (-6.877, 54.329), (-6.858, 54.269), (-6.803, 54.214), (-6.767, 54.196), (-6.67, 54.185), (-6.647, 54.163), (-6.664, 54.085), (-6.65, 54.059), (-6.403, 54.061), (-6.304, 54.095), (-6.218, 54.089), (-6.176, 54.054), (-6.157, 54.017), (-6.231, 54.004), (-6.308, 54.011), (-6.345, 53.987), (-6.348, 53.941), (-6.322, 53.882), (-6.27, 53.84), (-6.195, 53.641), (-6.142, 53.578), (-6.129, 53.391), (-6.152, 53.366), (-6.045, 53.091), (-6.027, 52.927), (-6.131, 52.807), (-6.169, 52.738), (-6.199, 52.663), (-6.217, 52.543), (-6.345, 52.402), (-6.463, 52.345), (-6.325, 52.247), (-6.438, 52.203), (-6.561, 52.189), (-6.697, 52.214), (-6.782, 52.21), (-6.89, 52.159), (-6.915, 52.169), (-6.966, 52.25), (-7.003, 52.166), (-7.082, 52.139), (-7.216, 52.145), (-7.441, 52.123), (-7.527, 52.099), (-7.625, 51.993), (-7.872, 51.935), (-7.952, 51.866), (-8.058, 51.826), (-8.145, 51.814), (-8.29, 51.891), (-8.409, 51.889), (-8.372, 51.876), (-8.347, 51.848), (-8.336, 51.793), (-8.349, 51.739), (-8.408, 51.712), (-8.478, 51.707), (-8.588, 51.651), (-8.734, 51.636), (-8.813, 51.585), (-9.296, 51.498), (-9.463, 51.529), (-9.737, 51.474), (-9.835, 51.483), (-9.71, 51.604), (-9.525, 51.681), (-9.58, 51.689), (-10.121, 51.601), (-10.069, 51.656), (-9.803, 51.78), (-9.75, 51.824), (-9.599, 51.874), (-10.084, 51.771), (-10.212, 51.784), (-10.242, 51.812), (-10.341, 51.799), (-10.379, 51.869), (-10.232, 51.975), (-10.146, 52.02), (-9.946, 52.08), (-9.91, 52.123), (-9.956, 52.137), (-10.39, 52.135), (-10.357, 52.207), (-10.211, 52.272), (-10.132, 52.282), (-9.937, 52.238), (-9.772, 52.25), (-9.841, 52.291), (-9.853, 52.375), (-9.906, 52.404), (-9.761, 52.466), (-9.632, 52.547), (-9.056, 52.621), (-8.783, 52.68), (-8.923, 52.712), (-8.99, 52.755), (-9.098, 52.668), (-9.175, 52.635), (-9.394, 52.617), (-9.561, 52.654), (-9.764, 52.58), (-9.917, 52.57), (-9.74, 52.648), (-9.465, 52.823), (-9.394, 52.896), (-9.416, 52.929), (-9.462, 52.947), (-9.299, 53.098), (-9.242, 53.125), (-9.138, 53.129), (-8.997, 53.162), (-8.93, 53.207), (-9.14, 53.25), (-9.514, 53.238), (-9.582, 53.272), (-9.602, 53.323), (-9.626, 53.334), (-9.825, 53.32), (-9.876, 53.343), (-9.795, 53.395), (-9.899, 53.407), (-10.004, 53.397), (-10.091, 53.413), (-10.094, 53.446), (-10.054, 53.478), (-10.106, 53.509), (-10.117, 53.549), (-10.062, 53.568), (-10.001, 53.561), (-9.878, 53.59), (-9.721, 53.604), (-9.91, 53.658), (-9.902, 53.727), (-9.745, 53.781), (-9.578, 53.805), (-9.591, 53.841), (-9.579, 53.88), (-9.748, 53.891), (-9.914, 53.864), (-9.896, 53.938), (-9.856, 54.004), (-9.856, 54.095), (-9.934, 54.075), (-9.944, 54.142), (-9.977, 54.187), (-10.093, 54.156), (-10.09, 54.216), (-10.056, 54.258), (-9.996, 54.276), (-9.825, 54.269), (-9.717, 54.3), (-9.562, 54.309), (-9.316, 54.299), (-9.146, 54.21), (-9.002, 54.288), (-8.747, 54.263), (-8.588, 54.231), (-8.546, 54.241), (-8.568, 54.304), (-8.623, 54.347), (-8.554, 54.404), (-8.471, 54.442), (-8.23, 54.507), (-8.193, 54.58), (-8.133, 54.641), (-8.457, 54.609), (-8.764, 54.681), (-8.715, 54.732), (-8.538, 54.783), (-8.528, 54.809), (-8.377, 54.889), (-8.412, 54.965), (-8.393, 55.02), (-8.326, 55.056), (-8.275, 55.146), (-8.138, 55.16), (-8.006, 55.195), (-7.803, 55.2), (-7.751, 55.186), (-7.763, 55.248), (-7.667, 55.256), (-7.63, 55.244), (-7.613, 55.2), (-7.57, 55.171), (-7.557, 55.122), (-7.634, 55.055), (-7.59, 55.025), (-7.659, 54.971), (-7.478, 55.047), (-7.502, 55.145), (-7.531, 55.194), (-7.518, 55.248), (-7.458, 55.282), (-7.302, 55.299), (-7.366, 55.36), (-7.247, 55.353), (-7.155, 55.305), (-6.962, 55.238), (-7.056, 55.178), (-7.173, 55.137), (-7.219, 55.092)),
+    ((-6.218, 54.089), (-6.304, 54.095), (-6.403, 54.061), (-6.65, 54.059), (-6.664, 54.085), (-6.647, 54.163), (-6.67, 54.185), (-6.767, 54.196), (-6.803, 54.214), (-6.858, 54.269), (-6.877, 54.329), (-7.008, 54.407), (-7.05, 54.408), (-7.203, 54.302), (-7.155, 54.24), (-7.325, 54.133), (-7.355, 54.121), (-7.409, 54.137), (-7.607, 54.144), (-7.679, 54.187), (-7.855, 54.215), (-7.884, 54.284), (-8.118, 54.414), (-8.145, 54.454), (-8.044, 54.512), (-7.794, 54.571), (-7.754, 54.595), (-7.746, 54.616), (-7.886, 54.666), (-7.911, 54.698), (-7.873, 54.718), (-7.737, 54.71), (-7.55, 54.768), (-7.451, 54.877), (-7.401, 55.003), (-7.377, 55.028), (-7.219, 55.092), (-7.179, 55.057), (-7.101, 55.048), (-7.031, 55.081), (-6.947, 55.183), (-6.699, 55.193), (-6.475, 55.241), (-6.129, 55.217), (-6.036, 55.145), (-5.986, 55.03), (-5.869, 54.916), (-5.717, 54.817), (-5.711, 54.757), (-5.879, 54.684), (-5.879, 54.641), (-5.739, 54.673), (-5.583, 54.663), (-5.528, 54.62), (-5.47, 54.5), (-5.484, 54.442), (-5.526, 54.46), (-5.569, 54.513), (-5.671, 54.55), (-5.646, 54.478), (-5.656, 54.382), (-5.558, 54.371), (-5.607, 54.273), (-5.826, 54.236), (-5.938, 54.089), (-6.019, 54.051), (-6.12, 54.059), (-6.218, 54.089)),
+    ((-6.199, 58.363), (-6.326, 58.189), (-6.376, 58.185), (-6.419, 58.141), (-6.555, 58.093), (-6.437, 58.092), (-6.403, 58.076), (-6.402, 58.041), (-6.425, 58.021), (-6.578, 57.941), (-6.683, 57.911), (-6.797, 57.828), (-6.854, 57.827), (-6.957, 57.75), (-7.013, 57.762), (-7.083, 57.814), (-6.956, 57.865), (-6.944, 57.894), (-6.857, 57.924), (-7.057, 58.003), (-6.985, 58.05), (-7.077, 58.079), (-7.088, 58.095), (-7.085, 58.182), (-7.028, 58.222), (-6.95, 58.218), (-6.886, 58.183), (-6.812, 58.196), (-6.726, 58.189), (-6.788, 58.284), (-6.776, 58.302), (-6.237, 58.503), (-6.194, 58.435), (-6.199, 58.363)),
+    ((-1.308, 60.538), (-1.287, 60.467), (-1.236, 60.485), (-1.158, 60.418), (-1.052, 60.444), (-1.066, 60.382), (-1.179, 60.114), (-1.199, 60.007), (-1.245, 59.971), (-1.299, 59.879), (-1.356, 59.911), (-1.276, 60.115), (-1.291, 60.153), (-1.323, 60.188), (-1.481, 60.173), (-1.499, 60.222), (-1.641, 60.237), (-1.664, 60.283), (-1.577, 60.298), (-1.494, 60.292), (-1.375, 60.333), (-1.45, 60.469), (-1.572, 60.494), (-1.553, 60.517), (-1.498, 60.53), (-1.414, 60.599), (-1.364, 60.61), (-1.302, 60.608), (-1.308, 60.538)),
+    ((-6.145, 57.505), (-6.164, 57.409), (-6.136, 57.314), (-6.068, 57.284), (-5.88, 57.263), (-5.706, 57.269), (-5.672, 57.253), (-5.669, 57.227), (-5.914, 57.063), (-5.987, 57.044), (-6.015, 57.052), (-6.034, 57.201), (-6.163, 57.182), (-6.266, 57.184), (-6.323, 57.202), (-6.442, 57.327), (-6.675, 57.363), (-6.761, 57.442), (-6.704, 57.496), (-6.643, 57.483), (-6.583, 57.507), (-6.617, 57.563), (-6.379, 57.603), (-6.358, 57.667), (-6.306, 57.672), (-6.247, 57.651), (-6.166, 57.585), (-6.145, 57.505)),
+    ((-3.02, 59.058), (-3.071, 59.005), (-2.818, 58.982), (-2.762, 58.956), (-2.793, 58.907), (-2.826, 58.893), (-2.864, 58.891), (-2.995, 58.939), (-3.167, 58.919), (-3.223, 58.939), (-3.242, 59.0), (-3.304, 58.967), (-3.332, 58.971), (-3.354, 59.019), (-3.347, 59.065), (-3.31, 59.131), (-3.249, 59.144), (-3.156, 59.136), (-3.051, 59.099), (-3.019, 59.076), (-3.02, 59.058)),
+    ((-5.778, 56.344), (-6.176, 56.289), (-6.313, 56.294), (-6.326, 56.321), (-6.298, 56.339), (-6.185, 56.357), (-6.139, 56.491), (-6.311, 56.552), (-6.32, 56.569), (-6.286, 56.612), (-6.182, 56.643), (-6.103, 56.646), (-6.03, 56.61), (-5.947, 56.535), (-5.836, 56.523), (-5.761, 56.491), (-5.778, 56.344)),
+    ((-6.129, 55.931), (-6.058, 55.723), (-6.055, 55.695), (-6.088, 55.658), (-6.253, 55.607), (-6.305, 55.607), (-6.27, 55.67), (-6.302, 55.728), (-6.286, 55.773), (-6.302, 55.781), (-6.491, 55.697), (-6.463, 55.808), (-6.413, 55.855), (-6.344, 55.874), (-6.311, 55.856), (-6.129, 55.931)),
+    ((-2.729, 59.187), (-2.815, 59.162), (-2.852, 59.182), (-2.861, 59.247), (-3.013, 59.291), (-3.052, 59.324), (-2.976, 59.347), (-2.862, 59.288), (-2.815, 59.241), (-2.731, 59.227), (-2.72, 59.219), (-2.729, 59.187)),
+    ((-5.97, 55.815), (-6.042, 55.807), (-6.071, 55.848), (-6.072, 55.893), (-6.041, 55.926), (-5.912, 55.975), (-5.97, 55.992), (-5.939, 56.045), (-5.8, 56.109), (-5.725, 56.119), (-5.797, 56.006), (-5.97, 55.815)),
+    ((-1.066, 50.69), (-1.149, 50.656), (-1.196, 50.599), (-1.251, 50.589), (-1.306, 50.589), (-1.515, 50.67), (-1.563, 50.666), (-1.516, 50.703), (-1.386, 50.734), (-1.313, 50.773), (-1.144, 50.735), (-1.066, 50.69)),
+    ((-4.315, 53.417), (-4.155, 53.303), (-4.049, 53.306), (-4.084, 53.264), (-4.373, 53.134), (-4.419, 53.178), (-4.472, 53.176), (-4.553, 53.26), (-4.568, 53.386), (-4.462, 53.419), (-4.315, 53.417)),
+    ((-5.105, 55.449), (-5.231, 55.448), (-5.331, 55.481), (-5.393, 55.618), (-5.371, 55.667), (-5.318, 55.709), (-5.252, 55.717), (-5.185, 55.691), (-5.105, 55.574), (-5.095, 55.494), (-5.105, 55.449)),
+    ((-1.043, 60.514), (-1.068, 60.502), (-1.166, 60.604), (-1.093, 60.72), (-1.006, 60.717), (-0.992, 60.686), (-1.0, 60.658), (-1.049, 60.647), (-1.035, 60.593), (-1.043, 60.514)),
+    ((-3.165, 58.794), (-3.279, 58.782), (-3.367, 58.84), (-3.401, 58.882), (-3.395, 58.91), (-3.357, 58.919), (-3.272, 58.905), (-3.228, 58.857), (-3.212, 58.814), (-3.165, 58.794)),
+    ((-0.774, 60.812), (-0.826, 60.716), (-0.825, 60.684), (-0.922, 60.697), (-0.938, 60.746), (-0.916, 60.81), (-0.865, 60.806), (-0.823, 60.832), (-0.774, 60.812)),
+    ((-7.206, 57.683), (-7.093, 57.627), (-7.183, 57.533), (-7.321, 57.534), (-7.515, 57.602), (-7.499, 57.636), (-7.47, 57.653), (-7.271, 57.657), (-7.206, 57.683)),
+    ((-7.417, 56.965), (-7.505, 56.952), (-7.543, 56.972), (-7.523, 57.007), (-7.455, 57.019), (-7.407, 57.0), (-7.399, 56.983), (-7.417, 56.965)),
+    ((-9.956, 53.987), (-9.952, 53.885), (-10.027, 53.921), (-10.062, 53.96), (-10.266, 53.978), (-10.181, 54.017), (-9.996, 54.004), (-9.956, 53.987)),
+    ((-2.549, 59.231), (-2.662, 59.23), (-2.604, 59.289), (-2.536, 59.304), (-2.407, 59.298), (-2.43, 59.271), (-2.549, 59.231)),
+    ((-7.25, 57.115), (-7.347, 57.115), (-7.381, 57.131), (-7.422, 57.229), (-7.411, 57.381), (-7.267, 57.372), (-7.25, 57.115)),
+    ((-6.608, 56.585), (-6.664, 56.579), (-6.669, 56.594), (-6.57, 56.661), (-6.484, 56.666), (-6.608, 56.585)),
+    ((-6.279, 56.965), (-6.346, 56.954), (-6.433, 57.018), (-6.322, 57.051), (-6.261, 57.01), (-6.279, 56.965)),
+    ((-2.929, 58.742), (-2.975, 58.757), (-3.035, 58.823), (-2.896, 58.828), (-2.929, 58.742)),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +477,93 @@ def fallback_opportunity_areas(ctx: dict) -> dict:
     return {"type": "FeatureCollection", "name": "opportunity_areas_fallback", "features": feats}
 
 
+def _uk_place_rows() -> list[dict]:
+    """One row per UK place used by the UK-wide fallbacks.
+
+    The 33 London boroughs come first (they carry the ONS codes), then every
+    other city in :data:`UK_CITIES`.
+    """
+    rows = []
+    for name, (lon, lat) in BOROUGH_CENTROIDS.items():
+        rows.append({"name": name, "lon": lon, "lat": lat, "nation": "England",
+                     "population": BOROUGH_POPULATION.get(name, 200000),
+                     "code": LONDON_LA_CODES.get(name, "")})
+    for name, city in UK_CITIES.items():
+        if name in BOROUGH_CENTROIDS or name == "London":
+            continue  # Greater London is already covered borough by borough
+        rows.append({"name": name, "lon": city["lon"], "lat": city["lat"],
+                     "nation": city["nation"], "population": city["population"],
+                     "code": "FB-" + hashlib.sha256(name.encode()).hexdigest()[:8].upper()})
+    return rows
+
+
+def fallback_lad_uk(ctx: dict) -> dict:
+    """UK local-authority stand-ins: London boroughs plus every UK city."""
+    rng = _rng("lad_uk")
+    feats = []
+    for row in _uk_place_rows():
+        scale = 1.4 if row["population"] > 500000 else 1.0
+        rx = (0.020 + rng.random() * 0.012) * scale
+        ry = (0.014 + rng.random() * 0.008) * scale
+        feats.append({
+            "type": "Feature",
+            "properties": {"name": row["name"], "code": row["code"],
+                           "nation": row["nation"], "population": row["population"]},
+            "geometry": {"type": "Polygon",
+                         "coordinates": _borough_polygon(row["lon"], row["lat"], rx, ry)},
+        })
+    return {"type": "FeatureCollection", "name": "lad_uk_fallback", "features": feats}
+
+
+def fallback_census_uk(ctx: dict) -> list[dict]:
+    """Deterministic UK-wide Census 2021-style attributes for every place row."""
+    rng = _rng("census_uk")
+    rows = []
+    for row in _uk_place_rows():
+        pop = row["population"]
+        car = rng.uniform(0.24, 0.78)
+        rows.append({
+            "area": row["name"], "nation": row["nation"],
+            "usual_residents": pop,
+            "employed_residents": int(pop * (0.42 + rng.random() * 0.12)),
+            "households": int(pop / 2.35),
+            "car_owning_households_pct": round(car * 100, 1),
+            "cars_per_household": round(car * 1.15, 3),
+        })
+    return rows
+
+
+def fallback_imd_uk(ctx: dict) -> list[dict]:
+    """Deterministic UK IMD ranks/deciles for every place row."""
+    rows = []
+    for row in _uk_place_rows():
+        h = int(hashlib.sha256(("imd:" + row["name"]).encode()).hexdigest()[:8], 16)
+        rank = 1 + h % 33000
+        rows.append({
+            "area_code": row["code"], "area": row["name"], "nation": row["nation"],
+            "imd_rank": rank, "decile": min(10, 1 + rank * 10 // 33000),
+        })
+    return rows
+
+
+def fallback_naptan_uk(ctx: dict) -> list[dict]:
+    """Deterministic UK-wide NaPTAN-style stop list around every place row."""
+    rng = _rng("naptan_uk")
+    stops = []
+    idx = 0
+    for row in _uk_place_rows():
+        for k in range(14):
+            idx += 1
+            stops.append({
+                "ATCOCode": f"FB{idx:010d}",
+                "CommonName": f"{row['name']} stop {k + 1}",
+                "Longitude": round(row["lon"] + rng.uniform(-0.02, 0.02), 5),
+                "Latitude": round(row["lat"] + rng.uniform(-0.012, 0.012), 5),
+                "StopType": rng.choice(["BCT", "BCS", "BCQ", "RLY"]),
+            })
+    return stops
+
+
 def fallback_osm_graph(kind: str, ctx: dict):
     import networkx as nx
 
@@ -378,6 +571,8 @@ def fallback_osm_graph(kind: str, ctx: dict):
     xmin, ymin, xmax, ymax = ctx.get("bbox", DEFAULT_BBOX)
     # London-calibrated street density: ~14 nodes/km^2 walk, ~4 drive, ~0.5 rail.
     spacing = {"walk": 0.0022, "drive": 0.0042, "rail": 0.012}.get(kind, 0.003)
+    # A UK-wide bbox at 0.0022 deg would be tens of millions of nodes; cap the grid.
+    spacing = max(spacing, (xmax - xmin) / 160, (ymax - ymin) / 160)
     g = nx.MultiDiGraph(crs="EPSG:4326", mode=kind)
     cols = max(2, int((xmax - xmin) / spacing))
     rows = max(2, int((ymax - ymin) / spacing))
@@ -467,11 +662,12 @@ LONDON_LA_CODES = {
 }
 
 
-def _nomis_table(dataset: str, codes: list[str]) -> list[dict]:
+def _nomis_table(dataset: str, codes: list[str], timeout: int = 180,
+                 retries: int = 2) -> list[dict]:
     """Fetch a Nomis Census 2021 table for the given local authority ONS codes."""
     raw = _http_get(f"https://www.nomisweb.co.uk/api/v01/dataset/{dataset}.data.csv",
                     params={"geography": ",".join(codes), "measures": "20100",
-                            "time": "2021"}, timeout=180)
+                            "time": "2021"}, timeout=timeout, retries=retries)
     import io
 
     text = raw.decode("utf-8-sig", errors="replace")
@@ -558,7 +754,8 @@ def fetch_imd(ctx: dict) -> list[dict]:
 
 def fetch_naptan(ctx: dict) -> list[dict]:
     raw = _http_get("https://naptan.api.dft.gov.uk/v1/access-nodes",
-                    params={"dataFormat": "csv", "stopAreaTypeCode": "BCS"}, timeout=180)
+                    params={"dataFormat": "csv", "stopAreaTypeCode": "BCS"},
+                    timeout=int(ctx.get("timeout", 180)))
     text = raw.decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(text.splitlines())
     xmin, ymin, xmax, ymax = ctx.get("bbox", DEFAULT_BBOX)
@@ -572,7 +769,7 @@ def fetch_naptan(ctx: dict) -> list[dict]:
             rows.append({"ATCOCode": row["ATCOCode"], "CommonName": row.get("CommonName", ""),
                          "Longitude": lon, "Latitude": lat, "StopType": row.get("StopType", "")})
     if not rows:
-        raise RuntimeError("NaPTAN returned no stops in the London bbox")
+        raise RuntimeError(f"NaPTAN returned no stops in bbox {xmin, ymin, xmax, ymax}")
     return rows
 
 
@@ -589,6 +786,120 @@ def fetch_opportunity_areas(ctx: dict) -> dict:
             if url.lower().endswith((".geojson", ".json")):
                 return json.loads(_http_get(url, timeout=120))
     raise RuntimeError("Opportunity Areas GeoJSON resource not found on London Datastore")
+
+
+# UK-wide live sources -------------------------------------------------------
+def _nation_of_code(code: str) -> str:
+    """Nation from the first letter of an ONS geography code (E/S/W/N)."""
+    return {"E": "England", "S": "Scotland", "W": "Wales",
+            "N": "Northern Ireland"}.get(str(code or "")[:1].upper(), "")
+
+
+def fetch_lad_uk(ctx: dict) -> dict:
+    """UK Local Authority Districts from the ONS ArcGIS boundary service."""
+    gj = _arcgis_query_all("Local_Authority_Districts_December_2022_UK_BGC_V2",
+                           ctx.get("bbox", DEFAULT_BBOX), fields="LAD22CD,LAD22NM",
+                           timeout=60, retries=0)
+    for feat in gj.get("features", []):
+        props = feat.setdefault("properties", {})
+        name = props.get("LAD22NM") or ""
+        props["name"] = name
+        props["code"] = props.get("LAD22CD", "")
+        props["nation"] = _nation_of_code(props["code"])
+        props["population"] = None
+    if not gj.get("features"):
+        raise RuntimeError("ONS LAD query returned no features")
+    return _simplify_geojson(json.dumps(gj).encode(), 3)
+
+
+def fetch_census_uk(ctx: dict) -> list[dict]:
+    """Census 2021 UK local-authority table from Nomis (TYPE480 = all UK LAs)."""
+    pop_table = _nomis_table("NM_2021_1", ["TYPE480"], timeout=45, retries=0)
+    cars_table = _nomis_table("NM_2063_1", ["TYPE480"], timeout=45, retries=0)
+    work_table = _nomis_table("NM_2083_1", ["TYPE480"], timeout=45, retries=0)
+    if not pop_table or not cars_table:
+        raise RuntimeError("Nomis Census 2021 returned no UK rows")
+    pop: dict[str, int] = {}
+    names: dict[str, str] = {}
+    households: dict[str, int] = {}
+    car_owning: dict[str, float] = {}
+    cars_total: dict[str, float] = {}
+    employed: dict[str, float] = {}
+    for row in pop_table:
+        code = row.get("GEOGRAPHY_CODE", "")
+        if row.get("C2021_RESTYPE_3") == "0":
+            pop[code] = int(float(row["OBS_VALUE"]))
+            names[code] = row.get("GEOGRAPHY_NAME", "")
+    for row in cars_table:
+        code = row.get("GEOGRAPHY_CODE", "")
+        if code not in pop:
+            continue
+        cat, value = row.get("C2021_CARS_5"), float(row["OBS_VALUE"])
+        if cat == "0":
+            households[code] = int(value)
+        elif cat == "1":
+            car_owning.setdefault(code, 0.0)
+            cars_total.setdefault(code, 0.0)
+        elif cat in ("2", "3", "4"):
+            cars = {"2": 1, "3": 2, "4": 3}[cat]
+            car_owning[code] = car_owning.get(code, 0.0) + value
+            cars_total[code] = cars_total.get(code, 0.0) + cars * value
+    for row in work_table:
+        code = row.get("GEOGRAPHY_CODE", "")
+        if code in pop and row.get("C2021_EASTAT_20") in ("1002", "1007"):
+            employed[code] = employed.get(code, 0.0) + float(row["OBS_VALUE"])
+    rows = []
+    for code, residents in pop.items():
+        hh = households.get(code, 0)
+        rows.append({
+            "area": names.get(code, code), "nation": _nation_of_code(code),
+            "usual_residents": residents,
+            "employed_residents": int(round(employed.get(code, 0.0))),
+            "households": hh,
+            "car_owning_households_pct": round(100 * car_owning.get(code, 0.0) / hh, 1) if hh else 0.0,
+            "cars_per_household": round(cars_total.get(code, 0.0) / hh, 3) if hh else 0.0,
+        })
+    if len(rows) < 100 or len({r["nation"] for r in rows}) < 4:
+        raise RuntimeError(f"Nomis UK census join produced {len(rows)} rows")
+    return rows
+
+
+# (nation, ArcGIS service, outFields, code field, name field, rank field)
+IMD_UK_SERVICES = (
+    ("England", "Index_of_Multiple_Deprivation_Dec_2019_Lookup_in_England_2022",
+     "LSOA11CD,LAD19NM,IMD19", "LSOA11CD", "LAD19NM", "IMD19"),
+    ("Scotland", "Scottish_Index_of_Multiple_Deprivation_2020", "*",
+     "DataZone", "IZName", "SIMD2020V2Rank"),
+    ("Wales", "Welsh_Index_of_Multiple_Deprivation_2019", "*",
+     "LSOA11CD", "LSOA11NM", "WIMD2019"),
+    ("Northern Ireland", "Northern_Ireland_Multiple_Deprivation_Measure_2017", "*",
+     "SOA_CODE", "SOA_NAME", "MDM_Rank"),
+)
+
+
+def fetch_imd_uk(ctx: dict) -> list[dict]:
+    """UK IMD deciles; only accepted when all four nations' lookups respond."""
+    rows = []
+    for nation, service, fields, code_key, name_key, rank_key in IMD_UK_SERVICES:
+        gj = _arcgis_query_all(service, ctx.get("bbox", DEFAULT_BBOX),
+                               fields=fields, timeout=30, retries=0)
+        for feat in gj.get("features", []):
+            props = feat.get("properties") or {}
+            try:
+                rank = int(float(props[rank_key]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            rows.append({"area_code": str(props.get(code_key, "")),
+                         "area": str(props.get(name_key, "")), "nation": nation,
+                         "imd_rank": rank, "decile": min(10, 1 + rank * 10 // 33000)})
+    if len({r["nation"] for r in rows}) < len(IMD_UK_SERVICES):
+        raise RuntimeError("UK-wide IMD lookup incomplete; using the deterministic fallback")
+    return rows
+
+
+def fetch_naptan_uk(ctx: dict) -> list[dict]:
+    """UK NaPTAN stops from the DfT API, bounded to a 30s timeout."""
+    return fetch_naptan({**ctx, "timeout": 30, "bbox": ctx.get("bbox", UK_BBOX)})
 
 
 def fetch_osm_graph(kind: str, ctx: dict):
@@ -692,22 +1003,168 @@ def tile_path(z: int, x: int, y: int, root: Path | None = None) -> Path:
     return tiles_dir(root) / str(z) / str(x) / f"{y}.png"
 
 
+# Branded offline basemap ----------------------------------------------------
+TILE_SEA = (207, 227, 240)
+TILE_LAND = (240, 245, 233)
+TILE_COAST = (0, 62, 116)      # Imperial Blue
+TILE_LAD = (150, 176, 200)
+TILE_GRID = (188, 212, 230)
+TILE_INK = (0, 62, 116)
+_TILE_CACHE: dict[str, Any] = {}
+
+
+def _ring_bbox(ring) -> tuple[float, float, float, float]:
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _merc(lat: float) -> float:
+    """Web Mercator y fraction in [0, 1] (0 = north edge)."""
+    lat_r = math.radians(max(-85.05112878, min(85.05112878, lat)))
+    return (1.0 - math.asinh(math.tan(lat_r)) / math.pi) / 2.0
+
+
+def _bbox_overlaps(a: tuple[float, float, float, float],
+                   b: tuple[float, float, float, float]) -> bool:
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
+
+
+def _tile_px(lon: float, lat: float, z: int, x: int, y: int) -> tuple[float, float]:
+    """Pixel position of lon/lat inside tile z/x/y (Web Mercator)."""
+    n = 2 ** z
+    return (lon + 180.0) / 360.0 * n * TILE_SIZE - x * TILE_SIZE, \
+        _merc(lat) * n * TILE_SIZE - y * TILE_SIZE
+
+
+def _projected_ring(ring) -> tuple:
+    """(bbox, lons, mercator-y fractions): the per-tile-independent half of the projection."""
+    lons = tuple(float(p[0]) for p in ring)
+    mercs = tuple(_merc(float(p[1])) for p in ring)
+    return (min(lons), min(p[1] for p in ring), max(lons), max(p[1] for p in ring)), lons, mercs
+
+
+def _coast_rings() -> list:
+    if "coast" not in _TILE_CACHE:
+        _TILE_CACHE["coast"] = [_projected_ring(r) for r in UK_COASTLINE]
+    return _TILE_CACHE["coast"]
+
+
+def _geometry_rings(geometry: dict):
+    """Every exterior/interior ring of a GeoJSON Polygon/MultiPolygon."""
+    kind = geometry.get("type")
+    if kind == "Polygon":
+        yield from geometry.get("coordinates") or []
+    elif kind == "MultiPolygon":
+        for poly in geometry.get("coordinates") or []:
+            yield from poly
+
+
+def _lad_rings() -> list:
+    """Cached LAD boundary rings from lad_uk (re-read only when the file changes)."""
+    path = dataset_path("lad_uk")
+    if not path.exists():
+        return []
+    stamp = path.stat().st_mtime_ns
+    if _TILE_CACHE.get("lad_stamp") == stamp:
+        return _TILE_CACHE["lad"]
+    rings = []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for feat in data.get("features", []):
+            for ring in _geometry_rings(feat.get("geometry") or {}):
+                pts = [p for p in ring if len(p) >= 2]
+                if len(pts) >= 3:
+                    rings.append(_projected_ring(pts))
+    except Exception:
+        rings = []
+    _TILE_CACHE["lad_stamp"] = stamp
+    _TILE_CACHE["lad"] = rings
+    return rings
+
+
+def _nice_step(span: float) -> float:
+    raw = max(span / 4.0, 1e-6)
+    mag = 10 ** math.floor(math.log10(raw))
+    for mult in (1, 2, 5, 10):
+        if raw <= mult * mag:
+            return mult * mag
+    return 10 * mag
+
+
 def fallback_tile_png(z: int, x: int, y: int) -> bytes:
-    """Deterministic branded grid tile used when a tile cannot be downloaded."""
+    """Deterministic branded UK map tile used when a tile cannot be downloaded.
+
+    Renders the embedded UK coastline, cached LAD boundaries (when lad_uk is
+    cached), a graticule, a north arrow, a scale bar and the z/x/y label.  Sea
+    tiles still get graticule, waves and labelling so they are never flat.
+    """
     from io import BytesIO
 
     from PIL import Image, ImageDraw
 
-    img = Image.new("RGB", (TILE_SIZE, TILE_SIZE), (245, 245, 245))
+    img = Image.new("RGB", (TILE_SIZE, TILE_SIZE), TILE_SEA)
     draw = ImageDraw.Draw(img)
-    for i in range(0, TILE_SIZE + 1, 64):
-        draw.line([(i, 0), (i, TILE_SIZE)], fill=(228, 228, 233), width=1)
-        draw.line([(0, i), (TILE_SIZE, i)], fill=(228, 228, 233), width=1)
-    draw.rectangle([0, 0, TILE_SIZE - 1, TILE_SIZE - 1], outline=(220, 220, 226))
-    draw.rectangle([0, 0, 6, 6], fill=(0, 0, 205))
-    draw.text((8, TILE_SIZE - 20), f"{z}/{x}/{y}", fill=(112, 128, 144))
+    lon0, lat0, lon1, lat1 = tile_lonlat(z, x, y)
+    tile_box = (lon0, lat0, lon1, lat1)
+    # Affine pixel transform: x depends only on lon, y only on the Mercator lat.
+    n = 2 ** z
+    scale_x = n * TILE_SIZE / 360.0
+    off_x = (n / 2 - x) * TILE_SIZE
+    scale_y = n * TILE_SIZE
+    off_y = -y * TILE_SIZE
+
+    # Graticule at a scale-appropriate step.
+    step = _nice_step(max(lon1 - lon0, lat1 - lat0))
+    lon = math.ceil(lon0 / step) * step
+    while lon <= lon1:
+        px = lon * scale_x + off_x
+        draw.line([(px, 0), (px, TILE_SIZE)], fill=TILE_GRID, width=1)
+        lon += step
+    lat = math.ceil(lat0 / step) * step
+    while lat <= lat1:
+        py = _merc(lat) * scale_y + off_y
+        draw.line([(0, py), (TILE_SIZE, py)], fill=TILE_GRID, width=1)
+        lat += step
+
+    land_drawn = False
+    for box, lons, mercs in _coast_rings():
+        if not _bbox_overlaps(box, tile_box):
+            continue
+        draw.polygon([(lon * scale_x + off_x, m * scale_y + off_y)
+                      for lon, m in zip(lons, mercs)], fill=TILE_LAND, outline=TILE_COAST)
+        land_drawn = True
+
+    lad_drawn = False
+    for box, lons, mercs in _lad_rings():
+        if not _bbox_overlaps(box, tile_box):
+            continue
+        draw.line([(lon * scale_x + off_x, m * scale_y + off_y)
+                   for lon, m in zip(lons, mercs)], fill=TILE_LAD, width=1)
+        lad_drawn = True
+
+    if not land_drawn and not lad_drawn:
+        # Open sea: a few deterministic wave dashes keep the tile non-flat.
+        n = 2 ** z
+        h = int(hashlib.sha256(f"{z}/{x}/{y}".encode()).hexdigest()[:8], 16)
+        for k in range(5):
+            wx = 20 + (h >> (k * 5)) % 200
+            wy = 30 + (h >> (k * 5 + 3)) % 190
+            draw.arc([wx, wy, wx + 14, wy + 6], 200, 340, fill=(170, 200, 222), width=1)
+
+    # North arrow, scale bar and tile label in Imperial colours.
+    draw.polygon([(238, 12), (232, 26), (238, 23), (244, 26)], fill=TILE_INK)
+    draw.text((235, 28), "N", fill=TILE_INK)
+    metres_per_px = 156543.03392 * math.cos(math.radians((lat0 + lat1) / 2)) / (2 ** z)
+    bar_metres = _nice_step(metres_per_px * 56)
+    bar_px = bar_metres / metres_per_px
+    draw.line([(250 - bar_px, 244), (250, 244)], fill=TILE_INK, width=2)
+    draw.text((250 - bar_px, 232), f"{bar_metres / 1000:g} km"
+              if bar_metres >= 1000 else f"{bar_metres:g} m", fill=TILE_INK)
+    draw.text((6, 240), f"{z}/{x}/{y}", fill=TILE_INK)
+
     buf = BytesIO()
-    img.save(buf, format="PNG", optimize=True)
+    img.save(buf, format="PNG", compress_level=1)
     return buf.getvalue()
 
 
@@ -732,23 +1189,25 @@ def _looks_blank_tile(raw: bytes) -> bool:
         return False
 
 
-def _download_tile(z: int, x: int, y: int, root: Path | None) -> str:
-    """Download a tile, preferring Positron and falling back to OSM. Returns provider."""
-    raw = b""
-    try:
-        raw = _http_get(CARTO_TILE_URL.format(z=z, x=x, y=y), timeout=30, retries=1)
-    except Exception:
-        raw = b""
-    provider = "carto"
-    if not raw.startswith(b"\x89PNG\r\n\x1a\n") or _looks_blank_tile(raw):
-        raw = _http_get(OSM_TILE_URL.format(z=z, x=x, y=y), timeout=45, retries=1)
-        provider = "osm"
-    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise RuntimeError("tile server did not return a PNG")
-    path = tile_path(z, x, y, root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(raw)
-    return provider
+def _download_tile(z: int, x: int, y: int, root: Path | None = None,
+                   timeout: int = TILE_TIMEOUT) -> str:
+    """Download a tile, preferring Positron and falling back to OSM. Returns provider.
+
+    Both attempts are bounded by ``timeout`` with no retries: a slow tile server
+    must never hold up the cache build.
+    """
+    for provider, template in (("carto", CARTO_TILE_URL), ("osm", OSM_TILE_URL)):
+        try:
+            raw = _http_get(template.format(z=z, x=x, y=y), timeout=timeout, retries=0)
+        except Exception:
+            continue
+        if not raw.startswith(PNG_MAGIC) or _looks_blank_tile(raw):
+            continue
+        path = tile_path(z, x, y, root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return provider
+    raise RuntimeError(f"no usable PNG tile for {z}/{x}/{y} from CartoDB or OSM")
 
 
 def _tile_manifest_path(root: Path | None = None) -> Path:
@@ -783,17 +1242,43 @@ def _aggregate_tile_hash(entries: dict[str, dict]) -> str:
     return h.hexdigest()
 
 
+def _tile_jobs_for(bbox: tuple[float, float, float, float],
+                   zooms: tuple[int, ...]) -> list[tuple[int, int, int]]:
+    return sorted({(z, x, y) for z in zooms for x, y in tiles_for_bbox(bbox, z)})
+
+
+def uk_tile_jobs() -> list[tuple[int, int, int]]:
+    """Every (z, x, y) for the UK overview zooms plus the eight metro zooms."""
+    overview = tuple(z for z in TILE_ZOOMS if z <= 8)
+    metro = tuple(z for z in TILE_ZOOMS if z >= 11)
+    jobs = set(_tile_jobs_for(UK_BBOX, overview))
+    for metro_bbox in UK_METROS.values():
+        jobs.update(_tile_jobs_for(metro_bbox, metro))
+    return sorted(jobs)
+
+
 def ensure_tile_cache(online: bool = False, force: bool = False,
                       bbox: tuple[float, float, float, float] = TILE_BBOX,
-                      zooms: tuple[int, ...] = TILE_ZOOMS, root: Path | None = None,
-                      workers: int = 6) -> dict:
-    """Populate data/tiles/{z}/{x}/{y}.png and its checksummed manifest."""
+                      zooms: tuple[int, ...] | None = None, root: Path | None = None,
+                      workers: int = TILE_WORKERS, timeout: int = TILE_TIMEOUT) -> dict:
+    """Populate data/tiles/{z}/{x}/{y}.png and its checksummed manifest.
+
+    With the default UK bbox the plan is :func:`uk_tile_jobs` (national overview
+    plus metro detail); an explicit bbox or zooms builds the plain rectangle.
+    """
+    if zooms is None:
+        zoom_list = TILE_ZOOMS
+        jobs = uk_tile_jobs() if tuple(bbox) == UK_BBOX else _tile_jobs_for(bbox, zoom_list)
+    else:
+        zoom_list = tuple(zooms)
+        jobs = _tile_jobs_for(bbox, zoom_list)
+    job_keys = {f"{z}/{x}/{y}" for z, x, y in jobs}
     existing = load_tile_manifest(root)
     if (existing and not force and existing.get("bbox") == list(bbox)
-            and existing.get("zooms") == list(zooms)
+            and existing.get("zooms") == sorted(set(zoom_list))
+            and set(existing.get("tiles", {})) == job_keys
             and _tiles_present(existing, root)):
         return existing
-    jobs = [(z, x, y) for z in zooms for (x, y) in tiles_for_bbox(bbox, z)]
     old_entries = (existing or {}).get("tiles", {})
     providers: dict[str, str] = {}
     if online:
@@ -808,7 +1293,7 @@ def ensure_tile_cache(online: bool = False, force: bool = False,
                     sha256_file(path) == old.get("sha256"):
                 return "kept"
             try:
-                return _download_tile(z, x, y, root)
+                return _download_tile(z, x, y, root, timeout=timeout)
             except Exception:
                 return "failed"
 
@@ -843,9 +1328,10 @@ def ensure_tile_cache(online: bool = False, force: bool = False,
         provider_counts[entry["source"]] = provider_counts.get(entry["source"], 0) + 1
     real = len(entries) - provider_counts.get("fallback", 0)
     manifest = {
-        "schema": "londontag.tiles/1",
+        "schema": "imperialtag.tiles/1",
         "bbox": list(bbox),
-        "zooms": list(zooms),
+        "zooms": sorted({z for z, _, _ in jobs}),
+        "metros": [name for name, mb in UK_METROS.items() if _bbox_overlaps(mb, bbox)],
         "tile_size": TILE_SIZE,
         "source": "CartoDB Positron / OpenStreetMap",
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -889,15 +1375,19 @@ def verify_tiles(root: Path | None = None) -> tuple[bool, list[str], dict]:
 def _ensure_tiles_dataset(online: bool, force: bool, ctx: dict, root: Path | None) -> dict:
     manifest_file = _tile_manifest_path(root)
     main = load_manifest(root)
+    bbox = tuple(ctx.get("bbox", TILE_BBOX))
+    zooms = tuple(ctx["zooms"]) if ctx.get("zooms") else None
     if not force and manifest_file.exists():
         tiles = load_tile_manifest(root)
-        if tiles and _tiles_present(tiles, root):
+        if (tiles and _tiles_present(tiles, root)
+                and tiles.get("bbox") == list(bbox)
+                and tiles.get("zooms") == sorted(set(zooms or TILE_ZOOMS))):
             entry = main["datasets"].get("tiles")
             if entry and entry.get("sha256") == tiles.get("aggregate_sha256"):
                 return entry
-    tiles = ensure_tile_cache(online=online, force=force,
-                              bbox=tuple(ctx.get("bbox", TILE_BBOX)), root=root,
-                              workers=int(ctx.get("workers", 6)))
+    tiles = ensure_tile_cache(online=online, force=force, bbox=bbox, zooms=zooms, root=root,
+                              workers=int(ctx.get("workers", TILE_WORKERS)),
+                              timeout=int(ctx.get("timeout", TILE_TIMEOUT)))
     entry = {
         "name": "tiles", "kind": "tiles", "format": "tiles",
         "path": str(tiles_dir(root)),
@@ -953,6 +1443,18 @@ DATASETS: dict[str, dict[str, Any]] = {
                  "kind": "graph", "fetch": lambda ctx: fetch_osm_graph("rail", ctx),
                  "fallback": lambda ctx: fallback_osm_graph("rail", ctx),
                  "source": "OpenStreetMap via Overpass API (rail)"},
+    "lad_uk": {"filename": "lad_uk.geojson", "format": "geojson",
+               "kind": "boundaries", "fetch": fetch_lad_uk, "fallback": fallback_lad_uk,
+               "source": "ONS Local Authority Districts (UK) via ArcGIS"},
+    "census_uk": {"filename": "census_uk.csv", "format": "csv",
+                  "kind": "attributes", "fetch": fetch_census_uk, "fallback": fallback_census_uk,
+                  "source": "Census 2021 UK-wide via Nomis"},
+    "imd_uk": {"filename": "imd_uk.csv", "format": "csv",
+               "kind": "attributes", "fetch": fetch_imd_uk, "fallback": fallback_imd_uk,
+               "source": "UK Indices of Multiple Deprivation (ONS ArcGIS)"},
+    "naptan_uk": {"filename": "naptan_uk.csv", "format": "csv",
+                  "kind": "stops", "fetch": fetch_naptan_uk, "fallback": fallback_naptan_uk,
+                  "source": "DfT NaPTAN access nodes API (UK)"},
     "tiles": {"filename": "tiles/manifest.json", "format": "tiles", "kind": "tiles",
               "fetch": None, "fallback": None,
               "source": "CartoDB Positron / OpenStreetMap PNG tiles"},
@@ -1113,3 +1615,136 @@ def _get_msoa(ctx: dict) -> dict:
         return load_dataset("msoa")
     except Exception:
         return fallback_msoa(ctx)
+
+
+# ---------------------------------------------------------------------------
+# Place suggestion: nearest LAD / stop and UK place-name search
+# ---------------------------------------------------------------------------
+_SUGGEST: dict[str, Any] = {}
+
+
+def _feature_centroid(geometry: dict) -> tuple[float, float] | None:
+    for ring in _geometry_rings(geometry):
+        pts = [p for p in ring if len(p) >= 2]
+        if pts:
+            return (sum(float(p[0]) for p in pts) / len(pts),
+                    sum(float(p[1]) for p in pts) / len(pts))
+    return None
+
+
+def _lad_points() -> list[dict]:
+    """LAD centroids from the cached lad_uk, or the deterministic fallback."""
+    if "lad" in _SUGGEST:
+        return _SUGGEST["lad"]
+    features = []
+    if is_cached("lad_uk"):
+        features = load_dataset("lad_uk").get("features", [])
+    if not features:
+        features = fallback_lad_uk({}).get("features", [])
+    points = []
+    for feat in features:
+        props = feat.get("properties") or {}
+        centre = _feature_centroid(feat.get("geometry") or {})
+        if centre is None:
+            continue
+        name = str(props.get("name") or "")
+        points.append({"name": name, "code": str(props.get("code") or ""),
+                       "nation": str(props.get("nation") or ""),
+                       "population": props.get("population") or 0,
+                       "lon": centre[0], "lat": centre[1], "low": name.lower()})
+    _SUGGEST["lad"] = points
+    return points
+
+
+def _stop_points() -> list[dict]:
+    """NaPTAN stops (UK first, then London) as plain dicts for the index/search."""
+    if "stops" in _SUGGEST:
+        return _SUGGEST["stops"]
+    rows: list[dict] = []
+    # UK-wide stops first, then the detailed London extract; both are kept so a
+    # sparse UK fallback never hides the real London stops.
+    for name in ("naptan_uk", "naptan"):
+        if is_cached(name):
+            rows.extend(load_dataset(name))
+    if not rows:
+        rows = fallback_naptan({})
+    points = []
+    for row in rows:
+        try:
+            stop_name = str(row.get("CommonName", ""))
+            points.append({"name": stop_name, "atco": str(row.get("ATCOCode", "")),
+                           "lon": float(row["Longitude"]), "lat": float(row["Latitude"]),
+                           "low": stop_name.lower()})
+        except (KeyError, TypeError, ValueError):
+            continue
+    _SUGGEST["stops"] = points
+    return points
+
+
+def _nearest_lad(lon: float, lat: float) -> dict | None:
+    index = _SUGGEST.get("lad_index")
+    if index is None:
+        index = _SUGGEST["lad_index"] = NearestIndex(_lad_points())
+    item, dist = index.nearest(lon, lat)
+    return None if item is None else {**item, "distance_m": round(dist, 1)}
+
+
+def _nearest_stop(lon: float, lat: float) -> dict | None:
+    index = _SUGGEST.get("stop_index")
+    if index is None:
+        index = _SUGGEST["stop_index"] = NearestIndex(_stop_points())
+    item, dist = index.nearest(lon, lat)
+    return None if item is None else {**item, "distance_m": round(dist, 1)}
+
+
+def _place_matches(q: str, limit: int = 8) -> list[dict]:
+    """Case-insensitive UK place/station search: prefix matches rank first."""
+    needle = q.strip().lower()
+    if not needle:
+        return []
+    entries = [(0, p["low"], p["name"], p["lon"], p["lat"], "lad") for p in _lad_points()]
+    entries += [(0, name.lower(), name, c["lon"], c["lat"], "city")
+                for name, c in UK_CITIES.items()]
+    entries += [(1, p["low"], p["name"], p["lon"], p["lat"], "stop") for p in _stop_points()]
+    scored = []
+    for kind_rank, low, name, lon, lat, kind in entries:
+        if low.startswith(needle):
+            scored.append((0, kind_rank, len(name), name, lon, lat, kind))
+        elif needle in low:
+            scored.append((1, kind_rank, len(name), name, lon, lat, kind))
+    scored.sort()
+    out: list[dict] = []
+    seen: set[tuple] = set()
+    for rank, _, _, name, lon, lat, kind in scored:
+        key = (name.lower(), round(lon, 2), round(lat, 2))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"name": name, "lon": lon, "lat": lat, "kind": kind,
+                    "match": "prefix" if rank == 0 else "substring"})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def suggest_location(lon: float | None, lat: float | None,
+                     q: str | None = None) -> dict:
+    """Suggest a UK place for a coordinate and/or a free-text query.
+
+    Returns ``name``/``lon``/``lat`` plus the nearest Local Authority District
+    (``lad``) and NaPTAN stop (``naptan``, each with ``distance_m``) and up to
+    eight ranked ``matches`` when ``q`` is given.  Nearest lookups use a grid
+    index, never a linear scan over every stop.
+    """
+    matches = _place_matches(q) if q else []
+    name = matches[0]["name"] if matches else ""
+    if (lon is None or lat is None) and matches:
+        lon, lat = matches[0]["lon"], matches[0]["lat"]
+    if lon is None or lat is None:
+        return {"name": name or None, "lon": None, "lat": None, "lad": None,
+                "naptan": None, "matches": matches}
+    lon, lat = float(lon), float(lat)
+    lad = _nearest_lad(lon, lat)
+    stop = _nearest_stop(lon, lat)
+    return {"name": name or (lad or {}).get("name") or "", "lon": lon, "lat": lat,
+            "lad": lad, "naptan": stop, "matches": matches}

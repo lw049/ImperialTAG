@@ -1242,6 +1242,7 @@ details.chart-data .table-wrap + .table-wrap {
   position: absolute;
   right: 10px;
   bottom: 8px;
+  z-index: 800;
   padding: 2px 6px;
   border-radius: var(--radius-s);
   background: rgba(255, 255, 255, 0.85);
@@ -1260,27 +1261,33 @@ details.chart-data .table-wrap + .table-wrap {
   background: var(--grey);
 }
 
-.map-svg {
-  display: block;
+.map-canvas {
   width: 100%;
   height: 100%;
-  touch-action: none;
-  cursor: grab;
 }
 
-.map-svg:active {
-  cursor: grabbing;
+/* Leaflet chrome inherits the Imperial type stack; tiles stay desaturated above. */
+.leaflet-container {
+  font-family: var(--font-text);
+  background: var(--grey);
 }
 
-.map-svg text {
-  user-select: none;
+.leaflet-container a {
+  color: var(--blue);
+}
+
+.leaflet-container .leaflet-control-attribution {
+  font-family: var(--font-text);
 }
 
 .map-legend {
   position: absolute;
   top: 12px;
   left: 12px;
+  z-index: 800;
   max-width: 250px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-m);
@@ -1288,7 +1295,7 @@ details.chart-data .table-wrap + .table-wrap {
   box-shadow: var(--shadow-sm);
   font-size: 0.75rem;
   color: var(--charcoal);
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .map-legend h3 {
@@ -1327,6 +1334,47 @@ details.chart-data .table-wrap + .table-wrap {
   opacity: 0.45;
 }
 
+.legend-line {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 3px solid transparent;
+  border-radius: 2px;
+  flex: 0 0 auto;
+}
+
+.legend-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #B91C1C;
+  color: var(--white);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.legend-toggles {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.legend-toggles ul {
+  display: grid;
+  gap: 4px;
+}
+
+.legend-toggles .toggle {
+  font-size: 0.75rem;
+}
+
 .zone-legend {
   margin-top: 8px;
   padding-top: 6px;
@@ -1354,7 +1402,7 @@ details.chart-data .table-wrap + .table-wrap {
 
 .map-tooltip {
   position: absolute;
-  z-index: 5;
+  z-index: 820;
   width: 250px;
   max-width: calc(100% - 16px);
   padding: 12px;
@@ -1421,6 +1469,8 @@ details.chart-data .table-wrap + .table-wrap {
 }
 
 .station {
+  background: none;
+  border: 0;
   cursor: pointer;
 }
 
@@ -1428,19 +1478,46 @@ details.chart-data .table-wrap + .table-wrap {
   outline: none;
 }
 
-.station:focus-visible {
+.station:focus-visible .station-dot {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
-.station:focus-visible .station-dot {
-  stroke: var(--blue);
-  stroke-width: 4;
+.station-dot {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border: var(--station-width, 2.5px) solid var(--station-colour, #708090);
+  border-radius: 50%;
+  background: var(--station-fill, #FFFFFF);
+  box-sizing: border-box;
+  transition: box-shadow 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+
+.station:hover .station-dot {
+  box-shadow: 0 0 0 4px rgba(0, 0, 205, 0.15);
 }
 
 .station-dot.is-selected {
-  stroke: var(--orange) !important;
-  stroke-width: 3 !important;
+  border-color: var(--orange) !important;
+  box-shadow: 0 0 0 3px rgba(255, 69, 0, 0.3);
+}
+
+.station-dot--bypassed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-color: #B91C1C;
+  background: var(--white);
+}
+
+.station-x {
+  color: #B91C1C;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .zone-bubble {
@@ -1954,6 +2031,141 @@ details.chart-data .table-wrap + .table-wrap {
   min-width: 520px;
 }
 
+/* Studio sections: strategic context, network, appraisal inputs */
+.studio-subtitle {
+  margin: 20px 0 4px;
+  font-family: var(--font-text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.studio-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 16px;
+}
+
+.studio-subhead .studio-subtitle {
+  margin: 0;
+}
+
+.network-table + .network-table {
+  margin-top: 20px;
+}
+
+.service-table {
+  min-width: 620px;
+}
+
+.service-stops {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+
+.service-row {
+  cursor: pointer;
+}
+
+.service-row.is-highlight {
+  background: rgba(217, 72, 15, 0.1);
+}
+
+.service-row.is-station-highlight th[scope='row'] {
+  box-shadow: inset 3px 0 0 var(--orange);
+}
+
+.service-row:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.cell-select {
+  max-width: 140px;
+  padding: 4px 6px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--white);
+  font-size: 0.75rem;
+}
+
+/* UK place search jump */
+.place-search {
+  margin-top: 16px;
+}
+
+.place-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.place-search-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--white);
+  font-size: 0.875rem;
+}
+
+.place-search-row input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.place-results {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.place-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-s);
+  background: var(--grey);
+}
+
+.place-result.is-selected {
+  border-color: var(--blue);
+  background: rgba(0, 0, 205, 0.06);
+}
+
+.place-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.place-result-main strong {
+  font-size: 0.875rem;
+}
+
+.place-result-main span {
+  font-size: 0.75rem;
+  color: var(--slate-ink);
+}
+
+.studio-compare {
+  margin-top: 24px;
+}
+
 /* Authoring mode --------------------------------------------------------- */
 .authoring-bar {
   margin-bottom: 16px;
@@ -2028,11 +2240,6 @@ details.chart-data .table-wrap + .table-wrap {
 
 .authoring-station-edit .field {
   flex: 1 1 220px;
-}
-
-.station.is-bypassed .station-dot {
-  stroke-dasharray: 2 2;
-  opacity: 0.55;
 }
 
 .zone-bubble.is-authoring {

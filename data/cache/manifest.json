@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T16:22:02+00:00",
+  "generated": "2026-12-08T23:51:40+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -139,25 +139,79 @@
       "source": "CartoDB Positron / OpenStreetMap",
       "status": "online",
       "error": null,
-      "records": 1744,
-      "bytes": 47182595,
-      "sha256": "98a4e073795cbd5760b169447fd950fabbb190139b7ca4052b9659ceb9682e16",
-      "fetched_at": "2026-12-08T16:22:02+00:00",
+      "records": 763,
+      "bytes": 21585758,
+      "sha256": "cddd15a787d2dc7623f795f2127b630fcbc2eeb9c861f56ac63e076bb3be6eae",
+      "fetched_at": "2026-12-08T23:16:32+00:00",
       "detail": {
-        "total": 1744,
-        "real": 1744,
-        "fallback": 0,
+        "total": 763,
+        "real": 724,
+        "fallback": 39,
         "providers": {
-          "osm": 1744
+          "fallback": 39,
+          "osm": 724
         },
         "by_zoom": {
-          "10": 9,
-          "11": 25,
-          "12": 90,
-          "13": 340,
-          "14": 1280
+          "6": 12,
+          "7": 32,
+          "8": 112,
+          "11": 45,
+          "12": 130,
+          "13": 432
         }
       }
+    },
+    "lad_uk": {
+      "name": "lad_uk",
+      "kind": "boundaries",
+      "format": "geojson",
+      "path": "data\\cache\\lad_uk.geojson",
+      "source": "ONS Local Authority Districts (UK) via ArcGIS",
+      "status": "fallback",
+      "error": "RuntimeError: HTTP fetch failed for https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2021_UK_BGC_V2/FeatureServer/0/query?where=1%3D1&outFields=LAD21CD,LAD21NM&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000: 400 Client Error: Bad Request for url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2021_UK_BGC_V2/FeatureServer/0/query?where=1%3D1&outFields=LAD21CD,LAD21NM&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000",
+      "records": 73,
+      "bytes": 27322,
+      "sha256": "ecbe740b93e66cfb69d35c1811b9ea036be324a7acde1d335ac2af02ed7e1cc3",
+      "fetched_at": "2026-12-08T23:11:42+00:00"
+    },
+    "census_uk": {
+      "name": "census_uk",
+      "kind": "attributes",
+      "format": "csv",
+      "path": "data\\cache\\census_uk.csv",
+      "source": "Census 2021 UK-wide via Nomis",
+      "status": "fallback",
+      "error": "RuntimeError: Nomis UK census join produced 10 rows",
+      "records": 73,
+      "bytes": 3799,
+      "sha256": "9be2b131fd227a04d52db3cb7da4c0030abb52eec86a67841bc841d988cc4913",
+      "fetched_at": "2026-12-08T23:11:45+00:00"
+    },
+    "imd_uk": {
+      "name": "imd_uk",
+      "kind": "attributes",
+      "format": "csv",
+      "path": "data\\cache\\imd_uk.csv",
+      "source": "UK Indices of Multiple Deprivation (ONS ArcGIS)",
+      "status": "fallback",
+      "error": "RuntimeError: HTTP fetch failed for https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000: 400 Client Error: Bad Request for url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000",
+      "records": 73,
+      "bytes": 2830,
+      "sha256": "be593ad69f8eb1f1cd68d4f784cce8a32655234b0f498ecae5f411af22b270db",
+      "fetched_at": "2026-12-08T23:12:06+00:00"
+    },
+    "naptan_uk": {
+      "name": "naptan_uk",
+      "kind": "stops",
+      "format": "csv",
+      "path": "data\\cache\\naptan_uk.csv",
+      "source": "DfT NaPTAN access nodes API (UK)",
+      "status": "fallback",
+      "error": null,
+      "records": 1022,
+      "bytes": 54471,
+      "sha256": "451d896874b57f650881846a06350970a639aa2898bd76115251ba42222e8e06",
+      "fetched_at": "2026-12-08T23:12:06+00:00"
     }
   }
 }
