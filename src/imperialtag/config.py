@@ -33,6 +33,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "gravity_lambda": 0.10,
         "hansen_beta": 0.08,
         "logsum_beta": 0.08,
+        "nest_mu": 0.5,
         "walk_speed_kmh": 4.8,
         "car_cost_per_km": 0.35,
         "car_fixed_cost": 4.0,
@@ -324,6 +325,7 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
     vot = _num("vot_factor", 0.05)
     capex = _num("capex_m", 0.0)
     land = _num("land_use_growth_pct", -100.0)
+    nest_mu = _num("nest_mu", 0.0)
 
     for sv in sc["services"]:
         if not sv.get("policy_target", False):
@@ -337,6 +339,10 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
     if vot is not None:
         for key in ("vot_business_hr", "vot_commute_hr", "vot_leisure_hr"):
             values[key] = round(float(values[key]) * vot, 4)
+    if nest_mu is not None:
+        if nest_mu <= 0.0 or nest_mu > 1.0:
+            raise ScenarioError("override 'nest_mu' must lie in (0, 1]")
+        values["nest_mu"] = round(nest_mu, 4)
     appraisal = sc["assumptions"]["appraisal"]
     if capex is not None:
         appraisal["capex_m"] = capex

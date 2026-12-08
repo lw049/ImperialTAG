@@ -87,6 +87,15 @@
           <div class="slider-scale" aria-hidden="true"><span>−20%</span><span>+30%</span></div>
         </div>
 
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-mu">Nest dissimilarity μ</label>
+            <output class="slider-value" id="out-mu" for="sl-mu">0.50</output>
+          </div>
+          <input id="sl-mu" type="range" min="0.1" max="1" step="0.05" value="0.5" data-override="nest_mu" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>0.1 nested</span><span>1.0 MNL</span></div>
+        </div>
+
         <div class="rail-actions">
           <button class="btn btn-secondary btn-block" id="reset-overrides" type="button" disabled>Reset to scenario defaults</button>
         </div>
@@ -108,6 +117,7 @@
         <button class="tab" id="tab-appraisal" role="tab" aria-selected="false" aria-controls="panel-appraisal" data-tab="appraisal" tabindex="-1" type="button">Appraisal</button>
         <button class="tab" id="tab-distribution" role="tab" aria-selected="false" aria-controls="panel-distribution" data-tab="distribution" tabindex="-1" type="button">Distribution</button>
         <button class="tab" id="tab-sensitivity" role="tab" aria-selected="false" aria-controls="panel-sensitivity" data-tab="sensitivity" tabindex="-1" type="button">Sensitivity</button>
+        <button class="tab" id="tab-advanced" role="tab" aria-selected="false" aria-controls="panel-advanced" data-tab="advanced" tabindex="-1" type="button">Advanced</button>
         <button class="tab" id="tab-report" role="tab" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1" type="button">Report</button>
       </nav>
 
@@ -118,6 +128,7 @@
       <section class="tab-panel" id="panel-appraisal" role="tabpanel" aria-labelledby="tab-appraisal" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-distribution" role="tabpanel" aria-labelledby="tab-distribution" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-sensitivity" role="tabpanel" aria-labelledby="tab-sensitivity" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden></section>
     </main>
   </div>

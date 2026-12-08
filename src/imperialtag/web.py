@@ -24,6 +24,7 @@ from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import fallback_tile_png, load_dataset, tile_path
 from .model import run_model
+from .inspector import trace_od
 from .reporting import assemble_result, write_outputs
 from .spatial import haversine_m
 
@@ -390,6 +391,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"scenario": {k: v for k, v in scenario.items()
                                                      if not k.startswith("_")},
                                         "result": public_result(result)})
+            if path == "/api/derive":
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                origin = (query.get("origin", [""])[0] or "").strip()
+                destination = (query.get("destination", [""])[0] or "").strip()
+                purpose = (query.get("purpose", ["commute"])[0] or "commute").strip()
+                if not slug or not origin or not destination:
+                    return self._error(400, "Query parameters 'scenario', 'origin' and "
+                                            "'destination' are required")
+                result = evaluate(slug, {})
+                try:
+                    trace = trace_od(result["_run"], origin, destination, purpose)
+                except ValueError as exc:
+                    return self._error(400, str(exc))
+                return self._json(200, trace)
             if path.startswith("/api/export/"):
                 slug = unquote(path[len("/api/export/"):])
                 return self._export(slug)
