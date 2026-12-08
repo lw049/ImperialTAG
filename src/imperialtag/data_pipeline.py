@@ -33,6 +33,7 @@ MANIFEST_NAME = "manifest.json"
 # Offline basemap tiles ------------------------------------------------------
 TILE_SIZE = 256
 TILE_BBOX = (-0.52, 51.28, 0.34, 51.70)  # Greater London
+UK_BBOX = (-8.65, 49.86, 1.77, 60.86)  # Great Britain and Northern Ireland extent
 TILE_ZOOMS = (10, 11, 12, 13, 14)
 TILE_MANIFEST = "manifest.json"
 CARTO_TILE_URL = "https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"
@@ -1077,6 +1078,35 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
 
         return nx.read_graphml(path)
     raise ValueError(fmt)
+
+
+def suggest_location(lon: float | None = None, lat: float | None = None,
+                     q: str | None = None) -> dict:
+    """Nearest NaPTAN stop for a map point, used by the Scenario Studio picker."""
+    payload: dict = {"query": q, "lon": lon, "lat": lat, "naptan": None}
+    if lon is None or lat is None:
+        return payload
+    try:
+        stops = load_dataset("naptan")
+    except Exception:
+        stops = fallback_naptan({})
+    best = None
+    for stop in stops:
+        try:
+            distance = haversine_km(lon, lat, float(stop["Longitude"]), float(stop["Latitude"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if best is None or distance < best[0]:
+            best = (distance, stop)
+    if best is not None:
+        distance, stop = best
+        payload["naptan"] = {"name": stop.get("CommonName", ""),
+                             "atco": stop.get("ATCOCode", ""),
+                             "stop_type": stop.get("StopType", ""),
+                             "lon": float(stop["Longitude"]),
+                             "lat": float(stop["Latitude"]),
+                             "distance_m": round(distance * 1000.0, 1)}
+    return payload
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
