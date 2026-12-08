@@ -71,6 +71,27 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     appraisal = appraise(scenario, demand, base_model, scheme_model, equity_flags)
 
     # Zone-level access change for the choropleth/map.
+    # access_min: employment-weighted mean door-to-door minutes (in-vehicle +
+    # walk + wait) from the zone on the scheme network, used by the
+    # sufficientarian lens.  A mean over opportunities, not the nearest one,
+    # so the 15-minute threshold is meaningful.
+    best_od: dict[tuple[str, str], float] = {}
+    for mode in MODES:
+        for (o, d), leg in scheme_model.legs.get("commute", {}).get(mode, {}).items():
+            if not leg.available:
+                continue
+            minutes = leg.ivt_min + leg.walk_min + leg.wait_min
+            if minutes < best_od.get((o, d), math.inf):
+                best_od[(o, d)] = minutes
+    employment = {z["id"]: float(z["employment"]) for z in scheme_zones}
+    weighted_time: dict[str, float] = {}
+    weighted_emp: dict[str, float] = {}
+    for (o, d), minutes in best_od.items():
+        e = employment.get(d, 0.0)
+        weighted_time[o] = weighted_time.get(o, 0.0) + e * minutes
+        weighted_emp[o] = weighted_emp.get(o, 0.0) + e
+    access_min = {o: weighted_time[o] / weighted_emp[o]
+                  for o in weighted_time if weighted_emp[o] > 0}
     zone_rows = []
     for z in base_zones:
         zid = z["id"]
@@ -82,6 +103,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             "borough": z.get("borough", ""),
             "access_base": round(a0, 4), "access_scheme": round(a1, 4),
             "delta_access_pct": round((a1 - a0) / a0 * 100.0, 3) if a0 > 0 else 0.0,
+            "access_min": round(access_min[zid], 2) if zid in access_min else None,
             "hansen_base": round(A0.get(zid, 0.0), 4),
             "hansen_scheme": round(A1.get(zid, 0.0), 4),
             "benefit_m": appraisal["zone_benefit_m"].get(zid, 0.0),

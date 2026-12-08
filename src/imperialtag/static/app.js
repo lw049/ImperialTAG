@@ -676,6 +676,7 @@
     renderDemand();
     renderAppraisal();
     renderDistribution();
+    renderStrategy();
     renderSensitivity();
     renderReport();
     renderStudio();
@@ -1639,6 +1640,144 @@
           </table>
         </div>
         <div class="sdi-legend" aria-label="SDI score legend">${legend}</div>
+      </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Strategy & Data
+   * ---------------------------------------------------------------------- */
+  function lensCard(title, subtitle, rows) {
+    return `<article class="card" aria-label="${escAttr(title)}">
+      <p class="eyebrow">Ethical lens</p>
+      <h3>${esc(title)}</h3>
+      <p class="card-sub">${esc(subtitle)}</p>
+      ${rows.length ? simpleMetricTable(`${title} metrics.`, rows, `${title} table`) : stateBlock('empty', 'No lens data', 'The server did not return this lens.')}
+    </article>`;
+  }
+
+  function renderStrategy() {
+    const element = $('#panel-strategy');
+    if (!element || gatePanel(element, 'strategy')) return;
+    const strategy = state.result.strategy || {};
+    const methodology = strategy.methodology || {};
+    const scores = methodology.scores || {};
+    const plan = strategy.data_collection_plan || {};
+    const lenses = strategy.ethical_lenses || {};
+    const log = strategy.uncertainty_log || {};
+    const extensions = strategy.econometric_extensions || {};
+
+    const paradigm = methodology.paradigm || '–';
+    const pros = Array.isArray(methodology.pros) ? methodology.pros : [];
+    const cons = Array.isArray(methodology.cons) ? methodology.cons : [];
+    const scoreRows = Object.values(scores).map((dim) => [
+      dim.label, fmtNum(dim.score, 2), fmtNum(dim.weight, 2), dim.rationale || '–',
+    ]);
+
+    const methods = Array.isArray(plan.methods) ? plan.methods : [];
+    const methodRows = methods.map((m) => [m.method, m.tag_section, m.purpose, m.sample, m.status]);
+    const synthetic = plan.synthetic_data || {};
+
+    const ut = lenses.utilitarian || {};
+    const eg = lenses.egalitarian || {};
+    const suf = lenses.sufficientarian || {};
+    const utilitarianRows = [
+      ['Net surplus', fmtMoney(ut.net_surplus_m)],
+      ['Total zone benefit', fmtMoney(ut.total_benefit_m)],
+      ['Mean benefit per capita', ut.mean_benefit_per_capita_gbp === undefined ? '–' : `£${fmtNum(ut.mean_benefit_per_capita_gbp, 0)}`],
+      ['Zones in benefit / deficit', `${fmtNum(ut.zones_in_benefit, 0)} / ${fmtNum(ut.zones_in_deficit, 0)}`],
+    ];
+    const egalitarianRows = [
+      ['Gini of per-capita benefit', fmtNum(eg.gini_per_capita_benefit, 3)],
+      ['Bottom-quintile benefit share', eg.bottom_quintile_benefit_share === null || eg.bottom_quintile_benefit_share === undefined ? '–' : fmtPct(eg.bottom_quintile_benefit_share * 100)],
+      ['Bottom-quintile population share', fmtPct((eg.bottom_quintile_population_share || 0) * 100)],
+      ['Bottom-quintile benefit per capita', eg.bottom_quintile_mean_benefit_per_capita_gbp === undefined ? '–' : `£${fmtNum(eg.bottom_quintile_mean_benefit_per_capita_gbp, 0)}`],
+      ['Bottom-quintile mean IMD decile', fmtNum(eg.bottom_quintile_mean_imd_decile, 1)],
+    ];
+    const sufficientarianRows = [
+      [`Zones meeting ${fmtNum(suf.threshold_min, 0)}-min access`, fmtPct((suf.pct_zones_meeting_15min || 0) * 100)],
+      [`Population meeting ${fmtNum(suf.threshold_min, 0)}-min access`, fmtPct((suf.pct_population_meeting_15min || 0) * 100)],
+      ['Median access time', suf.median_access_min === null || suf.median_access_min === undefined ? '–' : `${fmtNum(suf.median_access_min, 1)} min`],
+      ['Zones meeting log-sum threshold', fmtPct((suf.pct_zones_meeting_logsum || 0) * 100)],
+      ['Motility score', fmtNum(suf.motility_score, 3)],
+      ['Bottom-quintile motility', fmtNum(suf.bottom_quintile_motility, 3)],
+    ];
+
+    const entries = Array.isArray(log.entries) ? log.entries : [];
+    const categories = ['Model Parameter Error', 'National Demand Growth', 'Local Dependent-Development Risk'];
+    const logBlocks = categories.map((category, index) => {
+      const rows = entries.filter((entry) => entry.category === category)
+        .map((entry) => [entry.id, entry.risk, entry.distribution, entry.range, entry.status]);
+      return `<section class="card" aria-labelledby="unc-heading-${index}">
+        <div class="card-head"><div><p class="eyebrow">TAG Unit M4</p><h3 id="unc-heading-${index}">${esc(category)}</h3><p class="card-sub">${fmtNum(rows.length, 0)} entr${rows.length === 1 ? 'y' : 'ies'} classified in this group.</p></div></div>
+        ${rows.length ? arrayTable(`${category} entries in the uncertainty log.`, ['ID', 'Risk', 'Distribution', 'Range', 'Status'], rows) : stateBlock('empty', 'No entries', 'No uncertainty entries were classified in this group.')}
+      </section>`;
+    }).join('');
+
+    const departure = extensions.departure_time || {};
+    const shares = departure.shares || {};
+    const ict = extensions.ict || {};
+    const ps = extensions.path_size || {};
+    const psMeans = ps.mean_ps_by_mode || {};
+    const extensionRows = [
+      ['Peak / shoulder / off-peak share', `${fmtPct((shares.peak || 0) * 100)} / ${fmtPct((shares.shoulder || 0) * 100)} / ${fmtPct((shares['off-peak'] || 0) * 100)}`],
+      ['Peak-spreading relief', fmtSignedPct(departure.peak_spreading_relief_pct)],
+      ['Peak-share information elasticity', fmtNum(departure.info_elasticity_peak_share, 3)],
+      ['ICT in-vehicle time discount', `${fmtNum((ict.ivt_discount ?? 1) * 100, 0)}%`],
+      ['Real-time wait discount', `${fmtNum((ict.wait_reliability_discount ?? 1) * 100, 0)}%`],
+      ['ICT-equipped / real-time services', `${fmtNum(ict.ict_equipped_services, 0)} / ${fmtNum(ict.real_time_info_services, 0)}`],
+      ['Path Size beta', fmtNum(ps.beta, 2)],
+      ['Mean Path Size by mode', Object.entries(psMeans).map(([mode, value]) => `${titleCase(mode)} ${fmtNum(value, 3)}`).join(' · ') || '–'],
+    ];
+
+    element.innerHTML = `<div class="stack">
+      <section class="card card--cream overview-hero" aria-labelledby="strategy-hero-title">
+        <div class="hero-main">
+          <p class="eyebrow">Methodology &amp; data strategy</p>
+          <h2 id="strategy-hero-title">Recommended paradigm: ${esc(paradigm)}</h2>
+          <p class="hero-desc">Weighted need score ${fmtNum(methodology.weighted_score, 3)} · ${esc(methodology.decision_rule || 'no decision rule fired')}</p>
+        </div>
+        <div class="hero-side">
+          <p class="hero-label">Paradigm</p>
+          <p class="hero-bcr">${esc(paradigm)}</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="strategy-score-title">
+        <div class="card-head"><div><p class="eyebrow">Diagnosis</p><h2 id="strategy-score-title">Five-dimension methodology score</h2><p class="card-sub">Scores run 0 to 1. Weights: spatial 15%, tours 25%, intra-household 20%, time of day 20%, price and income 20%.</p></div></div>
+        ${scoreRows.length ? arrayTable('Methodology need scores by dimension, with the driver of each score.', ['Dimension', 'Score', 'Weight', 'Why'], scoreRows) : stateBlock('empty', 'No methodology scores', 'The server did not return a methodology diagnosis.')}
+        <div class="grid-2" style="margin-top:24px">
+          <div class="case-block"><h4>Strengths of ${esc(paradigm)}</h4><ul>${pros.map((item) => `<li>${esc(item)}</li>`).join('') || '<li>–</li>'}</ul></div>
+          <div class="case-block"><h4>Limitations of ${esc(paradigm)}</h4><ul>${cons.map((item) => `<li>${esc(item)}</li>`).join('') || '<li>–</li>'}</ul></div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="data-plan-title">
+        <div class="card-head"><div><p class="eyebrow">${esc(plan.unit || 'TAG Unit M1.2')}</p><h2 id="data-plan-title">Data collection matrix</h2><p class="card-sub">Evidence required to build and validate the ${esc(paradigm)} model.</p></div></div>
+        ${methodRows.length ? arrayTable('Data collection methods, samples and the model components they feed.', ['Method', 'TAG section', 'Purpose', 'Sample', 'Status'], methodRows) : stateBlock('empty', 'No data plan', 'The server did not return a TAG M1.2 data plan.')}
+      </section>
+
+      <section class="card card--cream" aria-labelledby="synthetic-title">
+        <p class="eyebrow">Data ethics</p>
+        <h2 id="synthetic-title">${esc(synthetic.policy || 'Synthetic data policy')}</h2>
+        <p>${esc(synthetic.statement || '')}</p>
+        <p class="muted">${esc(synthetic.permitted_use || '')}</p>
+        <p class="muted">${esc(synthetic.validation_gate || '')}</p>
+      </section>
+
+      <div class="section-head"><h2 class="section-title">Ethical appraisal lenses</h2></div>
+      <div class="grid-3">
+        ${lensCard('Utilitarian', 'Aggregate welfare: net surplus and who receives the benefits.', utilitarianRows)}
+        ${lensCard('Egalitarian', 'How evenly benefits are distributed, and what reaches the most deprived quintile.', egalitarianRows)}
+        ${lensCard('Sufficientarian', 'Whether zones clear a minimum access floor, plus a motility capability score.', sufficientarianRows)}
+      </div>
+
+      <div class="section-head"><h2 class="section-title">${esc(log.unit || 'TAG Unit M4 uncertainty log')}</h2><p class="muted">${fmtNum(log.summary?.total, 0)} entries · ${fmtNum(log.summary?.open, 0)} open</p></div>
+      ${logBlocks}
+
+      <section class="card" aria-labelledby="extensions-title">
+        <div class="card-head"><div><p class="eyebrow">Econometric extensions</p><h2 id="extensions-title">Departure time, ICT and Path Size</h2><p class="card-sub">Time-of-day peak spreading, productive travel time and overlap-corrected mode choice.</p></div></div>
+        ${simpleMetricTable('Econometric extension summary.', extensionRows, 'Econometric extensions table')}
       </section>
     </div>`;
   }

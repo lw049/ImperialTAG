@@ -42,6 +42,17 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
         "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55},
         "max_fare_cap": 8.0,
+        # Productive in-vehicle time: Wi-Fi/USB-equipped vehicles and real-time
+        # passenger information.  Both apply only to equipped legs.
+        "ict_ivt_discount": 0.85,
+        "rti_wait_discount": 0.85,
+        "rti_reliability_share": 0.2,
+        # Path Size Logit overlap correction (PS_k = sum_a (l_a/L_k)/N_a).
+        "path_size_beta": 0.5,
+        # Departure-time choice: schedule-delay penalties as fractions of VoT.
+        "schedule_early_factor": 0.6,
+        "schedule_late_factor": 2.0,
+        "reliability_factor": 1.2,
     },
     "appraisal": {
         "capex_m": 0.0,

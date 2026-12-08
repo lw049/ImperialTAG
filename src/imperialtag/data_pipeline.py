@@ -27,6 +27,9 @@ from typing import Any
 from .config import PROJECT_ROOT
 
 DEFAULT_BBOX = (-0.55, 51.25, 0.25, 51.75)  # Greater London
+# United Kingdom extent (lon/lat): used to decide whether an XYZ tile can
+# possibly be covered before any download is attempted.
+UK_BBOX = (-8.65, 49.86, 1.77, 60.86)
 USER_AGENT = "ImperialTAG-CIVE70120/1.0"
 MANIFEST_NAME = "manifest.json"
 
@@ -74,6 +77,17 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def sha256_file_normalised(path: Path) -> str:
+    """SHA-256 with CRLF folded to LF.
+
+    Text datasets are stored in git with LF line endings and checked out with
+    native endings, so the manifest hash is compared on normalised bytes as a
+    fallback.  Any non-line-ending change still fails both hashes.
+    """
+    data = Path(path).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def dataset_path(name: str, root: Path | None = None) -> Path:
@@ -1079,6 +1093,38 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     raise ValueError(fmt)
 
 
+def suggest_location(lon: float | None, lat: float | None,
+                     q: str | None = None) -> dict:
+    """Nearest NaPTAN stop for a point, plus the echoed query.
+
+    The web layer adds the MSOA/LSOA/zone lookups on top; this keeps the
+    data-side lookup testable on its own.
+    """
+    payload: dict = {"lon": lon, "lat": lat, "naptan": None}
+    if q:
+        payload["query"] = q
+    if lon is None or lat is None:
+        return payload
+    try:
+        stops = load_dataset("naptan")
+    except Exception:  # noqa: BLE001 - a missing cache only drops the suggestion
+        stops = []
+    best = None
+    for stop in stops:
+        try:
+            slon, slat = float(stop["Longitude"]), float(stop["Latitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        distance = haversine_km(lon, lat, slon, slat) * 1000.0
+        if best is None or distance < best["distance_m"]:
+            best = {"name": stop.get("CommonName") or stop.get("ATCOCode", ""),
+                    "atco_code": stop.get("ATCOCode", ""),
+                    "stop_type": stop.get("StopType", ""),
+                    "lon": slon, "lat": slat, "distance_m": round(distance, 1)}
+    payload["naptan"] = best
+    return payload
+
+
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
     """Check every manifest entry against the bytes on disk."""
     manifest = load_manifest(root)
@@ -1090,9 +1136,11 @@ def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
                 problems.extend(tile_problems)
             continue
         path = dataset_path(name, root)
+        expected = entry.get("sha256")
         if not path.exists():
             problems.append(f"{name}: missing file {path}")
-        elif sha256_file(path) != entry.get("sha256"):
+        elif expected and sha256_file(path) != expected \
+                and sha256_file_normalised(path) != expected:
             problems.append(f"{name}: checksum mismatch")
         elif path.stat().st_size == 0:
             problems.append(f"{name}: empty file")

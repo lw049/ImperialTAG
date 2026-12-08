@@ -453,3 +453,248 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "discount": {"rate_1": disc["rate_1"], "rate_2": disc["rate_2"],
                      "switch_year": disc["switch_year"]},
     }
+
+
+# ---------------------------------------------------------------------------
+# Ethical appraisal lenses and the TAG Unit M4 uncertainty log
+# ---------------------------------------------------------------------------
+def gini(values, weights=None) -> float:
+    """Weighted Gini coefficient of non-negative values (0 = equality).
+
+    Negative values are clipped at zero because the Gini index is defined on
+    non-negative quantities; the appraisal reports per-capita benefits.
+    """
+    v = np.clip(np.asarray(values, dtype=float), 0.0, None)
+    w = np.ones_like(v) if weights is None else np.asarray(weights, dtype=float)
+    keep = (w > 0) & np.isfinite(v)
+    v, w = v[keep], w[keep]
+    if v.size == 0 or w.sum() <= 0 or float((v * w).sum()) <= 0:
+        return 0.0
+    order = np.argsort(v)
+    v, w = v[order], w[order]
+    p = w / w.sum()
+    q = v * w / (v * w).sum()
+    cum_p = np.cumsum(p)
+    cum_q = np.cumsum(q)
+    area = float(np.sum(p * (cum_q + np.concatenate(([0.0], cum_q[:-1])))))
+    return float(1.0 - area)
+
+
+def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> float:
+    total = float(weights.sum())
+    return float((values * weights).sum() / total) if total > 0 else 0.0
+
+
+def ethical_appraisal_lenses(zones: list[dict], net_benefit_m: float | None = None,
+                             threshold_min: float = 15.0,
+                             logsum_threshold: float | None = None) -> dict:
+    """Utilitarian, egalitarian and sufficientarian appraisal of the scheme.
+
+    Each zone supplies ``benefit_m`` (PV user benefit), ``population``,
+    ``imd_decile``, ``car_ownership``, ``access_min`` (composite access time)
+    and optionally ``hansen_scheme`` (log-sum accessibility).
+
+    * Utilitarian: total and per-capita net surplus.
+    * Egalitarian: Gini of per-capita benefit and the share of benefits that
+      reach the most deprived population quintile (IMD deciles 1-2).
+    * Sufficientarian: share of zones and population meeting the 15-minute
+      access threshold and the log-sum threshold, plus a motility score
+      (0..1 capability index from access, car ownership and income proxy).
+    """
+    if not zones:
+        return {"utilitarian": {}, "egalitarian": {}, "sufficientarian": {}}
+    pops = np.array([max(float(z.get("population", 0.0)), 0.0) for z in zones])
+    benefits = np.array([float(z.get("benefit_m", 0.0) or 0.0) for z in zones])
+    imd = np.array([int(z.get("imd_decile", 5)) for z in zones])
+    access = np.array([float(z.get("access_min", math.inf)) for z in zones])
+    car = np.clip(np.array([float(z.get("car_ownership", 0.0)) for z in zones]), 0.0, 1.0)
+    hansen = np.array([float(z.get("hansen_scheme", 0.0) or 0.0) for z in zones])
+    # benefit_m is GBP millions, population is persons: per-capita in GBP.
+    per_capita = np.divide(benefits * 1e6, pops, out=np.zeros_like(benefits), where=pops > 0)
+    total_benefit = float(benefits.sum())
+
+    # -- Utilitarian -------------------------------------------------------
+    utilitarian = {
+        "total_benefit_m": round(total_benefit, 4),
+        "net_surplus_m": round(float(net_benefit_m), 4) if net_benefit_m is not None else round(total_benefit, 4),
+        "mean_benefit_per_capita_gbp": round(_weighted_mean(per_capita, pops), 2),
+        "zones_in_benefit": int((benefits > 0).sum()),
+        "zones_in_deficit": int((benefits < 0).sum()),
+    }
+
+    # -- Egalitarian -------------------------------------------------------
+    # Bottom quintile = the most deprived 20% by IMD (deciles 1-2).
+    bottom = imd <= 2
+    bottom_benefit = float(benefits[bottom].sum())
+    bottom_pop = float(pops[bottom].sum())
+    egalitarian = {
+        "gini_per_capita_benefit": round(gini(per_capita, pops), 4),
+        "bottom_quintile_benefit_share": (round(bottom_benefit / total_benefit, 4)
+                                          if total_benefit > 0 else None),
+        "bottom_quintile_population_share": (round(bottom_pop / float(pops.sum()), 4)
+                                             if pops.sum() > 0 else 0.0),
+        "bottom_quintile_mean_benefit_per_capita_gbp": round(
+            _weighted_mean(per_capita[bottom], pops[bottom]) if bottom.any() else 0.0, 2),
+        "bottom_quintile_mean_imd_decile": round(
+            _weighted_mean(imd[bottom].astype(float), pops[bottom]) if bottom.any() else 0.0, 2),
+    }
+
+    # -- Sufficientarian ---------------------------------------------------
+    finite_access = np.isfinite(access)
+    meets_15 = finite_access & (access <= threshold_min)
+    if logsum_threshold is None and hansen.size and float(hansen.max()) > 0:
+        logsum_threshold = 0.5 * float(hansen.max())
+    meets_logsum = (hansen >= logsum_threshold) if logsum_threshold is not None else np.zeros_like(hansen, dtype=bool)
+    access_score = np.where(finite_access,
+                            np.minimum(1.0, threshold_min / np.maximum(access, 1e-9)), 0.0)
+    income_score = np.clip((imd - 1) / 9.0, 0.0, 1.0)
+    motility = 0.4 * access_score + 0.3 * car + 0.3 * income_score
+    deprived = imd <= 2
+    sufficientarian = {
+        "threshold_min": float(threshold_min),
+        "pct_zones_meeting_15min": round(float(meets_15.mean()), 4),
+        "pct_population_meeting_15min": round(
+            float(pops[meets_15].sum() / pops.sum()) if pops.sum() > 0 else 0.0, 4),
+        "median_access_min": round(float(np.median(access[finite_access])), 2) if finite_access.any() else None,
+        "logsum_threshold": round(float(logsum_threshold), 4) if logsum_threshold is not None else None,
+        "pct_zones_meeting_logsum": round(float(meets_logsum.mean()), 4),
+        "motility_score": round(_weighted_mean(motility, pops), 4),
+        "bottom_quintile_motility": round(
+            _weighted_mean(motility[deprived], pops[deprived]) if deprived.any() else 0.0, 4),
+        "motility_definition": "0.4*access(within threshold) + 0.3*car ownership + 0.3*income proxy (IMD decile)",
+    }
+    return {"utilitarian": utilitarian, "egalitarian": egalitarian,
+            "sufficientarian": sufficientarian}
+
+
+def _cas_bcr(appraisal: dict | None) -> dict:
+    if not appraisal:
+        return {}
+    mc = appraisal.get("monte_carlo", {}) or {}
+    return {"low": mc.get("p5"), "central": mc.get("p50"), "high": mc.get("p95")}
+
+
+def uncertainty_log(scenario: dict, appraisal: dict | None = None) -> dict:
+    """TAG Unit M4 uncertainty log, classified into the three TAG groups.
+
+    * Model Parameter Error - statistical and parameter uncertainty;
+    * National Demand Growth - Common Analytical Scenarios (CAS);
+    * Local Dependent-Development Risk - local land-use and delivery risk.
+    """
+    assumptions = scenario.get("assumptions", {})
+    values = assumptions.get("values", {})
+    ap = assumptions.get("appraisal", {})
+    growth = float(ap.get("demand_growth_pct_per_year", 0.0))
+    land = ap.get("land_use_growth", {}) or {}
+    cas = _cas_bcr(appraisal)
+    tornado = {row.get("parameter"): row for row in (appraisal or {}).get("tornado", [])}
+    entries: list[dict] = []
+    counters = {"MPE": 0, "NDG": 0, "LDD": 0}
+
+    def add(code: str, category: str, risk: str, source: str, distribution: str,
+            range_text: str, mitigation: str, owner: str, status: str = "Open",
+            bcr_anchor: dict | None = None) -> None:
+        counters[code] += 1
+        entries.append({
+            "id": f"U-{code}-{counters[code]:02d}",
+            "category": category, "risk": risk, "source": source,
+            "distribution": distribution, "range": range_text,
+            "bcr_anchor": bcr_anchor or {}, "mitigation": mitigation,
+            "owner": owner, "status": status,
+        })
+
+    # -- Model Parameter Error ---------------------------------------------
+    vot = tornado.get("Value of time")
+    add("MPE", "Model Parameter Error",
+        "Value of time and values of non-working time",
+        "WebTAG Unit A1.3 / M2.1 values; Monte Carlo LogNormal(1, 0.15)",
+        "LogNormal(mean 1.0, sigma 0.15)",
+        f"+/-20% (tornado BCR {vot['low_bcr']:.2f} to {vot['high_bcr']:.2f})" if vot else "+/-20%",
+        "Sensitivity test at +/-20%; use DfT-sourced VOT where available.",
+        "Economic appraisal lead", bcr_anchor=cas)
+    ob = float(ap.get("optimism_bias_pct", 40.0))
+    add("MPE", "Model Parameter Error",
+        "Capital cost optimism bias",
+        "Green Book supplementary guidance / TAG Unit A1.2",
+        "Uniform(20%, 60%)", f"Base {ob:.0f}%, tested 20% to 60%",
+        "Apply the TAG optimism-bias uplift and a Monte Carlo cost range.",
+        "Cost estimation lead")
+    ext = tornado.get("Externality values")
+    add("MPE", "Model Parameter Error",
+        "Environmental and accident externality values",
+        "TAG Units A3-A5 environmental valuation",
+        "Normal(mean 1.0, sigma 0.25)",
+        f"+/-30% (tornado BCR {ext['low_bcr']:.2f} to {ext['high_bcr']:.2f})" if ext else "+/-30%",
+        "Value at the TAG central case and test the low/high range.",
+        "Environment lead")
+    add("MPE", "Model Parameter Error",
+        "Mode-choice scale (logit lambda) and Path Size correction",
+        "Local calibration; PSL prior for overlapping corridors",
+        "Prior path_size_beta = %.2f" % float(values.get("path_size_beta", 0.5)),
+        "lambda 0.06 to 0.10; PS beta 0.25 to 1.0",
+        "Estimate lambda on RP/SP data; report MNL and PSL side by side.",
+        "Modelling lead")
+    add("MPE", "Model Parameter Error",
+        "Demand level and fare revenue",
+        "Gravity model and fare elasticity evidence",
+        "Normal(mean 1.0, sigma 0.10)", "+/-10%",
+        "Present the Monte Carlo P5-P95 BCR range.",
+        "Modelling lead", bcr_anchor=cas)
+
+    # -- National Demand Growth (CAS) ---------------------------------------
+    add("NDG", "National Demand Growth",
+        "Common Analytical Scenario - low growth",
+        "DfT Common Analytical Scenarios (TAG Unit M4)",
+        "CAS low", f"{growth - 1.0:.1f}% per year", 
+        "Report the appraisal under the CAS low case; no scheme-specific mitigation.",
+        "Appraisal lead", bcr_anchor={"bcr": cas.get("low")})
+    add("NDG", "National Demand Growth",
+        "Common Analytical Scenario - central growth",
+        "DfT Common Analytical Scenarios (TAG Unit M4)",
+        "CAS central", f"{growth:.1f}% per year",
+        "Use as the core case.", "Appraisal lead",
+        bcr_anchor={"bcr": cas.get("central")})
+    add("NDG", "National Demand Growth",
+        "Common Analytical Scenario - high growth",
+        "DfT Common Analytical Scenarios (TAG Unit M4)",
+        "CAS high", f"{growth + 1.0:.1f}% per year",
+        "Report the appraisal under the CAS high case.",
+        "Appraisal lead", bcr_anchor={"bcr": cas.get("high")})
+
+    # -- Local Dependent-Development Risk -----------------------------------
+    pop_g = float(land.get("population_pct", 0.0))
+    emp_g = float(land.get("employment_pct", 0.0))
+    add("LDD", "Local Dependent-Development Risk",
+        "Local land-use growth (population and employment)",
+        "Scenario assumptions; local plan / Opportunity Area trajectories",
+        "Scenario range", f"population {pop_g:+.1f}%, employment {emp_g:+.1f}%",
+        "Tie assumptions to adopted local-plan trajectories and test a no-growth case.",
+        "Land-use lead", status="Open" if (pop_g or emp_g) else "Not material")
+    zone_growth = [z["id"] for z in scenario.get("zones", [])
+                   if float(z.get("o_growth_pct", 0.0) or 0.0) or float(z.get("d_growth_pct", 0.0) or 0.0)]
+    add("LDD", "Local Dependent-Development Risk",
+        "Zone-specific origin/destination growth",
+        "Zone attributes o_growth_pct / d_growth_pct",
+        "Deterministic", f"{len(zone_growth)} zone(s) with non-zero growth",
+        "Confirm each zone's growth against consented development.",
+        "Land-use lead", status="Open" if zone_growth else "Not material")
+    add("LDD", "Local Dependent-Development Risk",
+        "Scheme delivery and construction cost risk",
+        "Five-case commercial/financial evidence",
+        "Uniform(20%, 60%) optimism-bias range", f"capex {float(ap.get('capex_m', 0.0)):.1f} GBP m",
+        "Cost estimate assurance and a construction programme contingency.",
+        "Commercial lead")
+
+    counts: dict[str, int] = {}
+    for entry in entries:
+        counts[entry["category"]] = counts.get(entry["category"], 0) + 1
+    return {
+        "unit": "DfT TAG Unit M4 - Uncertainty and Risk",
+        "entries": entries,
+        "summary": {
+            "total": len(entries),
+            "by_category": counts,
+            "open": sum(1 for e in entries if e["status"] == "Open"),
+            "cas_bcr": {k: v for k, v in cas.items() if v is not None},
+        },
+    }
