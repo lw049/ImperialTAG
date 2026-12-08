@@ -1,0 +1,219 @@
+"""Spatial analysis: network walksheds, Hansen accessibility and equity audit.
+
+Distances are network distances.  When an OpenStreetMap walk graph is cached by
+the data pipeline it is used (points snapped to the nearest node); otherwise a
+deterministic pedestrian network is built from the scenario's zones and stops
+with a 1.3 network-detour factor, which is the standard London pedestrian
+detour assumption for a fine-grained grid.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from dataclasses import dataclass, field
+from typing import Iterable
+
+WALK_THRESHOLDS_M = (400, 800)
+DETOUR_FACTOR = 1.3
+
+
+def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    r = 6371008.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def project_km(lon: float, lat: float, lon0: float, lat0: float) -> tuple[float, float]:
+    """Equirectangular projection to kilometres around an origin."""
+    x = math.radians(lon - lon0) * 6371.0088 * math.cos(math.radians(lat0))
+    y = math.radians(lat - lat0) * 6371.0088
+    return x, y
+
+
+def dijkstra(adj: dict, sources: dict) -> tuple[dict, dict]:
+    """Dijkstra with multiple sources. ``adj[u] = [(v, w), ...]``."""
+    dist: dict = {}
+    prev: dict = {}
+    pq = []
+    for node, d in sources.items():
+        dist[node] = d
+        heapq.heappush(pq, (d, node))
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist.get(u, math.inf) + 1e-12:
+            continue
+        for v, w in adj.get(u, ()):
+            nd = d + w
+            if nd < dist.get(v, math.inf) - 1e-12:
+                dist[v] = nd
+                prev[v] = u
+                heapq.heappush(pq, (nd, v))
+    return dist, prev
+
+
+@dataclass
+class WalkNetwork:
+    """Pedestrian network over scenario zones and stations."""
+
+    coords: dict[str, tuple[float, float]]
+    adj: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
+    source: str = "synthetic"
+    _cache: dict[str, dict[str, float]] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_scenario(cls, scenario: dict, osm_graph=None) -> "WalkNetwork":
+        coords = {z["id"]: (float(z["lon"]), float(z["lat"])) for z in scenario["zones"]}
+        coords.update({s["id"]: (float(s["lon"]), float(s["lat"])) for s in scenario["stations"]})
+        if osm_graph is not None and osm_graph.number_of_nodes() > 0:
+            try:
+                return cls._from_osm(coords, osm_graph)
+            except Exception:
+                pass
+        adj: dict[str, list[tuple[str, float]]] = {n: [] for n in coords}
+        ids = list(coords)
+        for i, a in enumerate(ids):
+            ax, ay = coords[a]
+            for b in ids[i + 1:]:
+                bx, by = coords[b]
+                d = haversine_m(ax, ay, bx, by) * DETOUR_FACTOR
+                if d <= 3000:
+                    adj[a].append((b, d))
+                    adj[b].append((a, d))
+        return cls(coords=coords, adj=adj, source="synthetic")
+
+    @classmethod
+    def _from_osm(cls, coords: dict[str, tuple[float, float]], graph) -> "WalkNetwork":
+        import networkx as nx
+
+        und = graph.to_undirected()
+        snap = {}
+        for name, (lon, lat) in coords.items():
+            best = min(und.nodes, key=lambda n: (float(und.nodes[n].get("x", 0)) - lon) ** 2
+                       + (float(und.nodes[n].get("y", 0)) - lat) ** 2)
+            bx, by = float(und.nodes[best].get("x", 0)), float(und.nodes[best].get("y", 0))
+            if haversine_m(lon, lat, bx, by) > 1500:
+                raise ValueError(f"OSM graph does not cover {name}")
+            snap[name] = str(best)
+        # One Dijkstra per snapped point over the OSM graph, then keep only the
+        # distances between our points of interest.
+        dists = {}
+        for name, node in snap.items():
+            lengths = nx.single_source_dijkstra_path_length(und, node, weight="length", cutoff=3000)
+            dists[name] = lengths
+        adj = {n: [] for n in coords}
+        ids = list(coords)
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                d = dists[a].get(snap[b], math.inf)
+                if d < math.inf:
+                    adj[a].append((b, d))
+                    adj[b].append((a, d))
+        return cls(coords=coords, adj=adj, source="osm")
+
+    def distances_from(self, node: str) -> dict[str, float]:
+        if node not in self._cache:
+            self._cache[node] = dijkstra(self.adj, {node: 0.0})[0]
+        return self._cache[node]
+
+    def distance(self, a: str, b: str) -> float:
+        if a == b:
+            return 0.0
+        return self.distances_from(a).get(b, math.inf)
+
+
+def walksheds(network: WalkNetwork, stations: Iterable[str], zones: dict[str, dict],
+              thresholds: tuple[int, ...] = WALK_THRESHOLDS_M) -> dict[str, dict[int, dict]]:
+    """For each stop: population and zone ids reachable within each network threshold."""
+    out: dict[str, dict[int, dict]] = {}
+    for stop in stations:
+        dist = network.distances_from(stop)
+        entry: dict[int, dict] = {}
+        for t in thresholds:
+            zones_in = [zid for zid in zones if dist.get(zid, math.inf) <= t]
+            entry[t] = {
+                "zones": sorted(zones_in),
+                "population": sum(float(zones[z]["population"]) for z in zones_in),
+                "employment": sum(float(zones[z]["employment"]) for z in zones_in),
+            }
+        out[stop] = entry
+    return out
+
+
+def hansen_accessibility(origin_ids: list[str], dest_ids: list[str], costs: dict[tuple[str, str], float],
+                         employment: dict[str, float], beta: float) -> dict[str, float]:
+    """Hansen accessibility A_i = sum_j E_j * exp(-beta * c_ij)."""
+    out = {}
+    for i in origin_ids:
+        total = 0.0
+        for j in dest_ids:
+            c = costs.get((i, j), math.inf)
+            if math.isfinite(c):
+                total += float(employment.get(j, 0.0)) * math.exp(-beta * c)
+        out[i] = total
+    return out
+
+
+def composite_cost(mode_costs: dict[str, float], lam: float) -> float:
+    """Logsum composite cost over available modes (infinite modes dropped)."""
+    finite = [c for c in mode_costs.values() if math.isfinite(c)]
+    if not finite:
+        return math.inf
+    m = min(finite)
+    # numerically stable: -(1/lam) * ln(sum exp(-lam*(c-m))) + m
+    s = sum(math.exp(-lam * (c - m)) for c in finite)
+    return m - math.log(s) / lam
+
+
+def equity_severance_audit(zones: list[dict], access_base: dict[str, float],
+                           access_scheme: dict[str, float], loss_threshold: float = 0.05) -> list[dict]:
+    """Flag deprived or car-free zones that lose stop access.
+
+    Access is frequency-weighted: sum_s f_s * exp(-dist_s / 400m).
+    """
+    flags = []
+    for z in zones:
+        zid = z["id"]
+        a0 = access_base.get(zid, 0.0)
+        a1 = access_scheme.get(zid, 0.0)
+        if a0 <= 0:
+            change = 0.0 if a1 <= 0 else 1.0
+        else:
+            change = (a1 - a0) / a0
+        vulnerable = int(z.get("imd_decile", 10)) <= 3 or float(z.get("car_ownership", 1)) < 0.30
+        if vulnerable and change < -loss_threshold:
+            severity = "major" if change < -0.20 else "moderate"
+            flags.append({
+                "zone": zid, "name": z["name"], "imd_decile": int(z.get("imd_decile", 10)),
+                "car_ownership": float(z.get("car_ownership", 0)),
+                "access_base": round(a0, 4), "access_scheme": round(a1, 4),
+                "change_pct": round(100 * change, 2), "severity": severity,
+                "reason": "deprived" if int(z.get("imd_decile", 10)) <= 3 else "car-free",
+            })
+    flags.sort(key=lambda f: f["change_pct"])
+    return flags
+
+
+def stop_access_scores(station_ids: Iterable[str], services: list[dict], network: WalkNetwork,
+                       zones: dict[str, dict], decay_m: float = 400.0) -> dict[str, float]:
+    """Zonal frequency-weighted stop access used by the severance audit."""
+    freq: dict[str, float] = {s: 0.0 for s in station_ids}
+    for sv in services:
+        f = 60.0 / max(float(sv["headway_min"]), 0.1)
+        for stop in sv["stops"]:
+            if stop in freq:
+                freq[stop] += f
+    access = {}
+    for zid in zones:
+        score = 0.0
+        for stop, f in freq.items():
+            if f <= 0:
+                continue
+            d = network.distance(zid, stop)
+            if math.isfinite(d):
+                score += f * math.exp(-d / decay_m)
+        access[zid] = score
+    return access

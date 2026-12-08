@@ -1,0 +1,809 @@
+"""Reporting: AST, Five Cases, tables, charts, maps and export files."""
+
+from __future__ import annotations
+
+import csv
+import html
+import json
+import math
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+from .config import PROJECT_ROOT
+
+# Imperial data-visualisation sequence (DESIGN_SPEC.md section 1).
+IMPERIAL_PALETTE = ["#0000CD", "#C71585", "#7B68EE", "#FF4500", "#008080",
+                    "#FF0000", "#006400", "#8B4513", "#000080", "#708090"]
+IMPERIAL_BLUE, IMPERIAL_NAVY, IMPERIAL_CREAM = "#0000CD", "#000080", "#FBF7DC"
+IMPERIAL_GREY, IMPERIAL_CHARCOAL, IMPERIAL_SLATE = "#F5F5F5", "#232333", "#708090"
+
+
+# ---------------------------------------------------------------------------
+# JSON helpers and formatting
+# ---------------------------------------------------------------------------
+def jsonable(obj):
+    """Recursively convert numpy/scalar values to JSON-safe Python types."""
+    if isinstance(obj, dict):
+        return {str(k): jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [jsonable(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return jsonable(obj.tolist())
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        obj = float(obj)
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, Path):
+        return str(obj)
+    return obj
+
+
+def money(value, dp: int = 1) -> str:
+    if value is None:
+        return "n/a"
+    sign = "-" if value < 0 else ""
+    return f"{sign}£{abs(value):,.{dp}f}m"
+
+
+def _scale_from_value(value) -> str:
+    if value is None:
+        return "Neutral"
+    v = abs(value)
+    if v >= 1000:
+        return "Large"
+    if v >= 250:
+        return "Moderate"
+    if v >= 50:
+        return "Slight"
+    return "Neutral"
+
+
+def _direction(value) -> str:
+    if value is None or abs(value) < 0.5:
+        return "Neutral"
+    return "Beneficial" if value > 0 else "Adverse"
+
+
+# ---------------------------------------------------------------------------
+# AST
+# ---------------------------------------------------------------------------
+def build_ast(run: dict) -> dict:
+    scenario = run["scenario"]
+    ap = run["appraisal"]
+    acc = run["accessibility"]
+    equity = run["equity"]
+    boroughs = sorted({z.get("borough", "") for z in run["map"]["zones"] if z.get("borough")})
+    rows = []
+
+    def add(area, assessment, value=None, direction=None, scale=None):
+        rows.append([area, assessment,
+                     money(value) if value is not None else "Not monetised",
+                     direction or _direction(value), scale or _scale_from_value(value)])
+
+    business = ap["user_benefits_m"]["business"]
+    other_users = ap["user_benefits_m"]["commute"] + ap["user_benefits_m"]["leisure"]
+    add("Economy - Business users", "Business user benefits from lower generalised costs, "
+        "including working time.", business)
+    add("Economy - Reliability", "Dedicated corridor with published headways improves "
+        "journey-time reliability for users on the new links.")
+    add("Economy - Regeneration", f"Supports London Plan growth in Opportunity Areas across "
+        f"{', '.join(boroughs[:4])}{' and others' if len(boroughs) > 4 else ''}, "
+        f"with {scenario['assumptions']['appraisal']['land_use_growth']['population_pct']:.1f}% "
+        "population growth in the scheme case.", None)
+    add("Economy - Wider impacts", "Accessibility to employment changes by "
+        f"{acc['change_pct']:+.1f}% on average (Hansen accessibility).", None)
+
+    ext = ap["externality_m"]
+    add("Environment - Greenhouse gases", "Change in carbon from car vehicle-km "
+        f"({ap['car_vkm']['change_pct']:+.2f}%).", ext.get("ghg"))
+    add("Environment - Air quality", "Change in vehicle emissions from car vehicle-km.",
+        ext.get("air_quality"))
+    add("Environment - Noise", "Road-noise exposure change from car vehicle-km.",
+        ext.get("noise"))
+    add("Environment - Townscape, heritage, biodiversity, water",
+        "No significant adverse effects identified at the strategic level; scheme uses "
+        "existing corridors with new station infrastructure.", None, "Neutral", "Neutral")
+    add("Social - Commuting and other users", "Commuter and leisure user benefits.",
+        other_users)
+    add("Social - Accidents", "Road casualty change from car vehicle-km.",
+        ext.get("accidents"))
+    add("Social - Physical activity", "Active access to stops and increased transit use.",
+        None)
+    add("Social - Journey quality and security", "New rolling stock/buses, lighting and "
+        "staffed station environments improve journey quality and security.", None)
+    add("Social - Accessibility", f"Frequency-weighted stop access changes by "
+        f"{acc['change_pct']:+.1f}%; {equity['zones_flagged']} vulnerable zones flagged by "
+        "the severance audit.", None)
+    add("Social - Affordability", f"Average fare paid changes by {ap['fare_change_pct']:+.1f}%.",
+        None, "Beneficial" if ap["fare_change_pct"] < -0.5 else ("Adverse" if ap["fare_change_pct"] > 0.5 else "Neutral"),
+        "Slight" if abs(ap["fare_change_pct"]) > 1 else "Neutral")
+    add("Social - Severance", f"{equity['major']} major and "
+        f"{len(equity['flags']) - equity['major']} moderate severance flags in deprived or "
+        "car-free zones.", None, "Adverse" if equity["flags"] else "Neutral",
+        "Moderate" if equity["major"] else ("Slight" if equity["flags"] else "Neutral"))
+    add("Social - Option and non-use values", "Improved network resilience and an expanded "
+        "transit option for residents without a car.", None)
+    add("Public accounts - Exchequer", "Fare revenue, operating costs and capital grant.",
+        ap["public_accounts"]["total"]["total"])
+    sdi_scores = [s for row in ap["sdi"]["matrix"] for s in row]
+    add("Distributional impacts", f"{sum(1 for s in sdi_scores if s > 0)} beneficial and "
+        f"{sum(1 for s in sdi_scores if s < 0)} adverse group-impact scores on the 7-point SDI.",
+        None, "Beneficial" if sum(sdi_scores) > 0 else "Adverse",
+        "Moderate" if abs(sum(sdi_scores)) > 6 else "Slight")
+
+    return {"caption": f"Appraisal Summary Table - {scenario['name']}",
+            "columns": ["Impact area", "Assessment", "Monetised (£m PV)", "Direction", "Scale"],
+            "rows": rows}
+
+
+# ---------------------------------------------------------------------------
+# Five Cases
+# ---------------------------------------------------------------------------
+def build_cases(run: dict) -> dict:
+    sc = run["scenario"]
+    ap = run["appraisal"]
+    acc = run["accessibility"]
+    boroughs = sorted({z.get("borough", "") for z in run["map"]["zones"] if z.get("borough")})
+    bcr = ap["npv"]["bcr"]
+    vfm = ap["vfm"]
+    growth = sc["assumptions"]["appraisal"]["land_use_growth"]
+    new_services = [s for s in sc["services"] if s.get("in_scheme") and not s.get("in_base")]
+    new_stops = [s["name"] for s in run["map"]["stations"] if s["scheme"] and not s["base"]]
+    service_labels = []
+    for svc in new_services:
+        label = svc["name"]
+        if label.lower() == sc["name"].lower():
+            label = f"new {svc['mode']} service"
+        if label.lower() in (x.lower() for x in service_labels):
+            continue
+        service_labels.append(label)
+    option_text = sc["name"] + ((" - " + ", ".join(service_labels)) if service_labels else "")
+    capex = ap["costs_m"]["capex_total_m"]
+    opex = sc["assumptions"]["appraisal"]["opex_m_per_year"]
+    revenue = ap["revenue_m"]
+    overrides = sc.get("cases", {})
+
+    strategic = {
+        "problem": sc.get("description", f"{sc['name']} addresses constrained transport capacity."),
+        "objectives": [
+            f"Improve public transport accessibility across {', '.join(boroughs[:5]) or 'the study area'}.",
+            "Support London Plan Opportunity Area housing and employment growth.",
+            "Shift trips from car to public transport and reduce car vehicle-km.",
+            "Improve access for deprived and car-free households.",
+        ],
+        "options": [
+            "Do minimum: existing rail, bus and highway network with committed services.",
+            f"Do something: {option_text}.",
+        ],
+        "summary": (f"The scheme adds {len(new_services)} new service(s) and {len(new_stops)} newly "
+                    f"served stop(s), raising Hansen accessibility by {acc['change_pct']:.1f}%."),
+    }
+    economic = {
+        "bcr": bcr, "npv_m": ap["npv"]["net_m"], "vfm_rating": vfm,
+        "summary": (f"Present value benefits are {money(ap['npv']['benefits_m'])} against "
+                    f"{money(ap['npv']['costs_m'])} of costs, giving a Benefit-Cost Ratio of "
+                    f"{bcr:.2f} ({vfm} value for money)."),
+    }
+    commercial = {
+        "procurement": overrides.get("procurement") or (
+            "Delivered by Transport for London as sponsor with a design-and-build contractor, "
+            "under the GLA transport capital programme and DfT funding agreement."),
+        "deliverability": overrides.get("deliverability") or (
+            "Construction is assumed over "
+            f"{sc['assumptions']['appraisal']['construction_years']} years. The scheme uses "
+            "existing alignments where possible, limiting land acquisition and utility risk."),
+        "summary": "Procurement route and delivery plan are assumed to be deliverable within the appraisal period.",
+    }
+    financial = {
+        "capex_m": capex, "opex_m": opex, "fare_revenue_m": revenue,
+        "summary": (f"Capital cost is {money(capex)} including optimism bias; annual operating cost is "
+                    f"{money(opex)}. Discounted fare revenue is {money(revenue)}. "
+                    + (f"The discounted net public funding requirement is "
+                       f"{money(-ap['public_accounts']['total']['total'])}."
+                       if ap['public_accounts']['total']['total'] <= 0 else
+                       f"The discounted net public surplus is "
+                       f"{money(ap['public_accounts']['total']['total'])}.")),
+    }
+    management = {
+        "governance": overrides.get("governance") or (
+            "Programme board with TfL, the GLA, the Department for Transport and the boroughs; "
+            "quarterly assurance reviews through the transport business case gate process."),
+        "risks": [
+            f"Capital cost uncertainty: Monte Carlo P95 BCR is {ap['monte_carlo']['p95']:.2f}.",
+            f"Demand risk: 5th percentile BCR is {ap['monte_carlo']['p5']:.2f}.",
+            f"Equity risk: {run['equity']['zones_flagged']} vulnerable zones flagged in the severance audit.",
+            "Delivery risk from construction inflation and utility diversion.",
+        ],
+        "summary": "Risks are managed through the Green Book five-case assurance process.",
+    }
+    if overrides:
+        for case_name, payload in overrides.items():
+            target = {"strategic": strategic, "economic": economic, "commercial": commercial,
+                      "financial": financial, "management": management}.get(case_name)
+            if target and isinstance(payload, dict):
+                target.update(payload)
+    return {"strategic": strategic, "economic": economic, "commercial": commercial,
+            "financial": financial, "management": management}
+
+
+# ---------------------------------------------------------------------------
+# Assemble the API/UI result
+# ---------------------------------------------------------------------------
+def assemble_result(run: dict) -> dict:
+    sc = run["scenario"]
+    ap = run["appraisal"]
+    demand = run["demand"]
+    acc = run["accessibility"]
+    result = {
+        "meta": {
+            "name": sc["name"], "slug": sc["slug"],
+            "description": sc.get("description", ""),
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "price_base": ap["price_base"], "horizon_years": ap["horizon_years"],
+            "scenario_path": sc.get("_path", ""),
+        },
+        "kpis": {
+            "bcr": ap["npv"]["bcr"], "npv_m": ap["npv"]["net_m"],
+            "benefits_m": ap["npv"]["benefits_m"], "costs_m": ap["npv"]["costs_m"],
+            "user_benefits_m": ap["user_benefits_m"]["total"],
+            "trips_scheme_daily": demand.totals["trips_scheme_daily"],
+            "car_vkm_change_daily": ap["car_vkm"]["change_daily"],
+            "accessibility_change_pct": acc["change_pct"],
+            "vfm_rating": ap["vfm"],
+            "monte_carlo_p_bcr_gt_1": ap["monte_carlo"]["prob_bcr_gt_1"],
+        },
+        "cases": build_cases(run),
+        "ast": build_ast(run),
+        "tee": ap["tee"],
+        "public_accounts": ap["public_accounts"],
+        "amcb": ap["amcb"],
+        "sdi": ap["sdi"],
+        "tornado": ap["tornado"],
+        "monte_carlo": ap["monte_carlo"],
+        "map": run["map"],
+        "tables": {
+            "mode_share": {"base": demand.mode_share_base, "scheme": demand.mode_share_scheme},
+            "demand": demand.totals,
+            "accessibility": {"base_mean": acc["hansen_base_mean"],
+                              "scheme_mean": acc["hansen_scheme_mean"],
+                              "change_pct": acc["change_pct"],
+                              "walk_network": acc["walk_network_source"]},
+            "annual": ap["annual"],
+            "externalities": ap["externality_m"],
+            "equity": run["equity"],
+        },
+    }
+    result["report_markdown"] = render_report_markdown(result, run)
+    return jsonable(result)
+
+
+# ---------------------------------------------------------------------------
+# Markdown report
+# ---------------------------------------------------------------------------
+def _md_table(rows: list[list], header: list[str]) -> str:
+    out = ["| " + " | ".join(header) + " |",
+           "| " + " | ".join(":---" for _ in header) + " |"]
+    for r in rows:
+        out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in r) + " |")
+    return "\n".join(out)
+
+
+def render_report_markdown(result: dict, run: dict) -> str:
+    meta, k, ap = result["meta"], result["kpis"], run["appraisal"]
+    sc = run["scenario"]
+    lines = [
+        f"# {meta['name']} - Appraisal Report",
+        "",
+        f"**ImperialTAG / WebTAG Five Cases appraisal**  ",
+        f"Imperial College London - CIVE70120  ",
+        f"Generated {meta['generated_at']} · Price base {meta['price_base']} · "
+        f"{meta['horizon_years']}-year appraisal period",
+        "",
+        "## Executive summary",
+        "",
+        f"{sc.get('description', '')}",
+        "",
+        f"- **Benefit-Cost Ratio:** {k['bcr']:.2f} ({k['vfm_rating']} value for money)",
+        f"- **Net present value:** {money(k['npv_m'])}",
+        f"- **Present value benefits / costs:** {money(k['benefits_m'])} / {money(k['costs_m'])}",
+        f"- **User benefits:** {money(k['user_benefits_m'])}",
+        f"- **Daily trips in the scheme case:** {k['trips_scheme_daily']:,.0f}",
+        f"- **Daily car vehicle-km change:** {k['car_vkm_change_daily']:+,.0f}",
+        f"- **Average accessibility change:** {k['accessibility_change_pct']:+.2f}%",
+        f"- **Probability BCR > 1 (Monte Carlo):** {k['monte_carlo_p_bcr_gt_1'] * 100:.1f}%",
+        "",
+        "## Five Cases",
+        "",
+        "### Strategic case",
+        f"{result['cases']['strategic']['summary']}",
+        "",
+        f"**Problem.** {result['cases']['strategic']['problem']}",
+        "",
+        "**Objectives.**",
+        *[f"- {o}" for o in result['cases']['strategic']['objectives']],
+        "",
+        "**Options.**",
+        *[f"- {o}" for o in result['cases']['strategic']['options']],
+        "",
+        "### Economic case",
+        f"{result['cases']['economic']['summary']}",
+        "",
+        "### Commercial case",
+        f"{result['cases']['commercial']['summary']}",
+        "",
+        "### Financial case",
+        f"{result['cases']['financial']['summary']}",
+        "",
+        "### Management case",
+        f"{result['cases']['management']['summary']}",
+        "",
+        "**Risks.**",
+        *[f"- {r}" for r in result['cases']['management']['risks']],
+        "",
+        "## Appraisal Summary Table",
+        "",
+        _md_table(result["ast"]["rows"], result["ast"]["columns"]),
+        "",
+        "## Transport Economic Efficiency",
+        "",
+        _md_table([[r["line_item"], money(r["business"]), money(r["commuter"]),
+                    money(r["leisure"]), money(r["total"])] for r in result["tee"]["rows"]]
+                  + [["**Total**", money(result['tee']['total']['business']),
+                      money(result['tee']['total']['commuter']),
+                      money(result['tee']['total']['leisure']),
+                      money(result['tee']['total']['total'])]],
+                  result["tee"]["columns"]),
+        "",
+        "## Public Accounts",
+        "",
+        _md_table([[r["account"], money(r["capex"]), money(r["opex"]),
+                    money(r["fare_revenue"]), money(r["grant"]), money(r["total"])]
+                   for r in result["public_accounts"]["rows"]],
+                  result["public_accounts"]["columns"]),
+        "",
+        "## Analysis of Monetised Costs and Benefits (AMCB)",
+        "",
+        _md_table([[r["category"], r["type"], money(r["value_m"])] for r in result["amcb"]["rows"]],
+                  ["Category", "Type", "Value (£m PV)"]),
+        "",
+        f"**PV benefits:** {money(result['amcb']['benefits_m'])} · "
+        f"**PV costs:** {money(result['amcb']['costs_m'])} · "
+        f"**NPV:** {money(result['amcb']['npv_m'])} · **BCR:** {result['amcb']['bcr']}",
+        "",
+        "## Social and Distributional Impacts (7-point matrix)",
+        "",
+        _md_table([[g] + [f"{s:+d}" for s in row]
+                   for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"])],
+                  ["Group"] + result["sdi"]["impacts"]),
+        "",
+        "Scale: -3 large adverse ... 0 neutral ... +3 large beneficial.",
+    ]
+    flags = result["sdi"].get("equity_flags", [])
+    if flags:
+        lines += ["", "### Severance flags", "",
+                  _md_table([[f["zone"], f["name"], f["severity"], f"{f['change_pct']:+.1f}%",
+                              f["reason"]] for f in flags],
+                            ["Zone", "Name", "Severity", "Access change", "Reason"])]
+    lines += [
+        "",
+        "## Sensitivity",
+        "",
+        _md_table([[t["parameter"], t["range"], f"{t['low_bcr']:.3f}", f"{t['high_bcr']:.3f}",
+                    f"{t['swing']:.3f}"] for t in result["tornado"]],
+                  ["Parameter", "Range", "Low BCR", "High BCR", "Swing"]),
+        "",
+        f"Monte Carlo ({result['monte_carlo']['draws']} draws, seed "
+        f"{result['monte_carlo']['seed']}): mean BCR {result['monte_carlo']['mean_bcr']:.3f}, "
+        f"P5 {result['monte_carlo']['p5']:.3f}, P50 {result['monte_carlo']['p50']:.3f}, "
+        f"P95 {result['monte_carlo']['p95']:.3f}, "
+        f"P(BCR>1) = {result['monte_carlo']['prob_bcr_gt_1'] * 100:.1f}%.",
+        "",
+        "## Method",
+        "",
+        "Demand is generated with a doubly constrained gravity model and a "
+        "three-mode logit (rail, bus, car) calibrated to London mode targets. "
+        "Scheme impacts use the WebTAG M2.1 incremental logit. User benefits use "
+        "the Rule of a Half on the change in generalised cost. Values of time are "
+        "Business £35/h, Commute £7/h and Leisure £7/h. Benefits and costs are "
+        "discounted at 3.5% for years 0-30 and 3.0% for years 31-60, per the HM "
+        "Treasury Green Book. Externalities cover greenhouse gases, air quality, "
+        "noise, congestion and accidents.",
+        "",
+        "## Data and limitations",
+        "",
+        "The appraisal is strategic and uses cached Greater London evidence "
+        "(borough, MSOA and LSOA boundaries; Census-calibrated population and "
+        "employment; IMD; NaPTAN stops; OSM-derived network graphs where "
+        "available). Where a live source was unavailable the cache manifest "
+        "records a deterministic London-calibrated fallback. Land-use growth "
+        "externalities are attributed separately from the scheme's mode-shift "
+        "effect. Results should be used for comparative policy appraisal, not "
+        "for scheme business-case sign-off.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Minimal Markdown -> HTML (headings, lists, tables, bold, paragraphs)
+# ---------------------------------------------------------------------------
+def _inline_md(text: str) -> str:
+    out = html.escape(text)
+    out = out.replace("**", "\x00")
+    parts = out.split("\x00")
+    out = "".join(p if i % 2 == 0 else f"<strong>{p}</strong>" for i, p in enumerate(parts))
+    return out
+
+
+def markdown_to_html(md: str) -> str:
+    lines = md.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        if line.startswith("### "):
+            out.append(f"<h3>{_inline_md(line[4:])}</h3>")
+        elif line.startswith("## "):
+            out.append(f"<h2>{_inline_md(line[3:])}</h2>")
+        elif line.startswith("# "):
+            out.append(f"<h1>{_inline_md(line[2:])}</h1>")
+        elif line.startswith("- "):
+            items = []
+            while i < len(lines) and lines[i].startswith("- "):
+                items.append(f"<li>{_inline_md(lines[i][2:])}</li>")
+                i += 1
+            out.append("<ul>" + "".join(items) + "</ul>")
+            continue
+        elif line.startswith("| "):
+            table = []
+            while i < len(lines) and lines[i].startswith("|"):
+                table.append(lines[i])
+                i += 1
+            out.append(_html_table(table))
+            continue
+        else:
+            out.append(f"<p>{_inline_md(line)}</p>")
+        i += 1
+    return "\n".join(out)
+
+
+def _html_table(rows: list[str]) -> str:
+    def cells(row):
+        return [c.strip() for c in row.strip().strip("|").split("|")]
+    header = cells(rows[0])
+    body = [cells(r) for r in rows[2:]] if len(rows) > 1 else []
+    thead = "".join(f"<th>{_inline_md(c)}</th>" for c in header)
+    tbody = "".join("<tr>" + "".join(f"<td>{_inline_md(c)}</td>" for c in r) + "</tr>" for r in body)
+    return f"<table><thead><tr>{thead}</tr></thead><tbody>{tbody}</tbody></table>"
+
+
+REPORT_CSS = """
+:root { --blue:#0000CD; --navy:#000080; --cream:#FBF7DC; --grey:#F5F5F5;
+        --charcoal:#232333; --slate:#708090; }
+* { box-sizing:border-box; }
+body { margin:0; padding:48px 24px; background:#fff; color:var(--charcoal);
+       font-family:'Imperial Sans Text', Arial, Helvetica, sans-serif; line-height:1.5; }
+main { max-width:980px; margin:0 auto; }
+h1 { font-family:'Imperial Sans Display', Arial, sans-serif; font-size:2.4rem;
+     line-height:1.15; color:var(--navy); border-bottom:4px solid var(--blue);
+     padding-bottom:16px; margin-bottom:32px; }
+h2 { font-family:'Imperial Sans Display', Arial, sans-serif; font-size:1.5rem;
+     color:var(--blue); margin-top:40px; border-bottom:1px solid var(--grey);
+     padding-bottom:8px; }
+h3 { font-size:1.15rem; color:var(--navy); margin-top:28px; }
+p, li { font-size:0.95rem; }
+ul { padding-left:20px; } li::marker { color:var(--blue); }
+table { width:100%; border-collapse:collapse; margin:16px 0 24px;
+        font-size:0.82rem; font-variant-numeric:tabular-nums; }
+thead th { background:var(--navy); color:#fff; text-align:left; padding:8px 10px;
+           font-weight:600; letter-spacing:0.03em; }
+tbody td { padding:7px 10px; border-bottom:1px solid rgba(112,128,144,0.25); }
+tbody tr:nth-child(even) { background:var(--grey); }
+strong { color:var(--navy); }
+@media print { body { padding:0; } h1 { font-size:2rem; } }
+"""
+
+
+def report_html(result: dict) -> str:
+    body = markdown_to_html(result["report_markdown"])
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            f"<title>{html.escape(result['meta']['name'])} - ImperialTAG report</title>"
+            f"<style>{REPORT_CSS}</style></head><body><main>{body}</main></body></html>")
+
+
+# ---------------------------------------------------------------------------
+# Charts (matplotlib, Imperial theme)
+# ---------------------------------------------------------------------------
+def _mpl():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Imperial Sans Text", "Arial", "Helvetica", "DejaVu Sans"],
+        "text.color": IMPERIAL_CHARCOAL, "axes.labelcolor": IMPERIAL_CHARCOAL,
+        "axes.edgecolor": IMPERIAL_SLATE, "axes.linewidth": 0.8,
+        "axes.spines.top": False, "axes.spines.right": False,
+        "axes.grid": True, "axes.grid.axis": "y", "grid.color": "#E6E6E6",
+        "grid.linewidth": 0.8, "figure.facecolor": "white", "axes.facecolor": "white",
+    })
+    return plt
+
+
+def chart_tornado(tornado_rows: list[dict], base_bcr: float, out_stem: Path) -> list[Path]:
+    plt = _mpl()
+    rows = list(reversed(tornado_rows))
+    fig, ax = plt.subplots(figsize=(9, 0.55 * len(rows) + 1.6), dpi=200)
+    for i, r in enumerate(rows):
+        lo, hi = r["low_bcr"], r["high_bcr"]
+        left, right = min(lo, hi), max(lo, hi)
+        ax.barh(i, base_bcr - left, left=left, color=IMPERIAL_PALETTE[3], height=0.6)
+        ax.barh(i, right - base_bcr, left=base_bcr, color=IMPERIAL_BLUE, height=0.6)
+        ax.text(left, i, f" {left:.2f}", va="center", ha="right", fontsize=8, color=IMPERIAL_CHARCOAL)
+        ax.text(right, i, f"{right:.2f} ", va="center", ha="left", fontsize=8, color=IMPERIAL_CHARCOAL)
+    ax.axvline(base_bcr, color=IMPERIAL_NAVY, linewidth=1.4, linestyle="--")
+    ax.axvline(1.0, color=IMPERIAL_SLATE, linewidth=1.0)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([r["parameter"] for r in rows], fontsize=9)
+    ax.set_xlabel("Benefit-Cost Ratio", fontsize=10)
+    ax.set_title(f"Tornado sensitivity - base BCR {base_bcr:.2f}",
+                 fontsize=12, fontweight="semibold", color=IMPERIAL_NAVY, loc="left")
+    ax.grid(axis="x", color="#E6E6E6")
+    ax.grid(axis="y", visible=False)
+    fig.tight_layout()
+    paths = []
+    for ext in ("png", "svg"):
+        p = out_stem.with_suffix(f".{ext}")
+        fig.savefig(p, bbox_inches="tight")
+        if ext == "svg":
+            _strip_svg_metadata(p)
+        paths.append(p)
+    plt.close(fig)
+    return paths
+
+
+def chart_monte_carlo(mc: dict, out_stem: Path) -> list[Path]:
+    plt = _mpl()
+    fig, ax = plt.subplots(figsize=(9, 4.6), dpi=200)
+    bins = np.array(mc["histogram"]["bins"])
+    counts = np.array(mc["histogram"]["counts"])
+    centers = (bins[:-1] + bins[1:]) / 2
+    ax.bar(centers, counts, width=(bins[1] - bins[0]) * 0.92, color=IMPERIAL_BLUE, alpha=0.6)
+    for key, style, color in (("p5", ":", IMPERIAL_NAVY), ("p50", "--", IMPERIAL_NAVY),
+                             ("p95", ":", IMPERIAL_NAVY)):
+        ax.axvline(mc[key], color=color, linestyle=style, linewidth=1.2,
+                   label=f"{key.upper()} {mc[key]:.2f}")
+    ax.axvline(mc["mean_bcr"], color=IMPERIAL_PALETTE[1], linewidth=1.6,
+               label=f"Mean {mc['mean_bcr']:.2f}")
+    ax.axvline(1.0, color=IMPERIAL_SLATE, linewidth=1.0, label="BCR = 1")
+    ax.set_xlabel("Benefit-Cost Ratio", fontsize=10)
+    ax.set_ylabel("Draws", fontsize=10)
+    ax.set_title(f"Monte Carlo distribution - {mc['draws']:,} draws, "
+                 f"P(BCR>1) = {mc['prob_bcr_gt_1'] * 100:.0f}%",
+                 fontsize=12, fontweight="semibold", color=IMPERIAL_NAVY, loc="left")
+    ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    paths = []
+    for ext in ("png", "svg"):
+        p = out_stem.with_suffix(f".{ext}")
+        fig.savefig(p, bbox_inches="tight")
+        if ext == "svg":
+            _strip_svg_metadata(p)
+        paths.append(p)
+    plt.close(fig)
+    return paths
+
+
+def _polygon_rings(geometry: dict):
+    if not geometry:
+        return []
+    if geometry["type"] == "Polygon":
+        return [geometry["coordinates"][0]]
+    if geometry["type"] == "MultiPolygon":
+        return [poly[0] for poly in geometry["coordinates"]]
+    return []
+
+
+def _mercator_y(lat: float) -> float:
+    """Web Mercator northing (radians) for a latitude in degrees."""
+    return math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+
+
+def _strip_svg_metadata(path: Path) -> None:
+    """Remove the RDF metadata block so exported SVG has no external URLs."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"<metadata>.*?</metadata>", "", text, flags=re.S)
+    path.write_text(text, encoding="utf-8")
+
+
+def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
+    """Choropleth of zone benefits by borough over a cached XYZ basemap."""
+    plt = _mpl()
+    from matplotlib.patches import Polygon as MplPolygon
+    from matplotlib.collections import PatchCollection
+    import matplotlib.colors as mcolors
+
+    from .data_pipeline import (choose_tile_zoom, load_dataset, tile_lonlat,
+                                tile_path, tiles_for_bbox)
+
+    zones = result["map"]["zones"]
+    stations = result["map"]["stations"]
+    corridors = result["map"]["corridors"]
+    coords = {s["id"]: (s["lon"], s["lat"]) for s in stations}
+    by_borough: dict[str, float] = {}
+    for z in zones:
+        b = z.get("borough") or z["name"]
+        by_borough[b] = by_borough.get(b, 0.0) + z["benefit_m"]
+
+    boroughs = None
+    try:
+        boroughs = load_dataset("boroughs")
+    except Exception:
+        boroughs = None
+
+    fig, ax = plt.subplots(figsize=(10, 7), dpi=200)
+    xs = [float(z["lon"]) for z in zones] + [float(s["lon"]) for s in stations]
+    ys = [float(z["lat"]) for z in zones] + [float(s["lat"]) for s in stations]
+    bbox = (min(xs), min(ys), max(xs), max(ys))
+
+    # Basemap tiles underneath everything (skipped silently if not cached).
+    try:
+        zoom = choose_tile_zoom(bbox, max_tiles=48)
+        for x, y in tiles_for_bbox(bbox, zoom):
+            path = tile_path(zoom, x, y)
+            if not path.exists():
+                continue
+            img = plt.imread(path)
+            lon0, lat0, lon1, lat1 = tile_lonlat(zoom, x, y)
+            ax.imshow(img, extent=(lon0, lon1, _mercator_y(lat0), _mercator_y(lat1)),
+                      origin="upper", interpolation="bilinear", zorder=0)
+    except Exception:
+        pass
+
+    values = list(by_borough.values())
+    vmax = max([abs(v) for v in values] + [1e-6])
+    norm = mcolors.Normalize(vmin=min(0, min(values)), vmax=max(0, max(values)) or vmax)
+    cmap = mcolors.LinearSegmentedColormap.from_list(
+        "imperial_seq", [IMPERIAL_GREY, "#7B68EE", IMPERIAL_BLUE])
+    drew_poly = False
+    if boroughs:
+        patches, colors = [], []
+        for feat in boroughs.get("features", []):
+            name = (feat.get("properties") or {}).get("name", "")
+            if name not in by_borough:
+                continue
+            for ring in _polygon_rings(feat.get("geometry")):
+                patches.append(MplPolygon([(lon, _mercator_y(lat)) for lon, lat in ring],
+                                          closed=True))
+                colors.append(by_borough[name])
+        if patches:
+            pc = PatchCollection(patches, cmap=cmap, norm=norm, edgecolor="white",
+                                 linewidth=0.4, alpha=0.55, zorder=2)
+            pc.set_array(np.array(colors))
+            ax.add_collection(pc)
+            fig.colorbar(pc, ax=ax, shrink=0.55, label="Zone user benefit (£m PV)")
+            drew_poly = True
+    if not drew_poly:
+        ax.scatter([z["lon"] for z in zones], [_mercator_y(z["lat"]) for z in zones],
+                   c=[z["benefit_m"] for z in zones],
+                   s=[max(20, z["population"] / 1500) for z in zones], cmap=cmap,
+                   norm=norm, edgecolor=IMPERIAL_NAVY, linewidth=0.6, alpha=0.75, zorder=2)
+        fig.colorbar(ax.collections[-1], ax=ax, shrink=0.55, label="Zone user benefit (£m PV)")
+
+    for corridor in corridors:
+        if not corridor["in_scheme"]:
+            continue
+        color = {"rail": IMPERIAL_BLUE, "bus": IMPERIAL_PALETTE[1]}.get(corridor["mode"], IMPERIAL_SLATE)
+        pts = [coords[s] for s in corridor["path"] if s in coords]
+        if len(pts) > 1:
+            ax.plot([p[0] for p in pts], [_mercator_y(p[1]) for p in pts], color=color,
+                    linewidth=2.6 if corridor["mode"] == "rail" else 1.8, alpha=0.95,
+                    zorder=5, label=corridor["service"])
+    for st in stations:
+        color = IMPERIAL_BLUE if "rail" in st["modes"] else IMPERIAL_PALETTE[1]
+        ax.scatter([st["lon"]], [_mercator_y(st["lat"])], s=22, facecolor="white",
+                   edgecolor=color, linewidth=1.4, zorder=6)
+    # Frame the study area in Web Mercator space.
+    ymerc = [_mercator_y(v) for v in ys]
+    padx = max(0.015, (max(xs) - min(xs)) * 0.04)
+    pady = max(_mercator_y(max(ys) + 0.01) - _mercator_y(max(ys)),
+               (max(ymerc) - min(ymerc)) * 0.04)
+    ax.set_xlim(min(xs) - padx, max(xs) + padx)
+    ax.set_ylim(min(ymerc) - pady, max(ymerc) + pady)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Longitude", fontsize=9)
+    ax.set_ylabel("Latitude (Web Mercator)", fontsize=9)
+    ax.grid(color="#E6E6E6", linewidth=0.5)
+    ax.set_title(f"Accessibility and user benefit - {result['meta']['name']}",
+                 fontsize=12, fontweight="semibold", color=IMPERIAL_NAVY, loc="left")
+    handles, labels = ax.get_legend_handles_labels()
+    seen, h2, l2 = set(), [], []
+    for h, lab in zip(handles, labels):
+        if lab not in seen:
+            seen.add(lab); h2.append(h); l2.append(lab)
+    if l2:
+        ax.legend(h2, l2, loc="upper left", fontsize=7, frameon=True)
+    fig.tight_layout()
+    paths = []
+    for ext in ("png", "svg"):
+        p = out_stem.with_suffix(f".{ext}")
+        fig.savefig(p, bbox_inches="tight")
+        if ext == "svg":
+            _strip_svg_metadata(p)
+        paths.append(p)
+    plt.close(fig)
+    return paths
+
+
+# ---------------------------------------------------------------------------
+# Output files
+# ---------------------------------------------------------------------------
+def _write_csv(path: Path, rows: list[dict], fieldnames: list[str] | None = None) -> None:
+    if not rows:
+        path.write_text("", encoding="utf-8")
+        return
+    fieldnames = fieldnames or list(rows[0].keys())
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    ap = run["appraisal"]
+
+    (out / "state.json").write_text(json.dumps(jsonable({
+        "schema": "imperialtag.state/1",
+        "scenario": {"name": run["scenario"]["name"], "slug": run["scenario"]["slug"],
+                     "path": run["scenario"].get("_path", ""),
+                     "assumptions": run["scenario"]["assumptions"]},
+        "network": {"zones": run["map"]["zones"], "stations": run["map"]["stations"],
+                    "services": run["scenario"]["services"]},
+        "demand": run["demand"].summary(),
+        "accessibility": run["accessibility"], "equity": run["equity"],
+        "appraisal": ap,
+    }), indent=2), encoding="utf-8")
+    (out / "appraisal.json").write_text(json.dumps(jsonable(ap), indent=2), encoding="utf-8")
+    (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    (out / "ast.json").write_text(json.dumps(result["ast"], indent=2), encoding="utf-8")
+    (out / "ast.md").write_text(_md_table(result["ast"]["rows"], result["ast"]["columns"]) + "\n",
+                               encoding="utf-8")
+    _write_csv(out / "tee.csv", result["tee"]["rows"])
+    _write_csv(out / "public_accounts.csv", result["public_accounts"]["rows"])
+    _write_csv(out / "amcb.csv", result["amcb"]["rows"])
+    _write_csv(out / "sdi.csv",
+               [dict(group=g, **{imp: s for imp, s in zip(result["sdi"]["impacts"], row)})
+                for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"])])
+    _write_csv(out / "sensitivity.csv", result["tornado"])
+    _write_csv(out / "annual.csv", ap["annual"])
+    _write_csv(out / "monte_carlo_summary.csv", [{
+        "draws": result["monte_carlo"]["draws"], "mean_bcr": result["monte_carlo"]["mean_bcr"],
+        "p5": result["monte_carlo"]["p5"], "p50": result["monte_carlo"]["p50"],
+        "p95": result["monte_carlo"]["p95"],
+        "prob_bcr_gt_1": result["monte_carlo"]["prob_bcr_gt_1"]}])
+    (out / "report.md").write_text(result["report_markdown"], encoding="utf-8")
+    (out / "report.html").write_text(report_html(result), encoding="utf-8")
+
+    files = ["state.json", "appraisal.json", "result.json", "ast.json", "ast.md",
+             "tee.csv", "public_accounts.csv", "amcb.csv", "sdi.csv", "sensitivity.csv",
+             "annual.csv", "monte_carlo_summary.csv", "report.md", "report.html"]
+    chart_files = []
+    try:
+        chart_files += chart_tornado(result["tornado"], result["kpis"]["bcr"], out / "tornado")
+        chart_files += chart_monte_carlo(result["monte_carlo"], out / "monte_carlo")
+        chart_files += chart_map(result, run, out / "map")
+    except Exception as exc:  # charts must never lose the numerical outputs
+        (out / "chart_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")
+        files.append("chart_error.txt")
+    files += [p.name for p in chart_files]
+    return {"out_dir": str(out), "files": files}

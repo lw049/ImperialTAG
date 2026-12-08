@@ -1,0 +1,569 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "West London Orbital",
+  "slug": "wlo",
+  "description": "West London Orbital (WLO): a proposed Overground-style rail link from Hounslow to Hendon via the Dudding Hill line, with new stations at Lionel Road, Old Oak Common, Harlesden and Neasden. The scheme connects west and north-west London Opportunity Areas and is appraised against existing Piccadilly, Elizabeth and North London line services plus bus corridors 237 and 182.",
+  "study_area": {
+    "centre": [
+      -0.27,
+      51.53
+    ],
+    "bbox": [
+      -0.46,
+      51.44,
+      -0.13,
+      51.62
+    ]
+  },
+  "zones": [
+    {
+      "id": "hounslow",
+      "name": "Hounslow",
+      "lon": -0.362,
+      "lat": 51.4728,
+      "population": 103000,
+      "employment": 28000,
+      "car_ownership": 0.44,
+      "imd_decile": 5,
+      "borough": "Hounslow"
+    },
+    {
+      "id": "brentford",
+      "name": "Brentford",
+      "lon": -0.309,
+      "lat": 51.4872,
+      "population": 28000,
+      "employment": 15000,
+      "car_ownership": 0.42,
+      "imd_decile": 5,
+      "borough": "Hounslow"
+    },
+    {
+      "id": "southall",
+      "name": "Southall",
+      "lon": -0.3795,
+      "lat": 51.5065,
+      "population": 78000,
+      "employment": 26000,
+      "car_ownership": 0.38,
+      "imd_decile": 3,
+      "borough": "Ealing"
+    },
+    {
+      "id": "hayes",
+      "name": "Hayes",
+      "lon": -0.418,
+      "lat": 51.503,
+      "population": 95000,
+      "employment": 35000,
+      "car_ownership": 0.45,
+      "imd_decile": 3,
+      "borough": "Hillingdon"
+    },
+    {
+      "id": "ealing",
+      "name": "Ealing",
+      "lon": -0.3018,
+      "lat": 51.5152,
+      "population": 85000,
+      "employment": 30000,
+      "car_ownership": 0.42,
+      "imd_decile": 6,
+      "borough": "Ealing"
+    },
+    {
+      "id": "acton",
+      "name": "Acton",
+      "lon": -0.2635,
+      "lat": 51.5087,
+      "population": 65000,
+      "employment": 20000,
+      "car_ownership": 0.38,
+      "imd_decile": 4,
+      "borough": "Ealing"
+    },
+    {
+      "id": "hammersmith",
+      "name": "Hammersmith",
+      "lon": -0.2245,
+      "lat": 51.4928,
+      "population": 60000,
+      "employment": 48000,
+      "car_ownership": 0.3,
+      "imd_decile": 4,
+      "borough": "Hammersmith and Fulham"
+    },
+    {
+      "id": "shepherds-bush",
+      "name": "Shepherd's Bush",
+      "lon": -0.218,
+      "lat": 51.5045,
+      "population": 45000,
+      "employment": 20000,
+      "car_ownership": 0.28,
+      "imd_decile": 3,
+      "borough": "Hammersmith and Fulham"
+    },
+    {
+      "id": "paddington",
+      "name": "Paddington",
+      "lon": -0.1755,
+      "lat": 51.5154,
+      "population": 35000,
+      "employment": 70000,
+      "car_ownership": 0.22,
+      "imd_decile": 4,
+      "borough": "Westminster"
+    },
+    {
+      "id": "park-royal",
+      "name": "Park Royal",
+      "lon": -0.2845,
+      "lat": 51.527,
+      "population": 12000,
+      "employment": 45000,
+      "car_ownership": 0.35,
+      "imd_decile": 5,
+      "borough": "Ealing"
+    },
+    {
+      "id": "old-oak",
+      "name": "Old Oak Common",
+      "lon": -0.2455,
+      "lat": 51.5235,
+      "population": 6000,
+      "employment": 8000,
+      "car_ownership": 0.3,
+      "imd_decile": 5,
+      "borough": "Hammersmith and Fulham"
+    },
+    {
+      "id": "harlesden",
+      "name": "Harlesden",
+      "lon": -0.2575,
+      "lat": 51.5365,
+      "population": 45000,
+      "employment": 12000,
+      "car_ownership": 0.3,
+      "imd_decile": 2,
+      "borough": "Brent"
+    },
+    {
+      "id": "willesden",
+      "name": "Willesden",
+      "lon": -0.221,
+      "lat": 51.548,
+      "population": 55000,
+      "employment": 16000,
+      "car_ownership": 0.32,
+      "imd_decile": 3,
+      "borough": "Brent"
+    },
+    {
+      "id": "neasden",
+      "name": "Neasden",
+      "lon": -0.2465,
+      "lat": 51.558,
+      "population": 40000,
+      "employment": 12000,
+      "car_ownership": 0.35,
+      "imd_decile": 3,
+      "borough": "Brent"
+    },
+    {
+      "id": "wembley",
+      "name": "Wembley",
+      "lon": -0.2965,
+      "lat": 51.5525,
+      "population": 75000,
+      "employment": 32000,
+      "car_ownership": 0.4,
+      "imd_decile": 4,
+      "borough": "Brent"
+    },
+    {
+      "id": "harrow",
+      "name": "Harrow",
+      "lon": -0.3365,
+      "lat": 51.5795,
+      "population": 90000,
+      "employment": 30000,
+      "car_ownership": 0.5,
+      "imd_decile": 7,
+      "borough": "Harrow"
+    },
+    {
+      "id": "west-hendon",
+      "name": "West Hendon",
+      "lon": -0.241,
+      "lat": 51.577,
+      "population": 30000,
+      "employment": 8000,
+      "car_ownership": 0.3,
+      "imd_decile": 2,
+      "borough": "Barnet"
+    },
+    {
+      "id": "hendon",
+      "name": "Hendon",
+      "lon": -0.228,
+      "lat": 51.5885,
+      "population": 60000,
+      "employment": 25000,
+      "car_ownership": 0.42,
+      "imd_decile": 5,
+      "borough": "Barnet"
+    },
+    {
+      "id": "golders-green",
+      "name": "Golders Green",
+      "lon": -0.1945,
+      "lat": 51.572,
+      "population": 40000,
+      "employment": 18000,
+      "car_ownership": 0.4,
+      "imd_decile": 6,
+      "borough": "Barnet"
+    },
+    {
+      "id": "cricklewood",
+      "name": "Cricklewood",
+      "lon": -0.213,
+      "lat": 51.5565,
+      "population": 35000,
+      "employment": 14000,
+      "car_ownership": 0.3,
+      "imd_decile": 3,
+      "borough": "Barnet"
+    },
+    {
+      "id": "brent-cross",
+      "name": "Brent Cross",
+      "lon": -0.22,
+      "lat": 51.5765,
+      "population": 25000,
+      "employment": 30000,
+      "car_ownership": 0.36,
+      "imd_decile": 5,
+      "borough": "Barnet"
+    }
+  ],
+  "stations": [
+    {
+      "id": "st-hounslow",
+      "name": "Hounslow",
+      "lon": -0.3617,
+      "lat": 51.4719,
+      "zone": "hounslow"
+    },
+    {
+      "id": "st-brentford",
+      "name": "Brentford",
+      "lon": -0.3093,
+      "lat": 51.4874,
+      "zone": "brentford"
+    },
+    {
+      "id": "st-lionel-road",
+      "name": "Lionel Road",
+      "lon": -0.298,
+      "lat": 51.486,
+      "zone": "brentford"
+    },
+    {
+      "id": "st-old-oak",
+      "name": "Old Oak Common",
+      "lon": -0.245,
+      "lat": 51.525,
+      "zone": "old-oak"
+    },
+    {
+      "id": "st-harlesden",
+      "name": "Harlesden",
+      "lon": -0.2575,
+      "lat": 51.5364,
+      "zone": "harlesden"
+    },
+    {
+      "id": "st-neasden",
+      "name": "Neasden",
+      "lon": -0.2503,
+      "lat": 51.5541,
+      "zone": "neasden"
+    },
+    {
+      "id": "st-west-hendon",
+      "name": "West Hendon",
+      "lon": -0.2416,
+      "lat": 51.5767,
+      "zone": "west-hendon"
+    },
+    {
+      "id": "st-hendon",
+      "name": "Hendon",
+      "lon": -0.229,
+      "lat": 51.5829,
+      "zone": "hendon"
+    },
+    {
+      "id": "st-southall",
+      "name": "Southall",
+      "lon": -0.3785,
+      "lat": 51.506,
+      "zone": "southall"
+    },
+    {
+      "id": "st-ealing-broadway",
+      "name": "Ealing Broadway",
+      "lon": -0.3017,
+      "lat": 51.5152,
+      "zone": "ealing"
+    },
+    {
+      "id": "st-acton-central",
+      "name": "Acton Central",
+      "lon": -0.263,
+      "lat": 51.5087,
+      "zone": "acton"
+    },
+    {
+      "id": "st-willesden-junction",
+      "name": "Willesden Junction",
+      "lon": -0.245,
+      "lat": 51.5321,
+      "zone": "harlesden"
+    },
+    {
+      "id": "st-wembley-central",
+      "name": "Wembley Central",
+      "lon": -0.2965,
+      "lat": 51.5525,
+      "zone": "wembley"
+    },
+    {
+      "id": "st-harrow",
+      "name": "Harrow-on-the-Hill",
+      "lon": -0.3371,
+      "lat": 51.5793,
+      "zone": "harrow"
+    },
+    {
+      "id": "st-hammersmith",
+      "name": "Hammersmith",
+      "lon": -0.225,
+      "lat": 51.4928,
+      "zone": "hammersmith"
+    },
+    {
+      "id": "st-paddington",
+      "name": "Paddington",
+      "lon": -0.1755,
+      "lat": 51.5154,
+      "zone": "paddington"
+    },
+    {
+      "id": "st-shepherds-bush",
+      "name": "Shepherd's Bush",
+      "lon": -0.218,
+      "lat": 51.5045,
+      "zone": "shepherds-bush"
+    },
+    {
+      "id": "st-golders-green",
+      "name": "Golders Green",
+      "lon": -0.194,
+      "lat": 51.572,
+      "zone": "golders-green"
+    },
+    {
+      "id": "st-brent-cross",
+      "name": "Brent Cross",
+      "lon": -0.2136,
+      "lat": 51.5766,
+      "zone": "brent-cross"
+    }
+  ],
+  "services": [
+    {
+      "id": "piccadilly",
+      "name": "Piccadilly line",
+      "mode": "rail",
+      "stops": [
+        "st-hounslow",
+        "st-acton-central",
+        "st-hammersmith",
+        "st-paddington"
+      ],
+      "headway_min": 6,
+      "speed_kmh": 32,
+      "fare": 2.8,
+      "capacity": 900,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "elizabeth",
+      "name": "Elizabeth line",
+      "mode": "rail",
+      "stops": [
+        "st-southall",
+        "st-ealing-broadway",
+        "st-paddington"
+      ],
+      "headway_min": 5,
+      "speed_kmh": 55,
+      "fare": 2.8,
+      "capacity": 1500,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "north-london",
+      "name": "North London Line (Overground)",
+      "mode": "rail",
+      "stops": [
+        "st-acton-central",
+        "st-willesden-junction",
+        "st-harrow"
+      ],
+      "headway_min": 10,
+      "speed_kmh": 30,
+      "fare": 1.9,
+      "capacity": 700,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "bus-237",
+      "name": "Bus 237",
+      "mode": "bus",
+      "stops": [
+        "st-hounslow",
+        "st-brentford",
+        "st-shepherds-bush"
+      ],
+      "headway_min": 8,
+      "speed_kmh": 16,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "bus-182",
+      "name": "Bus 182",
+      "mode": "bus",
+      "stops": [
+        "st-harrow",
+        "st-wembley-central",
+        "st-brent-cross"
+      ],
+      "headway_min": 8,
+      "speed_kmh": 16,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "wlo",
+      "name": "West London Orbital",
+      "mode": "rail",
+      "stops": [
+        "st-hounslow",
+        "st-lionel-road",
+        "st-old-oak",
+        "st-harlesden",
+        "st-neasden",
+        "st-west-hendon",
+        "st-hendon"
+      ],
+      "headway_min": 10,
+      "speed_kmh": 45,
+      "fare": 2.8,
+      "capacity": 900,
+      "in_base": false,
+      "in_scheme": true,
+      "policy_target": true
+    },
+    {
+      "id": "wlo-feeder",
+      "name": "WLO feeder bus 232",
+      "mode": "bus",
+      "stops": [
+        "st-brent-cross",
+        "st-west-hendon",
+        "st-hendon"
+      ],
+      "headway_min": 12,
+      "speed_kmh": 18,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": false,
+      "in_scheme": true
+    }
+  ],
+  "assumptions": {
+    "discount": {
+      "rate_1": 0.035,
+      "rate_2": 0.03,
+      "switch_year": 30,
+      "horizon_years": 60
+    },
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 35.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 7.0,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.1,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 24.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {
+        "commute": 0.5,
+        "business": 0.12,
+        "leisure": 0.38
+      },
+      "mode_targets": {
+        "rail": 0.18,
+        "bus": 0.27,
+        "car": 0.55
+      },
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 1100.0,
+      "construction_years": 6,
+      "opex_m_per_year": 28.0,
+      "optimism_bias_pct": 40.0,
+      "demand_growth_pct_per_year": 1.2,
+      "land_use_growth": {
+        "population_pct": 9.0,
+        "employment_pct": 12.0
+      },
+      "externality_gbp_per_vkm": {
+        "ghg": 0.045,
+        "air_quality": 0.048,
+        "noise": 0.014,
+        "congestion": 0.3,
+        "accidents": 0.06
+      },
+      "price_base": 2026,
+      "ramp_up": [
+        0.6,
+        0.85,
+        1.0
+      ],
+      "appraisal_start_year": 1
+    }
+  }
+}

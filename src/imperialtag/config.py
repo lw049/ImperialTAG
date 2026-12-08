@@ -1,0 +1,414 @@
+"""Scenario configuration: schema, defaults, validation and overrides.
+
+A scenario is a single JSON document.  It is deliberately data-only so that a new
+scheme can be scaffolded with ``python -m imperialtag init --name my-scheme`` and
+edited without touching Python.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "imperialtag.scenario/1"
+LEGACY_SCHEMAS = frozenset({"londontag.scenario/1"})
+
+# Repository / package locations -------------------------------------------------
+PACKAGE_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_DIR.parents[1]
+
+DEFAULT_ASSUMPTIONS: dict[str, Any] = {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+        "vot_business_hr": 35.0,
+        "vot_commute_hr": 7.0,
+        "vot_leisure_hr": 7.0,
+        "walk_weight": 2.0,
+        "wait_weight": 2.0,
+        "interchange_penalty_min": 8.0,
+        "logit_lambda": 0.08,
+        "gravity_lambda": 0.10,
+        "hansen_beta": 0.08,
+        "logsum_beta": 0.08,
+        "walk_speed_kmh": 4.8,
+        "car_cost_per_km": 0.35,
+        "car_fixed_cost": 4.0,
+        "car_speed_kmh": 24.0,
+        "car_occupancy": 1.2,
+        "trips_per_person_day": 1.8,
+        "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55},
+        "max_fare_cap": 8.0,
+    },
+    "appraisal": {
+        "capex_m": 0.0,
+        "construction_years": 5,
+        "opex_m_per_year": 0.0,
+        "optimism_bias_pct": 40.0,
+        "demand_growth_pct_per_year": 1.0,
+        "land_use_growth": {"population_pct": 0.0, "employment_pct": 0.0},
+        "externality_gbp_per_vkm": {
+            "ghg": 0.045,
+            "air_quality": 0.048,
+            "noise": 0.014,
+            "congestion": 0.30,
+            "accidents": 0.06,
+        },
+        "price_base": 2026,
+        "ramp_up": [0.6, 0.85, 1.0],
+        "appraisal_start_year": 1,
+    },
+}
+
+
+class ScenarioError(ValueError):
+    """Raised when a scenario document is malformed."""
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if key in out and isinstance(out[key], dict) and isinstance(value, dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def scenarios_dir(root: Path | None = None) -> Path:
+    import os
+
+    env = os.environ.get("IMPERIALTAG_SCENARIOS") or os.environ.get("LONDONTAG_SCENARIOS")
+    if env:
+        d = Path(env)
+    else:
+        root = root or PROJECT_ROOT
+        d = root / "scenarios"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:
+    p = Path(path)
+    if p.exists():
+        return p
+    candidate = scenarios_dir(root) / (p.name if p.suffix else f"{p.name}.json")
+    if candidate.exists():
+        return candidate
+    raise ScenarioError(f"Scenario not found: {path}")
+
+
+def load_scenario(path: str | Path, root: Path | None = None) -> dict:
+    p = resolve_scenario_path(path, root)
+    with open(p, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    scenario = normalise_scenario(raw)
+    scenario["_path"] = str(p)
+    return scenario
+
+
+def normalise_scenario(raw: dict) -> dict:
+    """Apply schema defaults and validate a raw scenario document.
+
+    Documents written before the ImperialTAG rename carry
+    ``londontag.scenario/1``; they are accepted and canonicalised.
+    """
+    if isinstance(raw, dict) and raw.get("schema") in LEGACY_SCHEMAS:
+        raw = dict(raw, schema=SCHEMA)
+    scenario = _deep_merge({"schema": SCHEMA, "assumptions": DEFAULT_ASSUMPTIONS}, raw)
+    errors = validate_scenario(scenario)
+    if errors:
+        raise ScenarioError("Invalid scenario:\n  - " + "\n  - ".join(errors))
+    return scenario
+
+
+def save_scenario(scenario: dict, path: str | Path) -> Path:
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    clean = {k: v for k, v in scenario.items() if not k.startswith("_")}
+    with open(p, "w", encoding="utf-8") as fh:
+        json.dump(clean, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    return p
+
+
+def validate_scenario(sc: dict) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(sc, dict):
+        return ["scenario must be a JSON object"]
+    for key in ("name", "slug", "zones", "stations", "services"):
+        if key not in sc or sc[key] in (None, "", []):
+            errors.append(f"missing required field '{key}'")
+    if errors:
+        return errors
+    for key in ("zones", "stations", "services"):
+        if not isinstance(sc[key], list):
+            errors.append(f"'{key}' must be a list")
+        elif not all(isinstance(item, dict) for item in sc[key]):
+            errors.append(f"every entry in '{key}' must be an object")
+    if errors:
+        return errors
+    for key in ("name", "slug"):
+        if not isinstance(sc[key], str) or not sc[key].strip():
+            errors.append(f"'{key}' must be a non-empty string")
+    for key in ("zones", "stations", "services"):
+        for item in sc[key]:
+            if not isinstance(item.get("id"), str) or not item["id"]:
+                errors.append(f"every entry in '{key}' needs a non-empty string 'id'")
+    for sv in sc["services"]:
+        stops = sv.get("stops")
+        if isinstance(stops, list) and not all(isinstance(stop, str) for stop in stops):
+            errors.append(f"service {sv.get('id')}: every stop must be a string id")
+    if errors:
+        return errors
+
+    zone_ids = [z.get("id") for z in sc["zones"]]
+    if len(zone_ids) != len(set(zone_ids)):
+        errors.append("zone ids must be unique")
+    station_ids = [s.get("id") for s in sc["stations"]]
+    if len(station_ids) != len(set(station_ids)):
+        errors.append("station ids must be unique")
+    service_ids = [s.get("id") for s in sc["services"]]
+    if len(service_ids) != len(set(service_ids)):
+        errors.append("service ids must be unique")
+
+    zset, sset = set(zone_ids), set(station_ids)
+    assumptions = sc.get("assumptions")
+    if "assumptions" in sc and not isinstance(assumptions, dict):
+        errors.append("'assumptions' must be an object")
+    elif isinstance(assumptions, dict):
+        for key in ("values", "appraisal", "discount"):
+            if key in assumptions and not isinstance(assumptions[key], dict):
+                errors.append(f"'assumptions.{key}' must be an object")
+        appraisal = assumptions.get("appraisal")
+        if isinstance(appraisal, dict):
+            for field, minimum in (("capex_m", 0.0), ("opex_m_per_year", 0.0),
+                                   ("optimism_bias_pct", 0.0), ("construction_years", 1.0)):
+                if field not in appraisal:
+                    continue
+                try:
+                    value = float(appraisal[field])
+                except (TypeError, ValueError):
+                    errors.append(f"'assumptions.appraisal.{field}' must be numeric")
+                    continue
+                if value < minimum:
+                    errors.append(f"'assumptions.appraisal.{field}' must be >= {minimum}")
+        discount = assumptions.get("discount")
+        if isinstance(discount, dict) and "horizon_years" in discount:
+            try:
+                horizon = int(discount["horizon_years"])
+            except (TypeError, ValueError):
+                errors.append("'assumptions.discount.horizon_years' must be an integer")
+            else:
+                if horizon < 1:
+                    errors.append("'assumptions.discount.horizon_years' must be >= 1")
+    for z in sc["zones"]:
+        for field in ("id", "name", "lon", "lat", "population", "employment", "car_ownership"):
+            if field not in z:
+                errors.append(f"zone {z.get('id', '?')}: missing '{field}'")
+        if "imd_decile" not in z:
+            errors.append(f"zone {z.get('id', '?')}: missing 'imd_decile'")
+        for field in ("lon", "lat", "population", "employment"):
+            if field in z:
+                try:
+                    float(z[field])
+                except (TypeError, ValueError):
+                    errors.append(f"zone {z.get('id', '?')}: {field} must be numeric")
+    for s in sc["stations"]:
+        for field in ("id", "name", "lon", "lat", "zone"):
+            if field not in s:
+                errors.append(f"station {s.get('id', '?')}: missing '{field}'")
+        if s.get("zone") not in zset:
+            errors.append(f"station {s.get('id')}: unknown zone {s.get('zone')}")
+        for field in ("lon", "lat"):
+            if field in s:
+                try:
+                    float(s[field])
+                except (TypeError, ValueError):
+                    errors.append(f"station {s.get('id', '?')}: {field} must be numeric")
+    for sv in sc["services"]:
+        for field in ("id", "name", "mode", "stops", "headway_min", "speed_kmh", "fare"):
+            if field not in sv:
+                errors.append(f"service {sv.get('id', '?')}: missing '{field}'")
+        if not isinstance(sv.get("stops"), list) or len(sv.get("stops", [])) < 2:
+            errors.append(f"service {sv.get('id')}: needs at least two stops")
+        for stop in sv.get("stops", []) if isinstance(sv.get("stops"), list) else []:
+            if stop not in sset:
+                errors.append(f"service {sv.get('id')}: unknown stop {stop}")
+        if sv.get("mode") not in ("rail", "bus", "car"):
+            errors.append(f"service {sv.get('id')}: mode must be rail, bus or car")
+        for field, minimum in (("headway_min", 0.0), ("speed_kmh", 0.0), ("fare", 0.0)):
+            if field not in sv:
+                continue
+            try:
+                value = float(sv[field])
+            except (TypeError, ValueError):
+                errors.append(f"service {sv.get('id')}: {field} must be numeric")
+                continue
+            if value <= minimum and field != "fare":
+                errors.append(f"service {sv.get('id')}: {field} must be > {minimum}")
+            elif value < minimum:
+                errors.append(f"service {sv.get('id')}: {field} must be >= {minimum}")
+        if "interchange_penalty_min" in sv:
+            try:
+                penalty = float(sv["interchange_penalty_min"])
+            except (TypeError, ValueError):
+                errors.append(f"service {sv.get('id')}: interchange_penalty_min must be numeric")
+            else:
+                if penalty < 0:
+                    errors.append(f"service {sv.get('id')}: interchange_penalty_min must be >= 0")
+    for z in sc["zones"]:
+        zid = z.get("id")
+        try:
+            car = float(z.get("car_ownership", 0))
+        except (TypeError, ValueError):
+            errors.append(f"zone {zid}: car_ownership must be numeric")
+        else:
+            if not 0.0 <= car <= 1.0:
+                errors.append(f"zone {zid}: car_ownership must be within [0, 1]")
+        try:
+            imd = int(z.get("imd_decile", 1))
+        except (TypeError, ValueError):
+            errors.append(f"zone {zid}: imd_decile must be an integer")
+        else:
+            if imd not in range(1, 11):
+                errors.append(f"zone {zid}: imd_decile must be 1..10")
+        for field in ("car_surcharge_gbp", "o_growth_pct", "d_growth_pct"):
+            if field not in z:
+                continue
+            try:
+                value = float(z[field])
+            except (TypeError, ValueError):
+                errors.append(f"zone {zid}: {field} must be numeric")
+                continue
+            if field == "car_surcharge_gbp" and value < 0:
+                errors.append(f"zone {zid}: car_surcharge_gbp must be >= 0")
+            if field != "car_surcharge_gbp" and not -100.0 <= value <= 1000.0:
+                errors.append(f"zone {zid}: {field} must be within [-100, 1000]")
+    for s in sc["stations"]:
+        if "bypassed" in s and not isinstance(s["bypassed"], bool):
+            errors.append(f"station {s.get('id')}: bypassed must be true or false")
+    return errors
+
+
+def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
+    """Return a scenario copy with UI/CLI policy levers applied.
+
+    Supported levers (all optional):
+      headway_factor      multiplies headway of policy-target services (>0)
+      fare_factor         multiplies fare of policy-target services (>=0)
+      vot_factor          multiplies all values of time (>0)
+      capex_m             replaces appraisal capex in GBP millions (>=0)
+      land_use_growth_pct replaces population and employment growth in percent
+    """
+    sc = copy.deepcopy(scenario)
+    if not overrides:
+        return sc
+
+    def _num(key: str, minimum: float = 0.0) -> float | None:
+        if key not in overrides or overrides[key] is None:
+            return None
+        try:
+            value = float(overrides[key])
+        except (TypeError, ValueError):
+            raise ScenarioError(f"override '{key}' must be numeric") from None
+        if value < minimum:
+            raise ScenarioError(f"override '{key}' must be >= {minimum}")
+        return value
+
+    headway = _num("headway_factor", 0.05)
+    fare = _num("fare_factor", 0.0)
+    vot = _num("vot_factor", 0.05)
+    capex = _num("capex_m", 0.0)
+    land = _num("land_use_growth_pct", -100.0)
+
+    for sv in sc["services"]:
+        if not sv.get("policy_target", False):
+            continue
+        if headway is not None:
+            sv["headway_min"] = max(1.0, round(float(sv["headway_min"]) * headway, 4))
+        if fare is not None:
+            sv["fare"] = round(float(sv["fare"]) * fare, 4)
+
+    values = sc["assumptions"]["values"]
+    if vot is not None:
+        for key in ("vot_business_hr", "vot_commute_hr", "vot_leisure_hr"):
+            values[key] = round(float(values[key]) * vot, 4)
+    appraisal = sc["assumptions"]["appraisal"]
+    if capex is not None:
+        appraisal["capex_m"] = capex
+    if land is not None:
+        appraisal["land_use_growth"] = {"population_pct": land, "employment_pct": land}
+    return sc
+
+
+def scenario_services(sc: dict, variant: str) -> list[dict]:
+    """Services available in the 'base' or 'scheme' network variant.
+
+    Stops flagged ``bypassed`` are skipped in the scheme network only, which
+    feeds the severance/equity audit through the reduced stop access.
+    """
+    key = "in_base" if variant == "base" else "in_scheme"
+    out = []
+    for sv in sc["services"]:
+        if sv.get(key, not sv.get("scheme_only", False)):
+            out.append(sv)
+    if variant == "scheme":
+        bypassed = {s["id"] for s in sc.get("stations", []) if s.get("bypassed")}
+        if bypassed:
+            out = [dict(sv, stops=[st for st in sv["stops"] if st not in bypassed])
+                   if len([st for st in sv["stops"] if st not in bypassed]) >= 2
+                   and any(st in bypassed for st in sv["stops"]) else sv
+                   for sv in out]
+    return out
+
+
+def scenario_zones(sc: dict, variant: str) -> list[dict]:
+    zones = [dict(z) for z in sc["zones"]]
+    if variant != "scheme":
+        return zones
+    growth = sc["assumptions"]["appraisal"].get("land_use_growth", {})
+    pop_f = 1.0 + float(growth.get("population_pct", 0.0)) / 100.0
+    emp_f = 1.0 + float(growth.get("employment_pct", 0.0)) / 100.0
+    for z in zones:
+        o_f = 1.0 + float(z.get("o_growth_pct", 0.0)) / 100.0
+        d_f = 1.0 + float(z.get("d_growth_pct", 0.0)) / 100.0
+        z["population"] = float(z["population"]) * pop_f * o_f
+        z["employment"] = float(z["employment"]) * emp_f * d_f
+    return zones
+
+
+def template_scenario(name: str) -> dict:
+    """Rapid tomorrow-morning scaffolding: a tiny but fully valid scenario."""
+    slug = name.strip().lower().replace(" ", "-")
+    return {
+        "schema": SCHEMA,
+        "name": name,
+        "slug": slug,
+        "description": f"{name} - scaffolded by ImperialTAG. Edit the scaffold network and zones for your scheme.",
+        "study_area": {"centre": [-2.2426, 53.4808], "bbox": [-2.55, 53.35, -1.95, 53.60]},
+        "zones": [
+            {"id": "Z1", "name": "Origin", "lon": -2.2426, "lat": 53.4808, "population": 60000,
+             "employment": 25000, "car_ownership": 0.45, "imd_decile": 5, "borough": "Manchester"},
+            {"id": "Z2", "name": "Destination", "lon": -2.293, "lat": 53.487, "population": 50000,
+             "employment": 60000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Salford"},
+        ],
+        "stations": [
+            {"id": "S1", "name": "Origin Stop", "lon": -2.2426, "lat": 53.4808, "zone": "Z1"},
+            {"id": "S2", "name": "Destination Stop", "lon": -2.293, "lat": 53.487, "zone": "Z2"},
+        ],
+        "services": [
+            {"id": "existing-bus", "name": "Existing bus", "mode": "bus", "stops": ["S1", "S2"],
+             "headway_min": 10, "speed_kmh": 18, "fare": 1.75, "in_base": True, "in_scheme": True},
+            {"id": "new-express", "name": "New express service", "mode": "bus", "stops": ["S1", "S2"],
+             "headway_min": 12, "speed_kmh": 30, "fare": 1.75, "in_base": False, "in_scheme": True,
+             "policy_target": True},
+        ],
+        "assumptions": {
+            "appraisal": {"capex_m": 50.0, "opex_m_per_year": 2.0,
+                          "construction_years": 2, "optimism_bias_pct": 30.0},
+        },
+    }

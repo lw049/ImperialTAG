@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "imperialtag"
+version = "2.0.0"
+description = "ImperialTAG - UK Transport Planning & Policy Appraisal Suite (WebTAG + Five Cases)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Imperial College London - CIVE70120" }]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.0",
+    "matplotlib>=3.8",
+    "networkx>=3.0",
+    "shapely>=2.0",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+online = ["requests>=2.31"]
+dev = ["pytest>=8.0", "requests>=2.31"]
+
+[project.scripts]
+imperialtag = "imperialtag.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+imperialtag = ["static/**/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

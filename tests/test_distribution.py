@@ -1,0 +1,90 @@
+import numpy as np
+import pytest
+
+from imperialtag.distribution import (calibrate_asc_matrix, composite_cost_matrix,
+                                      doubly_constrained_gravity, furness,
+                                      incremental_logit_matrix, logit_share_matrix)
+
+
+def test_furness_marginals_below_1e8():
+    seed = np.array([[10.0, 2.0, 1.0], [3.0, 15.0, 4.0], [1.0, 2.0, 12.0]])
+    rows = np.array([100.0, 150.0, 80.0])
+    cols = np.array([120.0, 110.0, 100.0])
+    res = furness(seed, rows, cols)
+    assert res.max_error < 1e-8
+    np.testing.assert_allclose(res.matrix.sum(axis=1), rows, atol=1e-8)
+    np.testing.assert_allclose(res.matrix.sum(axis=0), cols, atol=1e-8)
+    assert res.matrix.sum() == pytest.approx(rows.sum(), rel=1e-10)
+
+
+def test_furness_tight_tolerance():
+    rng = np.random.default_rng(7)
+    seed = rng.random((8, 6)) + 0.05
+    rows = rng.random(8) * 100 + 10
+    cols = rng.random(6) * 100 + 10
+    cols = cols / cols.sum() * rows.sum()
+    res = furness(seed, rows, cols, tol=1e-12)
+    assert res.max_error < 1e-8
+    assert res.iterations < 500
+
+
+def test_furness_rejects_infeasible():
+    seed = np.array([[1.0, 0.0], [0.0, 0.0]])
+    with pytest.raises(ValueError):
+        furness(seed, np.array([1.0, 1.0]), np.array([1.0, 0.0]))
+
+
+def test_gravity_formula_and_marginals():
+    O = np.array([120.0, 80.0, 60.0])
+    D = np.array([90.0, 100.0, 70.0])
+    cost = np.array([[1.0, 3.0, 6.0], [2.0, 1.5, 4.0], [5.0, 2.5, 1.0]])
+    lam = 0.4
+    res = doubly_constrained_gravity(O, D, cost, lam)
+    assert res.max_error < 1e-8
+    np.testing.assert_allclose(res.matrix.sum(axis=1), O, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(res.matrix.sum(axis=0), D, rtol=1e-9, atol=1e-9)
+    expected = np.exp(-lam * cost) * res.row_factors[:, None] * res.col_factors[None, :]
+    np.testing.assert_allclose(res.matrix, expected, rtol=1e-9, atol=1e-9)
+
+
+def test_logit_shares_sum_to_one_and_handle_unavailable():
+    costs = np.array([[1.0, 2.0, 3.0], [0.5, np.inf, 1.0]])
+    shares = logit_share_matrix(costs, 1.0, np.zeros(3))
+    np.testing.assert_allclose(shares.sum(axis=1), 1.0, atol=1e-12)
+    assert shares[1, 1] == 0.0
+    np.testing.assert_allclose(shares[1, [0, 2]].sum(), 1.0, atol=1e-12)
+    assert shares[1, 0] > shares[1, 2]  # cheapest available mode in the row
+
+
+def test_incremental_logit_identity_and_normalisation():
+    p0 = np.array([[[0.2, 0.5, 0.3]]])
+    c0 = np.array([[[0.1, 0.1, 0.8]]])
+    c1 = np.array([[[1.0, 2.0, 3.0]]])
+    p1 = incremental_logit_matrix(p0, c0, c1, 0.08)
+    np.testing.assert_allclose(p1.sum(axis=2), 1.0, atol=1e-12)
+    np.testing.assert_allclose(incremental_logit_matrix(p0, c0, c0, 0.08), p0, atol=1e-12)
+    raw = p0[0, 0] * np.exp(-0.08 * (c1[0, 0] - c0[0, 0]))
+    np.testing.assert_allclose(p1[0, 0], raw / raw.sum(), atol=1e-12)
+    # An unavailable mode (infinite cost) keeps its zero share.
+    p_keep = incremental_logit_matrix(p0, np.array([[[0.5, np.inf, 3.0]]]),
+                                      np.array([[[2.0, 2.0, 2.0]]]), 0.08)
+    np.testing.assert_allclose(p_keep.sum(axis=2), 1.0, atol=1e-12)
+
+
+def test_composite_cost_matches_direct_formula():
+    costs = np.array([[2.0, 4.0, 9.0]])
+    lam = 0.1
+    got = composite_cost_matrix(costs, lam, 0.1)
+    expected = -np.log(np.exp(-lam * costs[0]).sum()) / 0.1
+    assert got[0] == pytest.approx(expected, rel=1e-12)
+
+
+def test_asc_calibration_hits_targets():
+    rng = np.random.default_rng(11)
+    costs = rng.random((60, 3)) * 10
+    modes = ["rail", "bus", "car"]
+    targets = {"rail": 0.2, "bus": 0.3, "car": 0.5}
+    lam = 0.08
+    asc = calibrate_asc_matrix(costs, modes, targets, lam)
+    shares = logit_share_matrix(costs, lam, asc)
+    np.testing.assert_allclose(shares.mean(axis=0), (0.2, 0.3, 0.5), atol=1e-6)

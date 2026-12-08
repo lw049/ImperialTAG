@@ -1,0 +1,432 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Superloop SL11",
+  "slug": "sl11",
+  "description": "Superloop SL11: an express bus from North Greenwich to Abbey Wood via Woolwich, benchmarked against stopping route 472 and its N472 night variant. The corridor is also served by the DLR between Canary Wharf, Greenwich and Lewisham and by the Elizabeth line between Abbey Wood, Woolwich and Canary Wharf.",
+  "study_area": {
+    "centre": [
+      0.03,
+      51.48
+    ],
+    "bbox": [
+      -0.1,
+      51.42,
+      0.22,
+      51.53
+    ]
+  },
+  "zones": [
+    {
+      "id": "north-greenwich",
+      "name": "North Greenwich",
+      "lon": 0.0034,
+      "lat": 51.5001,
+      "population": 22000,
+      "employment": 30000,
+      "car_ownership": 0.4,
+      "imd_decile": 4,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "charlton",
+      "name": "Charlton",
+      "lon": 0.0365,
+      "lat": 51.4861,
+      "population": 30000,
+      "employment": 10000,
+      "car_ownership": 0.45,
+      "imd_decile": 4,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "woolwich",
+      "name": "Woolwich",
+      "lon": 0.0691,
+      "lat": 51.4901,
+      "population": 65000,
+      "employment": 22000,
+      "car_ownership": 0.38,
+      "imd_decile": 3,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "plumstead",
+      "name": "Plumstead",
+      "lon": 0.0845,
+      "lat": 51.4894,
+      "population": 50000,
+      "employment": 12000,
+      "car_ownership": 0.38,
+      "imd_decile": 2,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "abbey-wood",
+      "name": "Abbey Wood",
+      "lon": 0.12,
+      "lat": 51.4907,
+      "population": 42000,
+      "employment": 14000,
+      "car_ownership": 0.4,
+      "imd_decile": 3,
+      "borough": "Bexley"
+    },
+    {
+      "id": "thamesmead",
+      "name": "Thamesmead",
+      "lon": 0.123,
+      "lat": 51.5028,
+      "population": 45000,
+      "employment": 10000,
+      "car_ownership": 0.36,
+      "imd_decile": 2,
+      "borough": "Bexley"
+    },
+    {
+      "id": "eltham",
+      "name": "Eltham",
+      "lon": 0.052,
+      "lat": 51.4523,
+      "population": 48000,
+      "employment": 10000,
+      "car_ownership": 0.55,
+      "imd_decile": 6,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "blackheath",
+      "name": "Blackheath",
+      "lon": 0.008,
+      "lat": 51.4658,
+      "population": 32000,
+      "employment": 10000,
+      "car_ownership": 0.5,
+      "imd_decile": 6,
+      "borough": "Lewisham"
+    },
+    {
+      "id": "greenwich",
+      "name": "Greenwich",
+      "lon": -0.0143,
+      "lat": 51.4781,
+      "population": 32000,
+      "employment": 20000,
+      "car_ownership": 0.36,
+      "imd_decile": 4,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "deptford",
+      "name": "Deptford",
+      "lon": -0.0265,
+      "lat": 51.4788,
+      "population": 40000,
+      "employment": 10000,
+      "car_ownership": 0.28,
+      "imd_decile": 2,
+      "borough": "Lewisham"
+    },
+    {
+      "id": "lewisham",
+      "name": "Lewisham",
+      "lon": -0.013,
+      "lat": 51.4613,
+      "population": 55000,
+      "employment": 18000,
+      "car_ownership": 0.3,
+      "imd_decile": 3,
+      "borough": "Lewisham"
+    },
+    {
+      "id": "canary-wharf",
+      "name": "Canary Wharf",
+      "lon": -0.0235,
+      "lat": 51.5054,
+      "population": 15000,
+      "employment": 95000,
+      "car_ownership": 0.25,
+      "imd_decile": 5,
+      "borough": "Tower Hamlets"
+    },
+    {
+      "id": "bexleyheath",
+      "name": "Bexleyheath",
+      "lon": 0.14,
+      "lat": 51.456,
+      "population": 52000,
+      "employment": 20000,
+      "car_ownership": 0.52,
+      "imd_decile": 5,
+      "borough": "Bexley"
+    },
+    {
+      "id": "erith",
+      "name": "Erith",
+      "lon": 0.175,
+      "lat": 51.4818,
+      "population": 38000,
+      "employment": 12000,
+      "car_ownership": 0.45,
+      "imd_decile": 3,
+      "borough": "Bexley"
+    },
+    {
+      "id": "kidbrooke",
+      "name": "Kidbrooke",
+      "lon": 0.0275,
+      "lat": 51.4665,
+      "population": 20000,
+      "employment": 5000,
+      "car_ownership": 0.35,
+      "imd_decile": 3,
+      "borough": "Greenwich"
+    },
+    {
+      "id": "belvedere",
+      "name": "Belvedere",
+      "lon": 0.1525,
+      "lat": 51.491,
+      "population": 18000,
+      "employment": 10000,
+      "car_ownership": 0.42,
+      "imd_decile": 2,
+      "borough": "Bexley"
+    }
+  ],
+  "stations": [
+    {
+      "id": "st-north-greenwich",
+      "name": "North Greenwich",
+      "lon": 0.0034,
+      "lat": 51.5001,
+      "zone": "north-greenwich"
+    },
+    {
+      "id": "st-charlton",
+      "name": "Charlton",
+      "lon": 0.0365,
+      "lat": 51.4861,
+      "zone": "charlton"
+    },
+    {
+      "id": "st-woolwich",
+      "name": "Woolwich",
+      "lon": 0.0691,
+      "lat": 51.4901,
+      "zone": "woolwich"
+    },
+    {
+      "id": "st-plumstead",
+      "name": "Plumstead",
+      "lon": 0.0845,
+      "lat": 51.4894,
+      "zone": "plumstead"
+    },
+    {
+      "id": "st-abbey-wood",
+      "name": "Abbey Wood",
+      "lon": 0.12,
+      "lat": 51.4907,
+      "zone": "abbey-wood"
+    },
+    {
+      "id": "st-thamesmead",
+      "name": "Thamesmead",
+      "lon": 0.123,
+      "lat": 51.5028,
+      "zone": "thamesmead"
+    },
+    {
+      "id": "st-eltham",
+      "name": "Eltham",
+      "lon": 0.052,
+      "lat": 51.4523,
+      "zone": "eltham"
+    },
+    {
+      "id": "st-blackheath",
+      "name": "Blackheath",
+      "lon": 0.008,
+      "lat": 51.4658,
+      "zone": "blackheath"
+    },
+    {
+      "id": "st-greenwich",
+      "name": "Greenwich",
+      "lon": -0.0143,
+      "lat": 51.4781,
+      "zone": "greenwich"
+    },
+    {
+      "id": "st-deptford",
+      "name": "Deptford",
+      "lon": -0.0265,
+      "lat": 51.4788,
+      "zone": "deptford"
+    },
+    {
+      "id": "st-lewisham",
+      "name": "Lewisham",
+      "lon": -0.013,
+      "lat": 51.4613,
+      "zone": "lewisham"
+    },
+    {
+      "id": "st-canary-wharf",
+      "name": "Canary Wharf",
+      "lon": -0.0235,
+      "lat": 51.5054,
+      "zone": "canary-wharf"
+    }
+  ],
+  "services": [
+    {
+      "id": "472",
+      "name": "Route 472 (stopping bus)",
+      "mode": "bus",
+      "stops": [
+        "st-north-greenwich",
+        "st-charlton",
+        "st-woolwich",
+        "st-plumstead",
+        "st-abbey-wood"
+      ],
+      "headway_min": 8,
+      "speed_kmh": 17,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "n472",
+      "name": "Route N472 (night bus)",
+      "mode": "bus",
+      "stops": [
+        "st-north-greenwich",
+        "st-charlton",
+        "st-woolwich",
+        "st-plumstead",
+        "st-abbey-wood"
+      ],
+      "headway_min": 30,
+      "speed_kmh": 20,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "sl11",
+      "name": "Superloop SL11",
+      "mode": "bus",
+      "stops": [
+        "st-north-greenwich",
+        "st-woolwich",
+        "st-abbey-wood"
+      ],
+      "headway_min": 12,
+      "speed_kmh": 28,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": false,
+      "in_scheme": true,
+      "policy_target": true
+    },
+    {
+      "id": "dlr",
+      "name": "DLR (Canary Wharf-Greenwich-Lewisham)",
+      "mode": "rail",
+      "stops": [
+        "st-canary-wharf",
+        "st-greenwich",
+        "st-lewisham"
+      ],
+      "headway_min": 5,
+      "speed_kmh": 30,
+      "fare": 2.0,
+      "capacity": 700,
+      "in_base": true,
+      "in_scheme": true
+    },
+    {
+      "id": "elizabeth",
+      "name": "Elizabeth line (Abbey Wood-Woolwich-Canary Wharf)",
+      "mode": "rail",
+      "stops": [
+        "st-abbey-wood",
+        "st-woolwich",
+        "st-canary-wharf"
+      ],
+      "headway_min": 10,
+      "speed_kmh": 55,
+      "fare": 2.8,
+      "capacity": 1500,
+      "in_base": true,
+      "in_scheme": true
+    }
+  ],
+  "assumptions": {
+    "discount": {
+      "rate_1": 0.035,
+      "rate_2": 0.03,
+      "switch_year": 30,
+      "horizon_years": 60
+    },
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 35.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 7.0,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.1,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 24.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {
+        "commute": 0.5,
+        "business": 0.12,
+        "leisure": 0.38
+      },
+      "mode_targets": {
+        "rail": 0.2,
+        "bus": 0.35,
+        "car": 0.45
+      },
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 30.0,
+      "construction_years": 2,
+      "opex_m_per_year": 7.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {
+        "population_pct": 3.0,
+        "employment_pct": 3.0
+      },
+      "externality_gbp_per_vkm": {
+        "ghg": 0.045,
+        "air_quality": 0.048,
+        "noise": 0.014,
+        "congestion": 0.3,
+        "accidents": 0.06
+      },
+      "price_base": 2026,
+      "ramp_up": [
+        0.6,
+        0.85,
+        1.0
+      ],
+      "appraisal_start_year": 1
+    }
+  }
+}

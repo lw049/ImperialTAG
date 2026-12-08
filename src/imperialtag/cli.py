@@ -1,0 +1,187 @@
+"""ImperialTAG command line interface.
+
+    python -m imperialtag init --name my-scheme
+    python -m imperialtag run --scenario scenarios/wlo.json
+    python -m imperialtag data --online
+    python -m imperialtag serve
+    python -m imperialtag verify
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .config import (PROJECT_ROOT, ScenarioError, load_scenario, save_scenario,
+                     scenarios_dir, template_scenario)
+from .data_pipeline import DATASETS, ensure_all, load_manifest, verify_cache
+from .model import run_model
+from .reporting import assemble_result, write_outputs
+
+
+def _print_summary(result: dict, manifest: dict) -> None:
+    k = result["kpis"]
+    print(f"\n{result['meta']['name']}  ({result['meta']['slug']})")
+    print(f"  BCR               {k['bcr']:.2f}  ({k['vfm_rating']} value for money)")
+    print(f"  NPV               £{k['npv_m']:,.1f}m")
+    print(f"  Benefits / costs  £{k['benefits_m']:,.1f}m / £{k['costs_m']:,.1f}m")
+    print(f"  User benefits     £{k['user_benefits_m']:,.1f}m")
+    print(f"  Daily trips       {k['trips_scheme_daily']:,.0f}")
+    print(f"  Car vkm change    {k['car_vkm_change_daily']:+,.0f} per day")
+    print(f"  Accessibility     {k['accessibility_change_pct']:+.2f}%")
+    print(f"  Monte Carlo P5/P50/P95  {result['monte_carlo']['p5']:.2f} / "
+          f"{result['monte_carlo']['p50']:.2f} / {result['monte_carlo']['p95']:.2f}"
+          f"  P(BCR>1)={result['monte_carlo']['prob_bcr_gt_1'] * 100:.0f}%")
+    print(f"  Outputs           {manifest['out_dir']}  ({len(manifest['files'])} files)")
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    name = args.name.strip()
+    if not name:
+        print("error: --name must not be empty", file=sys.stderr)
+        return 2
+    sc = template_scenario(name)
+    path = Path(args.out) if args.out else scenarios_dir() / f"{sc['slug']}.json"
+    if path.exists() and not args.force:
+        print(f"error: {path} already exists (use --force to overwrite)", file=sys.stderr)
+        return 2
+    save_scenario(sc, path)
+    print(f"Created {path}")
+    print(f"Next: edit the zones, stations and services, then run")
+    print(f"  python -m imperialtag run --scenario {path}")
+    return 0
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    try:
+        scenario = load_scenario(args.scenario)
+    except ScenarioError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.online:
+        ensure_all(online=True)
+    run = run_model(scenario)
+    result = assemble_result(run)
+    out_dir = Path(args.out) if args.out else PROJECT_ROOT / "outputs" / scenario["slug"]
+    manifest = write_outputs(run, result, out_dir)
+    if args.json:
+        public = {k: v for k, v in result.items() if k != "report_markdown"}
+        print(json.dumps(public, indent=2))
+    else:
+        _print_summary(result, manifest)
+    return 0
+
+
+def cmd_data(args: argparse.Namespace) -> int:
+    names = args.dataset or None
+    if names:
+        unknown = [n for n in names if n not in DATASETS]
+        if unknown:
+            print(f"error: unknown dataset(s): {', '.join(unknown)}", file=sys.stderr)
+            return 2
+    manifest = ensure_all(online=args.online, force=args.force, names=names,
+                          bbox=tuple(args.bbox) if args.bbox else None)
+    print(f"{'dataset':<22}{'status':<10}{'records':>10}  source")
+    for name, entry in manifest["datasets"].items():
+        print(f"{name:<22}{entry['status']:<10}{entry['records']:>10}  {entry['source']}")
+        if entry.get("error"):
+            print(f"{'':<22}{'':<10}{'':>10}  -> {entry['error']}")
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    from .web import serve
+
+    serve(host=args.host, port=args.port, open_browser=args.open, verbose=args.verbose)
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    ok, problems = verify_cache()
+    manifest = load_manifest()
+    print(f"Cache: {len(manifest['datasets'])} datasets, "
+          f"{'OK' if ok else 'PROBLEMS'}")
+    for name, entry in manifest["datasets"].items():
+        print(f"  {name:<22}{entry.get('status', '?'):<10}{entry.get('records', 0):>10}")
+    for p in problems:
+        print(f"  ! {p}")
+    if not ok:
+        return 1
+    if args.scenarios:
+        failures = 0
+        for path in sorted(scenarios_dir().glob("*.json")):
+            try:
+                sc = load_scenario(path)
+                run = run_model(sc)
+                result = assemble_result(run)
+                out = PROJECT_ROOT / "outputs" / sc["slug"]
+                m = write_outputs(run, result, out)
+                print(f"  scenario {sc['slug']:<16} BCR {result['kpis']['bcr']:.2f}  "
+                      f"{len(m['files'])} files -> {out}")
+            except Exception as exc:  # noqa: BLE001
+                failures += 1
+                print(f"  ! scenario {path.name}: {type(exc).__name__}: {exc}")
+        if failures:
+            return 1
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="imperialtag",
+        description="ImperialTAG - UK Transport Planning & Policy Appraisal Suite "
+                    "(WebTAG + Five Cases).")
+    p.add_argument("--version", action="version", version=f"ImperialTAG {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    i = sub.add_parser("init", help="scaffold a new scenario JSON")
+    i.add_argument("--name", required=True, help="scenario name, e.g. 'Bakerloo Extension'")
+    i.add_argument("--out", help="output path (default scenarios/<slug>.json)")
+    i.add_argument("--force", action="store_true", help="overwrite an existing file")
+    i.set_defaults(func=cmd_init)
+
+    r = sub.add_parser("run", help="run the appraisal for a scenario")
+    r.add_argument("--scenario", required=True, help="scenario JSON path or slug")
+    r.add_argument("--out", help="output directory (default outputs/<slug>)")
+    r.add_argument("--online", action="store_true", help="refresh cached datasets from source")
+    r.add_argument("--json", action="store_true", help="print the full result JSON")
+    r.set_defaults(func=cmd_run)
+
+    d = sub.add_parser("data", help="download/cache the UK evidence base")
+    d.add_argument("--online", action="store_true", help="try live sources before fallbacks")
+    d.add_argument("--force", action="store_true", help="ignore the existing cache")
+    d.add_argument("--dataset", nargs="*", choices=sorted(DATASETS), help="subset of datasets")
+    d.add_argument("--bbox", nargs=4, type=float, metavar=("XMIN", "YMIN", "XMAX", "YMAX"),
+                   help="download bounding box in lon/lat (default United Kingdom)")
+    d.set_defaults(func=cmd_data)
+
+    s = sub.add_parser("serve", help="launch the local web app")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8600)
+    s.add_argument("--open", action="store_true", help="open the browser")
+    s.add_argument("--verbose", action="store_true", help="log every request")
+    s.set_defaults(func=cmd_serve)
+
+    v = sub.add_parser("verify", help="verify the offline cache (and optionally run scenarios)")
+    v.add_argument("--scenarios", action="store_true", help="also run every scenario end-to-end")
+    v.set_defaults(func=cmd_verify)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except ScenarioError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

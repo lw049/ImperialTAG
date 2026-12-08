@@ -1,0 +1,288 @@
+<?xml version='1.0' encoding='utf-8'?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd"><key id="d7" for="edge" attr.name="highway" attr.type="string"/>
+<key id="d6" for="edge" attr.name="mode" attr.type="string"/>
+<key id="d5" for="edge" attr.name="osmid" attr.type="string"/>
+<key id="d4" for="edge" attr.name="length" attr.type="double"/>
+<key id="d3" for="node" attr.name="y" attr.type="double"/>
+<key id="d2" for="node" attr.name="x" attr.type="double"/>
+<key id="d1" for="graph" attr.name="mode" attr.type="string"/>
+<key id="d0" for="graph" attr.name="crs" attr.type="string"/>
+<graph edgedefault="directed"><data key="d0">EPSG:4326</data>
+<data key="d1">rail</data>
+<node id="0">
+  <data key="d2">-0.4</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="1">
+  <data key="d2">-0.4</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="2">
+  <data key="d2">-0.4</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="3">
+  <data key="d2">-0.4</data>
+  <data key="d3">51.5</data>
+</node>
+<node id="4">
+  <data key="d2">-0.388</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="5">
+  <data key="d2">-0.388</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="6">
+  <data key="d2">-0.388</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="7">
+  <data key="d2">-0.388</data>
+  <data key="d3">51.5</data>
+</node>
+<node id="8">
+  <data key="d2">-0.376</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="9">
+  <data key="d2">-0.376</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="10">
+  <data key="d2">-0.376</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="11">
+  <data key="d2">-0.376</data>
+  <data key="d3">51.5</data>
+</node>
+<node id="12">
+  <data key="d2">-0.364</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="13">
+  <data key="d2">-0.364</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="14">
+  <data key="d2">-0.364</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="15">
+  <data key="d2">-0.364</data>
+  <data key="d3">51.5</data>
+</node>
+<node id="16">
+  <data key="d2">-0.352</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="17">
+  <data key="d2">-0.352</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="18">
+  <data key="d2">-0.352</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="19">
+  <data key="d2">-0.352</data>
+  <data key="d3">51.5</data>
+</node>
+<node id="20">
+  <data key="d2">-0.34</data>
+  <data key="d3">51.46</data>
+</node>
+<node id="21">
+  <data key="d2">-0.34</data>
+  <data key="d3">51.47333</data>
+</node>
+<node id="22">
+  <data key="d2">-0.34</data>
+  <data key="d3">51.48667</data>
+</node>
+<node id="23">
+  <data key="d2">-0.34</data>
+  <data key="d3">51.5</data>
+</node>
+<edge source="0" target="4" id="0">
+  <data key="d4">831.4</data>
+  <data key="d5">rail-0-4</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="0" target="1" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-0-1</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="1" target="0" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-0-1</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="3" target="7" id="0">
+  <data key="d4">830.6</data>
+  <data key="d5">rail-3-7</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="3" target="4" id="0">
+  <data key="d4">4524.8</data>
+  <data key="d5">rail-3-4</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="4" target="0" id="0">
+  <data key="d4">831.4</data>
+  <data key="d5">rail-0-4</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="4" target="3" id="0">
+  <data key="d4">4524.8</data>
+  <data key="d5">rail-3-4</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="6" target="10" id="0">
+  <data key="d4">830.9</data>
+  <data key="d5">rail-6-10</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="6" target="7" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-6-7</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="7" target="3" id="0">
+  <data key="d4">830.6</data>
+  <data key="d5">rail-3-7</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="7" target="6" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-6-7</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="9" target="13" id="0">
+  <data key="d4">831.1</data>
+  <data key="d5">rail-9-13</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="9" target="10" id="0">
+  <data key="d4">1483.3</data>
+  <data key="d5">rail-9-10</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="10" target="6" id="0">
+  <data key="d4">830.9</data>
+  <data key="d5">rail-6-10</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="10" target="9" id="0">
+  <data key="d4">1483.3</data>
+  <data key="d5">rail-9-10</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="12" target="16" id="0">
+  <data key="d4">831.4</data>
+  <data key="d5">rail-12-16</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="12" target="13" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-12-13</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="13" target="9" id="0">
+  <data key="d4">831.1</data>
+  <data key="d5">rail-9-13</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="13" target="12" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-12-13</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="15" target="19" id="0">
+  <data key="d4">830.6</data>
+  <data key="d5">rail-15-19</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="15" target="16" id="0">
+  <data key="d4">4524.8</data>
+  <data key="d5">rail-15-16</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="16" target="12" id="0">
+  <data key="d4">831.4</data>
+  <data key="d5">rail-12-16</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="16" target="15" id="0">
+  <data key="d4">4524.8</data>
+  <data key="d5">rail-15-16</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="18" target="22" id="0">
+  <data key="d4">830.9</data>
+  <data key="d5">rail-18-22</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="18" target="19" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-18-19</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="19" target="15" id="0">
+  <data key="d4">830.6</data>
+  <data key="d5">rail-15-19</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="19" target="18" id="0">
+  <data key="d4">1482.2</data>
+  <data key="d5">rail-18-19</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="21" target="22" id="0">
+  <data key="d4">1483.3</data>
+  <data key="d5">rail-21-22</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="22" target="18" id="0">
+  <data key="d4">830.9</data>
+  <data key="d5">rail-18-22</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+<edge source="22" target="21" id="0">
+  <data key="d4">1483.3</data>
+  <data key="d5">rail-21-22</data>
+  <data key="d6">rail</data>
+  <data key="d7">rail</data>
+</edge>
+</graph></graphml>

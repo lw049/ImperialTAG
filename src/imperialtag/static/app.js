@@ -1,0 +1,2873 @@
+/* ==========================================================================
+   ImperialTAG · frontend application
+   Vanilla JavaScript. One IIFE, one state store, render functions per tab.
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  /* ---------------------------------------------------------------------- *
+   * Constants
+   * ---------------------------------------------------------------------- */
+  const SERIES = ['#0000CD', '#C71585', '#7B68EE', '#FF4500', '#008080', '#FF0000', '#006400', '#8B4513', '#000080', '#708090'];
+  const ACCESS_RAMP = ['#F5F5F5', '#D8D5F4', '#B3ACEE', '#7B68EE', '#0000CD'];
+  const CORRIDOR_LEGEND = [
+    { key: 'rail', label: 'Rail', colour: '#0000CD' },
+    { key: 'bus', label: 'Bus', colour: '#C71585' },
+    { key: 'stopping-bus', label: 'Stopping bus', colour: '#008080' },
+  ];
+  const SDI_LABELS = {
+    '-3': 'Large adverse',
+    '-2': 'Moderate adverse',
+    '-1': 'Slight adverse',
+    '0': 'Neutral',
+    '1': 'Slight beneficial',
+    '2': 'Moderate beneficial',
+    '3': 'Large beneficial',
+  };
+  const CASE_ORDER = ['strategic', 'economic', 'commercial', 'financial', 'management'];
+  const CASE_TITLES = {
+    strategic: 'Strategic case',
+    economic: 'Economic case',
+    commercial: 'Commercial case',
+    financial: 'Financial case',
+    management: 'Management case',
+  };
+  const SLIDER_IDS = {
+    headway_factor: { input: 'sl-headway', output: 'out-headway', format: (v) => `${fmtNum(v, 2)}×` },
+    fare_factor: { input: 'sl-fare', output: 'out-fare', format: (v) => `${fmtNum(v, 2)}×` },
+    vot_factor: { input: 'sl-vot', output: 'out-vot', format: (v) => `${fmtNum(v, 2)}×` },
+    capex_m: { input: 'sl-capex', output: 'out-capex', format: (v) => `£${fmtNum(v, 0)}m` },
+    land_use_growth_pct: { input: 'sl-land', output: 'out-land', format: (v) => `${v > 0 ? '+' : ''}${fmtNum(v, 0)}%` },
+  };
+
+  /* ---------------------------------------------------------------------- *
+   * State store
+   * ---------------------------------------------------------------------- */
+  const state = {
+    scenarios: [],
+    slug: null,
+    scenario: null,
+    result: null,
+    overrides: {},
+    loading: false,
+    evaluating: false,
+    error: null,
+    evalError: null,
+    loadSeq: 0,
+    evalSeq: 0,
+    evalTimer: null,
+    tab: 'overview',
+    view: 'appraisal',
+    map: { x: 0, y: 0, k: 1, colourZones: true, selected: null, basemap: 'osm', projection: null },
+    studio: defaultStudio(),
+  };
+
+  /* ---------------------------------------------------------------------- *
+   * Small utilities
+   * ---------------------------------------------------------------------- */
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    }[character]));
+  }
+
+  const escAttr = esc;
+
+  function isNum(value) {
+    return typeof value === 'number' && Number.isFinite(value);
+  }
+
+  function toNum(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  const numberFormats = new Map();
+  function numberFormat(digits) {
+    if (!numberFormats.has(digits)) {
+      numberFormats.set(digits, new Intl.NumberFormat('en-GB', {
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+      }));
+    }
+    return numberFormats.get(digits);
+  }
+
+  const moneyFormat = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
+
+  function fmtNum(value, digits = 1) {
+    const number = toNum(value);
+    return number === null ? '–' : numberFormat(digits).format(number);
+  }
+
+  function fmtPct(value, digits = 1) {
+    const number = toNum(value);
+    return number === null ? '–' : `${numberFormat(digits).format(number)}%`;
+  }
+
+  function fmtSignedPct(value, digits = 1) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    return `${number > 0 ? '+' : ''}${numberFormat(digits).format(number)}%`;
+  }
+
+  function fmtMoney(value, digits = 1) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    const formatted = digits === 1 ? moneyFormat.format(Math.abs(number)) : numberFormat(digits).format(Math.abs(number));
+    return `${number < 0 ? '-' : ''}£${formatted}m`;
+  }
+
+  function moneyClass(value) {
+    const number = toNum(value);
+    if (number === null || number === 0) return '';
+    return number < 0 ? 'neg' : 'pos';
+  }
+
+  function asPercent(value) {
+    const number = toNum(value);
+    if (number === null) return null;
+    return number >= 0 && number <= 1 ? number * 100 : number;
+  }
+
+  function humanise(key) {
+    const text = String(key ?? '').replace(/_/g, ' ').trim();
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  }
+
+  function titleCase(value) {
+    return String(value ?? '').split(/\s+/).filter(Boolean)
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+  }
+
+  function truncate(text, max) {
+    const value = String(text ?? '');
+    return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+  }
+
+  function plainText(value) {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+    if (Array.isArray(value)) return value.map(plainText).filter(Boolean).join('; ');
+    if (typeof value === 'object') {
+      return Object.entries(value).map(([key, inner]) => `${humanise(key)}: ${plainText(inner)}`).join(' · ');
+    }
+    return String(value);
+  }
+
+  function cssEscape(value) {
+    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(String(value));
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function formatDateLong(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+
+  function niceTicks(min, max, count = 5) {
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+    if (min === max) return [min];
+    const step0 = (max - min) / Math.max(1, count);
+    const magnitude = 10 ** Math.floor(Math.log10(step0));
+    const normalised = step0 / magnitude;
+    const step = (normalised <= 1 ? 1 : normalised <= 2 ? 2 : normalised <= 2.5 ? 2.5 : normalised <= 5 ? 5 : 10) * magnitude;
+    const ticks = [];
+    for (let value = Math.ceil(min / step) * step; value <= max + 1e-9; value += step) {
+      ticks.push(Number(value.toFixed(10)));
+    }
+    return ticks;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * API
+   * ---------------------------------------------------------------------- */
+  async function getJSON(url, options = {}) {
+    const response = await fetch(url, {
+      ...options,
+      headers: { Accept: 'application/json', ...(options.headers || {}) },
+    });
+    if (!response.ok) {
+      throw new Error(`The server responded with status ${response.status}.`);
+    }
+    return response.json();
+  }
+
+  function setLoadingBar(visible) {
+    const bar = $('#loading-bar');
+    if (!bar) return;
+    bar.hidden = !visible;
+    bar.setAttribute('aria-hidden', visible ? 'false' : 'true');
+  }
+
+  function defaultOverrides(scenario) {
+    const appraisal = scenario?.assumptions?.appraisal || {};
+    const growth = appraisal.land_use_growth || {};
+    return {
+      headway_factor: 1,
+      fare_factor: 1,
+      vot_factor: 1,
+      capex_m: toNum(appraisal.capex_m) ?? 0,
+      land_use_growth_pct: toNum(growth.population_pct) ?? 0,
+    };
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Boot and data flow
+   * ---------------------------------------------------------------------- */
+  function init() {
+    const footerDate = $('#footer-date');
+    if (footerDate) footerDate.textContent = new Date().toLocaleDateString('en-GB');
+    bindStaticEvents();
+    activateTab('overview');
+    state.view = location.hash === '#studio' ? 'studio' : 'appraisal';
+    state.loading = true;
+    renderAll();
+    bootstrap();
+  }
+
+  async function bootstrap() {
+    state.loading = true;
+    state.error = null;
+    renderAll();
+    try {
+      const data = await getJSON('/api/scenarios');
+      state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
+      if (!state.scenarios.length) {
+        state.loading = false;
+        state.error = 'No scenarios are available on the server.';
+        renderAll();
+        return;
+      }
+      const slug = state.slug && state.scenarios.some((item) => item.slug === state.slug)
+        ? state.slug
+        : state.scenarios[0].slug;
+      await loadScenario(slug);
+    } catch (error) {
+      state.loading = false;
+      state.error = error?.message || 'Could not load the scenario list.';
+      renderAll();
+    }
+  }
+
+  async function loadScenario(slug) {
+    if (!slug) return;
+    const seq = ++state.loadSeq;
+    // Invalidate any in-flight or queued evaluation from the previous scenario.
+    state.evalSeq += 1;
+    state.evaluating = false;
+    clearTimeout(state.evalTimer);
+    state.evalTimer = null;
+    state.slug = slug;
+    state.loading = true;
+    state.error = null;
+    state.evalError = null;
+    state.map = { ...state.map, x: 0, y: 0, k: 1, selected: null };
+    renderAll();
+    try {
+      const data = await getJSON(`/api/scenario/${encodeURIComponent(slug)}`);
+      if (seq !== state.loadSeq) return;
+      state.scenario = data.scenario || null;
+      state.result = data.result || null;
+      state.overrides = defaultOverrides(state.scenario);
+      syncSliders();
+    } catch (error) {
+      if (seq !== state.loadSeq) return;
+      state.scenario = null;
+      state.result = null;
+      state.error = error?.message || 'Could not load this scenario.';
+      syncSliders();
+    } finally {
+      if (seq === state.loadSeq) {
+        state.loading = false;
+        renderAll();
+      }
+    }
+  }
+
+  async function evaluate() {
+    if (!state.slug || !state.result) return;
+    const seq = ++state.evalSeq;
+    state.evaluating = true;
+    state.evalError = null;
+    setLoadingBar(true);
+    renderEvalStatus();
+    try {
+      const data = await getJSON('/api/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scenario: state.slug, overrides: { ...state.overrides } }),
+      });
+      if (seq !== state.evalSeq) return;
+      if (data && data.result) {
+        state.result = data.result;
+        renderAll();
+      }
+    } catch (error) {
+      if (seq !== state.evalSeq) return;
+      state.evalError = error?.message || 'The appraisal could not be recalculated.';
+      renderEvalStatus();
+    } finally {
+      if (seq === state.evalSeq) {
+        state.evaluating = false;
+        setLoadingBar(false);
+        renderEvalStatus();
+      }
+    }
+  }
+
+  function scheduleEvaluate() {
+    if (!state.result) return;
+    clearTimeout(state.evalTimer);
+    state.evalTimer = setTimeout(() => {
+      state.evalTimer = null;
+      evaluate();
+    }, 180);
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Static event wiring
+   * ---------------------------------------------------------------------- */
+  function bindStaticEvents() {
+    const select = $('#scenario-select');
+    if (select) {
+      select.addEventListener('change', () => loadScenario(select.value));
+    }
+
+    const exportButton = $('#export-btn');
+    if (exportButton) {
+      exportButton.addEventListener('click', (event) => {
+        if (!state.slug) event.preventDefault();
+      });
+    }
+
+    $$('input[type="range"][data-override]').forEach((input) => {
+      input.addEventListener('input', () => {
+        const key = input.dataset.override;
+        state.overrides[key] = Number(input.value);
+        updateSliderOutput(key);
+        updateSliderFill(input);
+        scheduleEvaluate();
+      });
+    });
+
+    const reset = $('#reset-overrides');
+    if (reset) {
+      reset.addEventListener('click', () => {
+        state.overrides = defaultOverrides(state.scenario);
+        syncSliders();
+        scheduleEvaluate();
+      });
+    }
+
+    const tabList = $('.tabs');
+    if (tabList) {
+      tabList.addEventListener('click', (event) => {
+        const tab = event.target.closest('.tab');
+        if (tab) activateTab(tab.dataset.tab);
+      });
+      tabList.addEventListener('keydown', (event) => {
+        const tabs = $$('.tab');
+        const index = tabs.indexOf(document.activeElement);
+        if (index < 0) return;
+        let next = null;
+        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        if (next !== null) {
+          event.preventDefault();
+          activateTab(tabs[next].dataset.tab, { focus: true });
+        }
+      });
+    }
+
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const retry = target?.closest('[data-retry]');
+      if (!retry) return;
+      if (retry.getAttribute('data-retry') === 'evaluate') evaluate();
+      else if (state.scenarios.length) loadScenario(state.slug || state.scenarios[0].slug);
+      else bootstrap();
+    });
+
+    const newScenario = $('#new-scenario-btn');
+    if (newScenario) newScenario.addEventListener('click', () => openStudio('new'));
+    const cloneOption = $('#clone-option-btn');
+    if (cloneOption) cloneOption.addEventListener('click', () => openStudio('clone'));
+
+    bindStudioEvents();
+
+    window.addEventListener('popstate', () => {
+      state.view = location.hash === '#studio' ? 'studio' : 'appraisal';
+      renderAll();
+    });
+
+    window.addEventListener('resize', positionStationTooltip);
+  }
+
+  function activateTab(name, options = {}) {
+    state.tab = name;
+    if (state.view === 'studio') {
+      state.view = 'appraisal';
+      if (location.hash === '#studio') history.replaceState(null, '', location.pathname + location.search);
+    }
+    $$('.tab').forEach((tab) => {
+      const active = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active && options.focus) tab.focus();
+    });
+    $$('.tab-panel').forEach((panel) => {
+      panel.hidden = panel.id !== `panel-${name}`;
+    });
+    if (name === 'map') positionStationTooltip();
+  }
+
+  function closeStudio() {
+    state.view = 'appraisal';
+    if (location.hash === '#studio') history.replaceState(null, '', location.pathname + location.search);
+    activateTab(state.tab || 'overview');
+    renderAll();
+  }
+
+  function applyView() {
+    const studioView = state.view === 'studio';
+    const shell = $('.app-shell');
+    if (shell) shell.classList.toggle('is-studio', studioView);
+    const studioPage = $('#panel-studio');
+    if (studioPage) studioPage.hidden = !studioView;
+    const mapPanel = $('#panel-map');
+    if (mapPanel) mapPanel.hidden = studioView ? !state.studio.working : state.tab !== 'map';
+  }
+
+  function syncSliders() {
+    const ready = Boolean(state.scenario);
+    Object.entries(SLIDER_IDS).forEach(([key, config]) => {
+      const input = document.getElementById(config.input);
+      if (!input) return;
+      input.disabled = !ready;
+      const value = toNum(state.overrides[key]);
+      if (value !== null) input.value = String(value);
+      updateSliderFill(input);
+      updateSliderOutput(key);
+    });
+    const reset = $('#reset-overrides');
+    if (reset) reset.disabled = !ready;
+  }
+
+  function updateSliderFill(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    const percent = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--fill', `${percent}%`);
+  }
+
+  function updateSliderOutput(key) {
+    const config = SLIDER_IDS[key];
+    if (!config) return;
+    const input = document.getElementById(config.input);
+    const output = document.getElementById(config.output);
+    if (!input || !output) return;
+    const value = Number(input.value);
+    output.textContent = config.format(value);
+    input.setAttribute('aria-valuetext', config.format(value));
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Shared render helpers
+   * ---------------------------------------------------------------------- */
+  function stateBlock(kind, title, message, options = {}) {
+    const retry = options.retry
+      ? `<button type="button" class="btn btn-secondary btn-small" data-retry="${escAttr(options.retry)}">Try again</button>`
+      : '';
+    return `<div class="panel-state panel-state--${kind}" role="${kind === 'error' ? 'alert' : 'status'}">
+      <span class="state-mark" aria-hidden="true">${kind === 'error' ? '!' : kind === 'loading' ? '…' : '–'}</span>
+      <p class="state-title">${esc(title)}</p>
+      <p class="state-msg">${esc(message)}</p>
+      ${retry}
+    </div>`;
+  }
+
+  function gatePanel(element, label) {
+    if (state.result) return false;
+    if (state.loading) {
+      element.innerHTML = stateBlock('loading', 'Loading appraisal', `Fetching the ${label} data…`);
+    } else if (state.error) {
+      element.innerHTML = stateBlock('error', 'Could not load appraisal', state.error, { retry: 'scenario' });
+    } else {
+      element.innerHTML = stateBlock('empty', 'No appraisal yet', 'Choose a scenario to see the appraisal.');
+    }
+    return true;
+  }
+
+  function kpiTile(label, value, unit = '', tone = 'neutral') {
+    return `<div class="kpi kpi--${tone}">
+      <p class="kpi-label">${esc(label)}</p>
+      <p class="kpi-value">${esc(value)}${unit ? `<span class="kpi-unit">${esc(unit)}</span>` : ''}</p>
+    </div>`;
+  }
+
+  function vfmChip(rating) {
+    const text = String(rating ?? 'Not rated');
+    const normalised = text.toLowerCase().replace(/[^a-z]/g, '');
+    const variant = normalised.includes('veryhigh') ? 'very-high'
+      : normalised.includes('high') ? 'high'
+        : normalised.includes('medium') ? 'medium'
+          : normalised.includes('low') ? 'low'
+            : normalised.includes('poor') ? 'poor'
+              : 'unknown';
+    return `<span class="vfm vfm--${variant}">${esc(text)}</span>`;
+  }
+
+  function moneyCell(value) {
+    const number = toNum(value);
+    if (number === null) {
+      const text = value === null || value === undefined || value === '' ? '–' : esc(value);
+      return `<td class="num">${text}</td>`;
+    }
+    return `<td class="num money ${number < 0 ? 'neg' : number > 0 ? 'pos' : ''}">${esc(fmtMoney(number))}</td>`;
+  }
+
+  function arrayTable(caption, columns, rows, options = {}) {
+    const moneyIndexes = options.moneyIndexes || [];
+    const numIndexes = options.numIndexes || [];
+    if (!Array.isArray(rows) || !rows.length) {
+      return stateBlock('empty', 'No table data', 'The server did not return rows for this table.');
+    }
+    const cols = Array.isArray(columns) && columns.length
+      ? columns
+      : ['Impact area', 'Assessment', 'Monetised (GBP m PV)', 'Direction', 'Scale'];
+    const head = cols.map((column, index) => {
+      const numeric = moneyIndexes.includes(index) || numIndexes.includes(index);
+      return `<th scope="col"${numeric ? ' class="num"' : ''}>${esc(column)}</th>`;
+    }).join('');
+    const body = rows.map((row) => `<tr>${cols.map((_, index) => {
+      const value = Array.isArray(row) ? row[index] : row?.[cols[index]];
+      if (moneyIndexes.includes(index)) return moneyCell(value);
+      if (numIndexes.includes(index)) return `<td class="num">${esc(fmtNum(value, 2))}</td>`;
+      return `<td>${esc(value ?? '–')}</td>`;
+    }).join('')}</tr>`).join('');
+    return `<div class="table-wrap" tabindex="0" role="region" aria-label="${escAttr(caption)}">
+      <table class="data-table">
+        <caption>${esc(caption)}</caption>
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>`;
+  }
+
+  function objectTable(options) {
+    const { caption, columns, rows, total, moneyKeys = [], numKeys = [] } = options;
+    if (!Array.isArray(rows) || !rows.length) {
+      return stateBlock('empty', 'No table data', 'The server did not return rows for this table.');
+    }
+    const cols = columns.map((column) => (typeof column === 'string' ? { key: column, label: humanise(column) } : column));
+    const cellFor = (key, value) => {
+      if (moneyKeys.includes(key)) return moneyCell(value);
+      if (numKeys.includes(key)) return `<td class="num">${esc(fmtNum(value, 2))}</td>`;
+      return `<td>${esc(value ?? '–')}</td>`;
+    };
+    const head = cols.map((column) => {
+      const numeric = moneyKeys.includes(column.key) || numKeys.includes(column.key);
+      return `<th scope="col"${numeric ? ' class="num"' : ''}>${esc(column.label)}</th>`;
+    }).join('');
+    const body = rows.map((row) => `<tr>${cols.map((column) => cellFor(column.key, row?.[column.key])).join('')}</tr>`).join('');
+    const foot = total && typeof total === 'object'
+      ? `<tfoot><tr>${cols.map((column, index) => (index === 0 ? '<th scope="row">Total</th>' : cellFor(column.key, total[column.key]))).join('')}</tr></tfoot>`
+      : '';
+    return `<div class="table-wrap" tabindex="0" role="region" aria-label="${escAttr(caption)}">
+      <table class="data-table">
+        <caption>${esc(caption)}</caption>
+        <thead><tr>${head}</tr></thead>
+        <tbody>${body}</tbody>
+        ${foot}
+      </table>
+    </div>`;
+  }
+
+  function metricChip(label, value) {
+    return `<span class="metric-chip"><strong>${esc(label)}</strong> ${esc(value)}</span>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Header and status
+   * ---------------------------------------------------------------------- */
+  function renderHeader() {
+    const meta = state.result?.meta || {};
+    const scenario = state.scenario || {};
+    const title = meta.name || scenario.name || 'ImperialTAG';
+    const description = meta.description || scenario.description
+      || (state.error ? 'The appraisal could not be loaded.' : state.loading ? 'Loading the appraisal workspace…' : 'Transport appraisal for London schemes.');
+
+    const titleElement = $('#scenario-title');
+    const descriptionElement = $('#scenario-description');
+    const eyebrowElement = $('#scenario-eyebrow');
+    if (titleElement) titleElement.textContent = title;
+    if (descriptionElement) descriptionElement.textContent = description;
+    if (eyebrowElement) eyebrowElement.textContent = state.loading ? 'Loading scenario' : 'Transport appraisal · London';
+
+    const select = $('#scenario-select');
+    if (select) {
+      if (state.scenarios.length) {
+        const signature = state.scenarios.map((item) => `${item.slug}:${item.name}`).join('|');
+        if (select.dataset.signature !== signature) {
+          select.innerHTML = state.scenarios.map((item) => `<option value="${escAttr(item.slug)}">${esc(item.name)}</option>`).join('');
+          select.dataset.signature = signature;
+        }
+        select.disabled = false;
+        if (state.slug) select.value = state.slug;
+      } else {
+        const signature = `empty:${state.error ? 'error' : 'loading'}`;
+        if (select.dataset.signature !== signature) {
+          select.innerHTML = `<option>${state.error ? 'Scenarios unavailable' : 'Loading scenarios…'}</option>`;
+          select.dataset.signature = signature;
+        }
+        select.disabled = true;
+      }
+    }
+
+    const exportButton = $('#export-btn');
+    if (exportButton) {
+      const ready = Boolean(state.slug);
+      exportButton.href = ready ? `/api/export/${encodeURIComponent(state.slug)}` : '#';
+      exportButton.setAttribute('aria-disabled', ready ? 'false' : 'true');
+    }
+
+    const homeButton = $('#studio-home-btn');
+    if (homeButton) homeButton.hidden = state.view !== 'studio';
+  }
+
+  function renderEvalStatus() {
+    const element = $('#eval-status');
+    if (!element) return;
+    if (state.evalError) {
+      element.className = 'eval-status is-error';
+      element.innerHTML = `${esc(state.evalError)} <button type="button" class="link-btn" data-retry="evaluate">Retry</button>`;
+    } else if (state.evaluating) {
+      element.className = 'eval-status';
+      element.textContent = 'Recalculating appraisal…';
+    } else if (state.result) {
+      element.className = 'eval-status is-ok';
+      element.textContent = 'Appraisal up to date.';
+    } else {
+      element.className = 'eval-status';
+      element.textContent = '';
+    }
+  }
+
+  function renderAll() {
+    const focus = captureFocus();
+    renderHeader();
+    renderOverview();
+    renderMapTab();
+    renderDemand();
+    renderAppraisal();
+    renderDistribution();
+    renderSensitivity();
+    renderReport();
+    renderStudio();
+    renderEvalStatus();
+    setLoadingBar(state.loading || state.evaluating);
+    applyView();
+    restoreFocus(focus);
+  }
+
+  const FOCUS_ATTRS = ['data-studio-field', 'data-compare-slug', 'data-authoring-mode',
+    'data-preset', 'data-zone-field', 'data-link-field', 'data-shock-field', 'data-station-field'];
+
+  function captureFocus() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !active.closest('#panel-studio, #panel-map')) return null;
+    for (const attr of FOCUS_ATTRS) {
+      const value = active.getAttribute(attr);
+      if (value !== null) {
+        return { attr, value, scope: active.getAttribute('data-zone-id') || active.getAttribute('data-station-id') || '' };
+      }
+    }
+    return active.id ? { id: active.id } : null;
+  }
+
+  function restoreFocus(token) {
+    if (!token) return;
+    let target = token.id ? document.getElementById(token.id) : null;
+    if (!target && token.attr) {
+      const nodes = $$(`[${token.attr}="${cssEscape(token.value)}"]`);
+      target = token.scope
+        ? nodes.find((node) => (node.getAttribute('data-zone-id') || node.getAttribute('data-station-id')) === token.scope)
+        : nodes[0];
+    }
+    if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Overview
+   * ---------------------------------------------------------------------- */
+  function kpiTiles(kpis) {
+    const bcr = toNum(kpis?.bcr);
+    const npv = toNum(kpis?.npv_m);
+    const access = toNum(kpis?.accessibility_change_pct);
+    const car = toNum(kpis?.car_vkm_change_daily);
+    const probability = asPercent(kpis?.monte_carlo_p_bcr_gt_1);
+    return [
+      kpiTile('Benefit–cost ratio', bcr === null ? '–' : fmtNum(bcr, 2), '', bcr !== null && bcr < 1 ? 'adverse' : 'primary'),
+      kpiTile('Net present value', fmtMoney(npv), '', npv !== null && npv < 0 ? 'adverse' : 'primary'),
+      kpiTile('Benefits', fmtMoney(kpis?.benefits_m), '', 'neutral'),
+      kpiTile('Costs', fmtMoney(kpis?.costs_m), '', 'neutral'),
+      kpiTile('Daily trips on scheme', fmtNum(kpis?.trips_scheme_daily, 0), 'trips/day', 'primary'),
+      kpiTile('Car vehicle-km change', car === null ? '–' : `${car > 0 ? '+' : ''}${fmtNum(car, 0)}`, 'vkm/day', car !== null && car > 0 ? 'adverse' : car !== null && car < 0 ? 'beneficial' : 'neutral'),
+      kpiTile('Accessibility change', fmtSignedPct(access), '', access !== null && access < 0 ? 'adverse' : access !== null && access > 0 ? 'beneficial' : 'neutral'),
+      kpiTile('Probability BCR > 1', probability === null ? '–' : fmtPct(probability, 0), '', 'neutral'),
+    ].join('');
+  }
+
+  function fieldBlock(label, value) {
+    if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) return '';
+    if (Array.isArray(value)) {
+      return `<div class="case-block"><h4>${esc(label)}</h4><ul>${value.map((item) => `<li>${esc(plainText(item))}</li>`).join('')}</ul></div>`;
+    }
+    return `<div class="case-block"><h4>${esc(label)}</h4><p>${esc(plainText(value))}</p></div>`;
+  }
+
+  function renderCaseCard(key, data) {
+    const item = data || {};
+    const metrics = [];
+    if (key === 'economic') {
+      metrics.push(metricChip('BCR', toNum(item.bcr) === null ? '–' : fmtNum(item.bcr, 2)));
+      metrics.push(metricChip('NPV', fmtMoney(item.npv_m)));
+    }
+    if (key === 'financial') {
+      metrics.push(metricChip('Capex', fmtMoney(item.capex_m)));
+      metrics.push(metricChip('Opex', fmtMoney(item.opex_m)));
+      metrics.push(metricChip('Fare revenue', fmtMoney(item.fare_revenue_m)));
+    }
+
+    let details = '';
+    if (key === 'strategic') {
+      details = fieldBlock('Problem', item.problem) + fieldBlock('Objectives', item.objectives) + fieldBlock('Options', item.options);
+    } else if (key === 'commercial') {
+      details = fieldBlock('Procurement', item.procurement) + fieldBlock('Deliverability', item.deliverability);
+    } else if (key === 'management') {
+      details = fieldBlock('Governance', item.governance) + fieldBlock('Risks', item.risks);
+    }
+
+    const summary = item.summary
+      ? `<p class="case-summary">${esc(item.summary)}</p>`
+      : '';
+    const rating = key === 'economic' && item.vfm_rating ? vfmChip(item.vfm_rating) : '';
+    const hasAnything = metrics.length || details || summary || rating;
+    return `<article class="card case-card" aria-labelledby="case-${key}-title">
+      <p class="eyebrow">Five case model</p>
+      <h3 id="case-${key}-title">${esc(CASE_TITLES[key])}</h3>
+      ${metrics.length || rating ? `<div class="case-metrics">${metrics.join('')}${rating}</div>` : ''}
+      ${details}
+      ${summary}
+      ${hasAnything ? '' : '<p class="case-summary muted">No detail was returned for this case.</p>'}
+    </article>`;
+  }
+
+  function renderOverview() {
+    const element = $('#panel-overview');
+    if (!element || gatePanel(element, 'overview')) return;
+    const result = state.result;
+    const kpis = result.kpis || {};
+    const meta = result.meta || {};
+    const caseData = result.cases || {};
+    const bcr = toNum(kpis.bcr);
+    const probability = asPercent(kpis.monte_carlo_p_bcr_gt_1);
+
+    element.innerHTML = `<div class="stack">
+      <section class="card card--cream overview-hero" aria-labelledby="overview-title">
+        <div class="hero-main">
+          <p class="eyebrow">Appraisal summary</p>
+          <h2 id="overview-title">${esc(meta.name || 'Scenario appraisal')}</h2>
+          <p class="hero-desc">${esc(meta.description || '')}</p>
+          <p class="hero-meta">
+            <span>Price base ${esc(meta.price_base ?? '–')}</span>
+            <span>${esc(meta.horizon_years ?? '–')}-year appraisal</span>
+            <span>Generated ${esc(formatDateLong(meta.generated_at) || '–')}</span>
+          </p>
+        </div>
+        <div class="hero-side">
+          <p class="hero-label">Value for money</p>
+          ${vfmChip(kpis.vfm_rating)}
+          <p class="hero-bcr">BCR ${bcr === null ? '–' : fmtNum(bcr, 2)}</p>
+          <p class="hero-prob">Probability BCR &gt; 1: ${probability === null ? '–' : fmtPct(probability, 0)}</p>
+        </div>
+      </section>
+
+      <section aria-labelledby="kpi-title">
+        <div class="section-head"><h2 class="section-title" id="kpi-title">Key indicators</h2></div>
+        <div class="kpi-grid">${kpiTiles(kpis)}</div>
+      </section>
+
+      <section aria-labelledby="cases-title">
+        <div class="section-head"><h2 class="section-title" id="cases-title">The five cases</h2></div>
+        <div class="cases-grid">${CASE_ORDER.map((key) => renderCaseCard(key, caseData[key])).join('')}</div>
+      </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Map
+   * ---------------------------------------------------------------------- */
+  function corridorStyle(mode) {
+    const value = String(mode ?? '').toLowerCase();
+    if (value.includes('stop')) return { key: 'stopping-bus', label: 'Stopping bus', colour: '#008080' };
+    if (value.includes('rail') || value.includes('train') || value.includes('tube')) return { key: 'rail', label: 'Rail', colour: '#0000CD' };
+    if (value.includes('bus')) return { key: 'bus', label: 'Bus', colour: '#C71585' };
+    if (value.includes('car')) return { key: 'car', label: 'Car', colour: '#FF4500' };
+    return { key: value || 'other', label: titleCase(mode || 'Other'), colour: '#708090' };
+  }
+
+  function accessClasses(values) {
+    const finite = values.filter((value) => isNum(value));
+    if (!finite.length) return [];
+    const min = Math.min(...finite);
+    const max = Math.max(...finite);
+    if (min === max) return [{ lo: min, hi: max, colour: ACCESS_RAMP[2], label: fmtSignedPct(min) }];
+    const step = (max - min) / ACCESS_RAMP.length;
+    return ACCESS_RAMP.map((colour, index) => {
+      const lo = min + step * index;
+      const hi = index === ACCESS_RAMP.length - 1 ? max : min + step * (index + 1);
+      return { lo, hi, colour, label: `${fmtNum(lo, 1)} to ${fmtNum(hi, 1)}%` };
+    });
+  }
+
+  function classFor(value, classes) {
+    const number = toNum(value);
+    if (number === null || !classes.length) return null;
+    for (let index = classes.length - 1; index >= 0; index -= 1) {
+      if (number >= classes[index].lo) return classes[index];
+    }
+    return classes[0];
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Web Mercator XYZ basemap (offline tiles served by /tiles/{z}/{x}/{y}.png)
+   * ---------------------------------------------------------------------- */
+  function tileFraction(lon, lat, zoom) {
+    const n = 2 ** zoom;
+    const latRad = Math.max(-85.05112878, Math.min(85.05112878, lat)) * (Math.PI / 180);
+    return {
+      x: ((lon + 180) / 360) * n,
+      y: ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n,
+    };
+  }
+
+  function tileBounds(zoom, x, y) {
+    const n = 2 ** zoom;
+    const lonMin = (x / n) * 360 - 180;
+    const lonMax = ((x + 1) / n) * 360 - 180;
+    const latMax = (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI;
+    const latMin = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 1)) / n))) * 180) / Math.PI;
+    return [lonMin, latMin, lonMax, latMax];
+  }
+
+  function tileRange(bounds, zoom) {
+    const n = 2 ** zoom;
+    const topLeft = tileFraction(bounds.minLon, bounds.maxLat, zoom);
+    const bottomRight = tileFraction(bounds.maxLon, bounds.minLat, zoom);
+    return {
+      x0: Math.max(0, Math.floor(topLeft.x)),
+      x1: Math.min(n - 1, Math.floor(bottomRight.x)),
+      y0: Math.max(0, Math.floor(topLeft.y)),
+      y1: Math.min(n - 1, Math.floor(bottomRight.y)),
+    };
+  }
+
+  function chooseBasemapZoom(bounds, maxTiles = 36) {
+    for (let zoom = 14; zoom >= 10; zoom -= 1) {
+      const range = tileRange(bounds, zoom);
+      if ((range.x1 - range.x0 + 1) * (range.y1 - range.y0 + 1) <= maxTiles) return zoom;
+    }
+    return 10;
+  }
+
+  function basemapMarkup(project, bounds, zoom) {
+    const range = tileRange(bounds, zoom);
+    const tiles = [];
+    for (let x = range.x0; x <= range.x1; x += 1) {
+      for (let y = range.y0; y <= range.y1; y += 1) {
+        const [lonMin, latMin, lonMax, latMax] = tileBounds(zoom, x, y);
+        const topLeft = project(lonMin, latMax);
+        const bottomRight = project(lonMax, latMin);
+        const width = bottomRight.x - topLeft.x;
+        const height = bottomRight.y - topLeft.y;
+        if (width <= 0 || height <= 0) continue;
+        tiles.push(`<image class="basemap-tile" href="/tiles/${zoom}/${x}/${y}.png" x="${topLeft.x.toFixed(2)}" y="${topLeft.y.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" preserveAspectRatio="none"/>`);
+      }
+    }
+    return tiles.join('');
+  }
+
+  function renderMapTab() {
+    const element = $('#panel-map');
+    if (!element || gatePanel(element, 'map')) return;
+    const authoring = authoringActive();
+    const map = authoring ? workingMapData() : (state.result.map || {});
+    const zones = (Array.isArray(map.zones) ? map.zones : []).filter((zone) => toNum(zone.lon) !== null && toNum(zone.lat) !== null);
+    const stations = (Array.isArray(map.stations) ? map.stations : []).filter((station) => toNum(station.lon) !== null && toNum(station.lat) !== null);
+    const corridors = Array.isArray(map.corridors) ? map.corridors : [];
+
+    if (!zones.length && !stations.length) {
+      element.innerHTML = `<div class="card">${stateBlock('empty', 'No map data', 'This scenario does not include zone or station coordinates.')}</div>`;
+      return;
+    }
+
+    const W = 1000;
+    const H = 600;
+    const PAD = 64;
+    const points = [...zones, ...stations];
+    const lons = points.map((point) => Number(point.lon));
+    const lats = points.map((point) => Number(point.lat));
+    let minLon = Math.min(...lons);
+    let maxLon = Math.max(...lons);
+    let minLat = Math.min(...lats);
+    let maxLat = Math.max(...lats);
+    if (minLon === maxLon) { minLon -= 0.01; maxLon += 0.01; }
+    if (minLat === maxLat) { minLat -= 0.01; maxLat += 0.01; }
+    // Web Mercator projection: matches the XYZ basemap tiles exactly.
+    const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI / 180) / 2));
+    const mercMin = merc(minLat);
+    const mercMax = merc(maxLat);
+    const spanX = maxLon - minLon;
+    const spanY = Math.max(mercMax - mercMin, 1e-9);
+    const scale = Math.min((W - 2 * PAD) / spanX, (H - 2 * PAD) / spanY);
+    const offsetX = (W - spanX * scale) / 2;
+    const offsetY = (H - spanY * scale) / 2;
+    const project = (lon, lat) => ({
+      x: offsetX + (lon - minLon) * scale,
+      y: offsetY + (mercMax - merc(lat)) * scale,
+    });
+    const bounds = { minLon, minLat, maxLon, maxLat };
+    state.map.projection = { minLon, maxLat, scale, offsetX, offsetY, mercMax };
+
+    const lookups = new Map();
+    stations.forEach((station) => lookups.set(String(station.id), station));
+    zones.forEach((zone) => lookups.set(String(zone.id), zone));
+
+    const maxPopulation = Math.max(1, ...zones.map((zone) => toNum(zone.population) ?? 0));
+    const deltaValues = zones.map((zone) => toNum(zone.delta_access_pct)).filter((value) => value !== null);
+    const classes = accessClasses(deltaValues);
+
+    const graticule = [];
+    for (let index = 1; index < 4; index += 1) {
+      const lon = minLon + ((maxLon - minLon) * index) / 4;
+      const a = project(lon, minLat);
+      const b = project(lon, maxLat);
+      graticule.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#708090" stroke-opacity="0.12" stroke-dasharray="2 5"/>`);
+    }
+    for (let index = 1; index < 3; index += 1) {
+      const lat = minLat + ((maxLat - minLat) * index) / 3;
+      const a = project(minLon, lat);
+      const b = project(maxLon, lat);
+      graticule.push(`<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="#708090" stroke-opacity="0.12" stroke-dasharray="2 5"/>`);
+    }
+
+    const shockMode = authoring && state.studio.authoring.mode === 'shock';
+    const zoneMarkup = zones.map((zone) => {
+      const point = project(Number(zone.lon), Number(zone.lat));
+      const population = toNum(zone.population) ?? 0;
+      const radius = 6 + Math.sqrt(population / maxPopulation) * 22;
+      const delta = toNum(zone.delta_access_pct);
+      const klass = classFor(delta, classes);
+      const accessFill = klass ? klass.colour : '#FFFFFF';
+      const fill = state.map.colourZones ? accessFill : '#FFFFFF';
+      const description = `${zone.name || zone.id}: population ${fmtNum(population, 0)}, accessibility change ${fmtSignedPct(delta)}`;
+      const authoringAttrs = shockMode
+        ? ` tabindex="0" role="button" aria-label="${escAttr(`${zone.name || zone.id}: assign zonal shock`)}"`
+        : '';
+      return `<circle class="zone-bubble${authoring ? ' is-authoring' : ''}" data-zone-id="${escAttr(zone.id)}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="${radius.toFixed(1)}" fill="${fill}" data-access-fill="${accessFill}" data-neutral-fill="#FFFFFF" stroke="#708090" stroke-opacity="0.55" stroke-width="1" opacity="0.9"${authoringAttrs}><title>${esc(description)}</title></circle>`;
+    }).join('');
+
+    const corridorMarkup = corridors.map((corridor) => {
+      const pathPoints = (Array.isArray(corridor.path) ? corridor.path : [])
+        .map((id) => lookups.get(String(typeof id === 'object' && id ? id.id : id)))
+        .filter(Boolean)
+        .map((point) => project(Number(point.lon), Number(point.lat)));
+      if (pathPoints.length < 2) return '';
+      const style = corridorStyle(corridor.mode);
+      const d = pathPoints.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ');
+      const baseOnly = corridor.in_scheme === false;
+      return `<path d="${d}" fill="none" stroke="${style.colour}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="${baseOnly ? 0.55 : 0.92}"${baseOnly ? ' stroke-dasharray="7 6"' : ''}><title>${esc(corridor.service || style.label)} (${esc(style.label)})</title></path>`;
+    }).join('');
+
+    const stationMarkup = stations.map((station) => {
+      const point = project(Number(station.lon), Number(station.lat));
+      const modes = Array.isArray(station.modes) ? station.modes : station.modes ? [station.modes] : [];
+      const style = modes.length ? corridorStyle(modes[0]) : { colour: '#708090', label: 'Station' };
+      const interchange = modes.length > 1 || Boolean(station.interchange);
+      const bypassed = Boolean(station.bypassed);
+      const network = station.base && station.scheme
+        ? 'Served in base and scheme'
+        : station.base ? 'Base network only' : station.scheme ? 'Scheme network only' : 'Not served';
+      const selected = String(station.id) === String(state.map.selected) ? ' is-selected' : '';
+      const label = `${station.name || station.id}, ${modes.length ? modes.join(', ') : 'station'}, ${network}${bypassed ? ', bypassed in the scheme case' : ''}`;
+      const dot = interchange
+        ? `<circle class="station-dot${selected}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="5.5" fill="#000080" stroke="#FFFFFF" stroke-width="1.5"/>`
+        : `<circle class="station-dot${selected}" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="4.5" fill="#FFFFFF" stroke="${style.colour}" stroke-width="2.5"/>`;
+      return `<g class="station${bypassed ? ' is-bypassed' : ''}" data-station-id="${escAttr(station.id)}" data-bypassed="${bypassed}" tabindex="0" role="button" aria-label="${escAttr(label)}">
+        ${dot}
+        <circle class="station-hit" cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="13" fill="transparent"/>
+        <title>${esc(label)}</title>
+      </g>`;
+    }).join('');
+
+    const basemapZoom = chooseBasemapZoom(bounds);
+    const basemapTiles = state.map.basemap === 'osm' ? basemapMarkup(project, bounds, basemapZoom) : '';
+    const basemapLabel = state.map.basemap === 'osm'
+      ? `OpenStreetMap basemap at zoom ${basemapZoom}`
+      : 'Schematic grid basemap';
+
+    const presentKeys = new Set(corridors.map((corridor) => corridorStyle(corridor.mode).key));    const extraLegend = [];
+    corridors.forEach((corridor) => {
+      const style = corridorStyle(corridor.mode);
+      if (!CORRIDOR_LEGEND.some((entry) => entry.key === style.key) && !extraLegend.some((entry) => entry.key === style.key)) {
+        extraLegend.push({ key: style.key, label: style.label, colour: style.colour });
+      }
+    });
+    const legendEntries = [...CORRIDOR_LEGEND, ...extraLegend];
+    const legendMarkup = legendEntries.map((entry) => {
+      const absent = !presentKeys.has(entry.key);
+      return `<li${absent ? ' class="is-absent"' : ''}><span class="legend-swatch" style="background:${entry.colour}"></span>${esc(entry.label)}${absent ? '<span class="sr-only"> (not in this scenario)</span>' : ''}</li>`;
+    }).join('');
+    const zoneLegendMarkup = classes.map((klass) => `<div class="zone-legend-row"><i style="background:${klass.colour}"></i>${esc(klass.label)}</div>`).join('');
+
+    const description = `Map of ${zones.length} zones, ${stations.length} stations and ${corridors.length} corridors over ${basemapLabel}. Rail corridors are Imperial Blue, bus corridors magenta and stopping bus corridors teal. Zoom with the buttons or the mouse wheel, drag to pan, switch the basemap between OSM and schematic, and select a station for details.`;
+
+    const carPct = (value) => {
+      const number = toNum(value);
+      if (number === null) return '–';
+      return fmtPct(number <= 1 ? number * 100 : number, 0);
+    };
+    const stationRows = stations.map((station) => {
+      const modes = Array.isArray(station.modes) ? station.modes : station.modes ? [station.modes] : [];
+      return `<tr><td>${esc(station.name || station.id)}</td><td>${esc(modes.join(', ') || '–')}</td><td>${station.base ? 'Yes' : 'No'}</td><td>${station.scheme ? 'Yes' : 'No'}</td></tr>`;
+    }).join('');
+    const zoneRows = zones.map((zone) => `<tr><td>${esc(zone.name || zone.id)}</td><td class="num">${fmtNum(zone.population, 0)}</td><td class="num">${esc(zone.imd_decile ?? '–')}</td><td class="num">${carPct(zone.car_ownership)}</td><td class="num">${fmtSignedPct(zone.delta_access_pct)}</td><td class="num">${fmtMoney(zone.benefit_m)}</td></tr>`).join('');
+    const corridorRows = corridors.map((corridor) => `<tr><td>${esc(corridor.service || corridor.id)}</td><td>${esc(corridorStyle(corridor.mode).label)}</td><td>${corridor.in_base ? 'Yes' : 'No'}</td><td>${corridor.in_scheme ? 'Yes' : 'No'}</td></tr>`).join('');
+    const networkTables = `<details class="chart-data">
+      <summary>Data tables</summary>
+      ${stationRows ? `<div class="table-wrap"><table class="data-table"><caption>Stations shown on the map.</caption><thead><tr><th scope="col">Station</th><th scope="col">Modes</th><th scope="col">In base</th><th scope="col">In scheme</th></tr></thead><tbody>${stationRows}</tbody></table></div>` : ''}
+      ${zoneRows ? `<div class="table-wrap"><table class="data-table"><caption>Zones by population, deprivation, car ownership, accessibility change and annual benefit (£ million).</caption><thead><tr><th scope="col">Zone</th><th scope="col" class="num">Population</th><th scope="col" class="num">IMD decile</th><th scope="col" class="num">Car ownership</th><th scope="col" class="num">Access change</th><th scope="col" class="num">Benefit</th></tr></thead><tbody>${zoneRows}</tbody></table></div>` : ''}
+      ${corridorRows ? `<div class="table-wrap"><table class="data-table"><caption>Corridors shown on the map.</caption><thead><tr><th scope="col">Service</th><th scope="col">Mode</th><th scope="col">In base</th><th scope="col">In scheme</th></tr></thead><tbody>${corridorRows}</tbody></table></div>` : ''}
+    </details>`;
+
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="map-title">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Network</p>
+            <h2 id="map-title">Corridor map</h2>
+            <p class="card-sub">Zones are sized by population; corridors follow their stop sequences.</p>
+          </div>
+        </div>
+        ${renderAuthoringBar()}
+        <div class="map-toolbar">
+          <div class="map-actions" role="group" aria-label="Map zoom">
+            <button type="button" class="icon-btn" data-map-action="zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" class="icon-btn" data-map-action="zoom-out" aria-label="Zoom out">−</button>
+            <button type="button" class="icon-btn icon-btn--text" data-map-action="reset">Reset</button>
+            <span class="map-zoom" id="map-zoom-level">${Math.round(state.map.k * 100)}%</span>
+          </div>
+          <label class="toggle" for="zone-colour-toggle">
+            <input type="checkbox" id="zone-colour-toggle"${state.map.colourZones ? ' checked' : ''}>
+            Colour zones by accessibility change
+          </label>
+          <div class="segmented" role="group" aria-label="Basemap">
+            <button type="button" class="seg-btn" data-basemap="osm" aria-pressed="${state.map.basemap === 'osm'}">OSM</button>
+            <button type="button" class="seg-btn" data-basemap="schematic" aria-pressed="${state.map.basemap === 'schematic'}">Schematic</button>
+          </div>
+        </div>
+        <div class="map-wrap">
+          <svg id="map-svg" class="map-svg" viewBox="0 0 ${W} ${H}" role="group" aria-labelledby="map-svg-title map-svg-desc" preserveAspectRatio="xMidYMid meet">
+            <title id="map-svg-title">Corridor map for this scenario</title>
+            <desc id="map-svg-desc">${esc(description)}</desc>
+            <rect width="${W}" height="${H}" fill="#F5F5F5"/>
+            ${graticule.join('')}
+            <g id="map-viewport" transform="translate(${state.map.x.toFixed(2)} ${state.map.y.toFixed(2)}) scale(${state.map.k.toFixed(4)})">
+              <g class="basemap-layer" aria-hidden="true"${basemapTiles ? '' : ' hidden'}>${basemapTiles}</g>
+              ${zoneMarkup}
+              ${corridorMarkup}
+              ${stationMarkup}
+            </g>
+          </svg>
+          <div class="map-legend" aria-label="Map legend">
+            <h3>Corridors</h3>
+            <ul>${legendMarkup}</ul>
+            <div class="zone-legend" id="zone-legend"${state.map.colourZones ? '' : ' hidden'}>
+              <h3>Accessibility change</h3>
+              ${zoneLegendMarkup || '<div class="zone-legend-row">No data</div>'}
+            </div>
+          </div>
+          <div class="map-tooltip" id="station-tooltip" role="status" aria-live="polite" hidden></div>
+          ${state.map.basemap === 'osm' ? '<div class="map-attribution">© OpenStreetMap contributors</div>' : ''}
+        </div>
+        <p class="map-hint">Drag to pan, scroll to zoom. Stations are reachable with Tab and open with Enter or Space.</p>
+        ${networkTables}
+      </section>
+    </div>`;
+
+    bindMapInteractions();
+    restoreStationTooltip();
+  }
+
+  function bindMapInteractions() {
+    const svg = $('#map-svg');
+    const wrap = $('.map-wrap');
+    if (!svg || !wrap) return;
+
+    const clientToSvg = (clientX, clientY) => {
+      const matrix = svg.getScreenCTM();
+      if (!matrix) return { x: 0, y: 0 };
+      const point = svg.createSVGPoint();
+      point.x = clientX;
+      point.y = clientY;
+      return point.matrixTransform(matrix.inverse());
+    };
+
+    let dragging = false;
+    let moved = false;
+    let lastX = 0;
+    let lastY = 0;
+    let startX = 0;
+    let startY = 0;
+
+    svg.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      dragging = true;
+      moved = false;
+      lastX = startX = event.clientX;
+      lastY = startY = event.clientY;
+      if (svg.setPointerCapture) {
+        try { svg.setPointerCapture(event.pointerId); } catch { /* pointer capture is best effort */ }
+      }
+    });
+
+    svg.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      if (Math.abs(event.clientX - startX) + Math.abs(event.clientY - startY) > 4) moved = true;
+      const from = clientToSvg(lastX, lastY);
+      const to = clientToSvg(event.clientX, event.clientY);
+      state.map.x += to.x - from.x;
+      state.map.y += to.y - from.y;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      applyMapTransform();
+    });
+
+    const endDrag = () => { dragging = false; };
+    svg.addEventListener('pointerup', endDrag);
+    svg.addEventListener('pointercancel', endDrag);
+    svg.addEventListener('pointerleave', (event) => {
+      if (dragging && event.buttons === 0) endDrag();
+    });
+
+    svg.addEventListener('click', (event) => {
+      if (moved) return;
+      const station = event.target.closest?.('[data-station-id]');
+      const zone = event.target.closest?.('[data-zone-id]');
+      if (authoringActive()) {
+        const mode = state.studio.authoring.mode;
+        if (mode === 'station') {
+          if (station) {
+            state.studio.authoring.selectedStation = station.getAttribute('data-station-id');
+            renderAll();
+          } else {
+            const point = clientToSvg(event.clientX, event.clientY);
+            const geo = svgToLonLat({ x: (point.x - state.map.x) / state.map.k,
+                                     y: (point.y - state.map.y) / state.map.k });
+            if (geo) placeStation(geo.lon, geo.lat);
+          }
+        } else if (mode === 'link' && station) {
+          toggleLinkStop(station.getAttribute('data-station-id'));
+        } else if (mode === 'bypass' && station) {
+          toggleBypass(station.getAttribute('data-station-id'));
+        } else if (mode === 'shock' && zone) {
+          applyShock(zone.getAttribute('data-zone-id'));
+        }
+        return;
+      }
+      if (!station) return;
+      selectStation(station.getAttribute('data-station-id'));
+    });
+
+    svg.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const station = event.target.closest?.('[data-station-id]');
+      const zone = event.target.closest?.('[data-zone-id]');
+      if (!station && !zone) return;
+      event.preventDefault();
+      if (authoringActive()) {
+        const mode = state.studio.authoring.mode;
+        if (station && mode === 'link') toggleLinkStop(station.getAttribute('data-station-id'));
+        else if (station && mode === 'bypass') toggleBypass(station.getAttribute('data-station-id'));
+        else if (station && mode === 'station') {
+          state.studio.authoring.selectedStation = station.getAttribute('data-station-id');
+          renderAll();
+        } else if (zone && mode === 'shock') applyShock(zone.getAttribute('data-zone-id'));
+        return;
+      }
+      if (station) selectStation(station.getAttribute('data-station-id'));
+    });
+
+    svg.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const point = clientToSvg(event.clientX, event.clientY);
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      zoomAt(point, state.map.k * factor);
+    }, { passive: false });
+
+    $$('[data-map-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.getAttribute('data-map-action');
+        const centre = { x: 500, y: 300 };
+        if (action === 'zoom-in') zoomAt(centre, state.map.k * 1.25);
+        else if (action === 'zoom-out') zoomAt(centre, state.map.k / 1.25);
+        else {
+          state.map.x = 0;
+          state.map.y = 0;
+          state.map.k = 1;
+          applyMapTransform();
+        }
+      });
+    });
+
+    const toggle = $('#zone-colour-toggle');
+    if (toggle) {
+      toggle.addEventListener('change', () => {
+        state.map.colourZones = toggle.checked;
+        $$('.zone-bubble').forEach((bubble) => {
+          bubble.setAttribute('fill', toggle.checked ? bubble.dataset.accessFill : bubble.dataset.neutralFill);
+        });
+        const legend = $('#zone-legend');
+        if (legend) legend.hidden = !toggle.checked;
+      });
+    }
+
+    $$('[data-basemap]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const value = button.getAttribute('data-basemap');
+        if (!value || state.map.basemap === value) return;
+        state.map.basemap = value;
+        renderMapTab();
+      });
+    });
+
+    wrap.addEventListener('click', (event) => {
+      if (event.target.closest?.('[data-tooltip-close]')) clearStation();
+    });
+  }
+
+  function zoomAt(point, nextK) {
+    const k = Math.max(0.4, Math.min(10, nextK));
+    const ratio = k / state.map.k;
+    state.map.x = point.x - (point.x - state.map.x) * ratio;
+    state.map.y = point.y - (point.y - state.map.y) * ratio;
+    state.map.k = k;
+    applyMapTransform();
+  }
+
+  function applyMapTransform() {
+    const viewport = $('#map-viewport');
+    if (viewport) {
+      viewport.setAttribute('transform', `translate(${state.map.x.toFixed(2)} ${state.map.y.toFixed(2)}) scale(${state.map.k.toFixed(4)})`);
+    }
+    const level = $('#map-zoom-level');
+    if (level) level.textContent = `${Math.round(state.map.k * 100)}%`;
+    positionStationTooltip();
+  }
+
+  function stationById(id) {
+    if (authoringActive()) {
+      const working = workingMapData().stations;
+      const match = working.find((station) => String(station.id) === String(id));
+      if (match) return match;
+    }
+    const stations = state.result?.map?.stations;
+    return Array.isArray(stations) ? stations.find((station) => String(station.id) === String(id)) : null;
+  }
+
+  function selectStation(id) {
+    if (String(state.map.selected) === String(id)) {
+      clearStation();
+      return;
+    }
+    state.map.selected = String(id);
+    const station = stationById(id);
+    if (!station) return;
+    updateStationSelection();
+    showStationTooltip(station);
+  }
+
+  function clearStation() {
+    state.map.selected = null;
+    updateStationSelection();
+    const tooltip = $('#station-tooltip');
+    if (tooltip) {
+      tooltip.hidden = true;
+      tooltip.innerHTML = '';
+    }
+  }
+
+  function updateStationSelection() {
+    $$('.station').forEach((group) => {
+      const dot = group.querySelector('.station-dot');
+      if (!dot) return;
+      dot.classList.toggle('is-selected', group.getAttribute('data-station-id') === String(state.map.selected));
+    });
+  }
+
+  function showStationTooltip(station) {
+    const tooltip = $('#station-tooltip');
+    if (!tooltip) return;
+    const modes = Array.isArray(station.modes) ? station.modes : station.modes ? [station.modes] : [];
+    const network = station.base && station.scheme
+      ? 'Served in base and scheme'
+      : station.base ? 'Base network only' : station.scheme ? 'Scheme network only' : 'Not served';
+    tooltip.innerHTML = `<div class="tooltip-head">
+        <h3>${esc(station.name || station.id)}</h3>
+        <button type="button" class="tooltip-close" data-tooltip-close aria-label="Close station details">×</button>
+      </div>
+      <dl class="tooltip-list">
+        <div><dt>Modes</dt><dd>${esc(modes.length ? modes.join(', ') : 'Not specified')}</dd></div>
+        <div><dt>Network</dt><dd>${esc(network)}</dd></div>
+        <div><dt>Location</dt><dd>${esc(`${fmtNum(station.lat, 4)}, ${fmtNum(station.lon, 4)}`)}</dd></div>
+      </dl>`;
+    tooltip.hidden = false;
+    positionStationTooltip();
+  }
+
+  function restoreStationTooltip() {
+    if (!state.map.selected) return;
+    const station = stationById(state.map.selected);
+    if (!station) {
+      state.map.selected = null;
+      return;
+    }
+    updateStationSelection();
+    showStationTooltip(station);
+  }
+
+  function positionStationTooltip() {
+    const wrap = $('.map-wrap');
+    const tooltip = $('#station-tooltip');
+    if (!wrap || !tooltip || tooltip.hidden || !state.map.selected) return;
+    if (!wrap.offsetWidth || !wrap.offsetHeight) return;
+    const dot = wrap.querySelector(`[data-station-id="${cssEscape(state.map.selected)}"]`);
+    if (!dot) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const dotRect = dot.getBoundingClientRect();
+    const tooltipWidth = tooltip.offsetWidth;
+    const tooltipHeight = tooltip.offsetHeight;
+    let left = dotRect.left + dotRect.width / 2 - wrapRect.left + 14;
+    let top = dotRect.top - wrapRect.top - tooltipHeight / 2;
+    left = Math.max(8, Math.min(left, wrapRect.width - tooltipWidth - 8));
+    top = Math.max(8, Math.min(top, wrapRect.height - tooltipHeight - 8));
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${top}px`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Demand
+   * ---------------------------------------------------------------------- */
+  function simpleMetricTable(caption, rows, ariaLabel) {
+    return `<div class="table-wrap" tabindex="0" role="region" aria-label="${escAttr(ariaLabel || caption)}">
+      <table class="data-table">
+        <caption>${esc(caption)}</caption>
+        <thead><tr><th scope="col">Metric</th><th scope="col" class="num">Value</th></tr></thead>
+        <tbody>${rows.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td class="num">${esc(value)}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>`;
+  }
+
+  function modeShareChart(data) {
+    const base = data?.base || {};
+    const scheme = data?.scheme || {};
+    const modes = [...new Set([...Object.keys(base), ...Object.keys(scheme)])];
+    if (!modes.length) return stateBlock('empty', 'No mode-share data', 'The server did not return mode shares for this scenario.');
+
+    const W = 720;
+    const labelW = 92;
+    const valueW = 150;
+    const padR = 16;
+    const padT = 26;
+    const rowH = 44;
+    const axisH = 34;
+    const H = padT + modes.length * rowH + axisH;
+    const trackW = W - labelW - valueW - padR;
+    const x = (value) => labelW + Math.max(0, Math.min(1, value)) * trackW;
+    const axisY = padT + modes.length * rowH + 4;
+
+    const shifts = modes.map((mode) => {
+      const b = toNum(base[mode]) ?? 0;
+      const s = toNum(scheme[mode]) ?? 0;
+      return { mode, base: b, scheme: s, diff: (s - b) * 100 };
+    }).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+    const top = shifts[0];
+    const summary = top
+      ? `Base versus scheme mode share. The largest shift is ${titleCase(top.mode)}, from ${fmtPct(top.base * 100)} to ${fmtPct(top.scheme * 100)} (${top.diff > 0 ? '+' : ''}${fmtNum(top.diff, 1)} percentage points).`
+      : 'Base versus scheme mode share.';
+
+    const rows = modes.map((mode, index) => {
+      const colour = SERIES[index % SERIES.length];
+      const y = padT + index * rowH;
+      const b = Math.max(0, Math.min(1, toNum(base[mode]) ?? 0));
+      const s = Math.max(0, Math.min(1, toNum(scheme[mode]) ?? 0));
+      return `<text x="${labelW - 10}" y="${y + 20}" text-anchor="end" class="svg-label">${esc(titleCase(mode))}</text>
+        <rect x="${labelW}" y="${y + 5}" width="${trackW}" height="22" fill="#F5F5F5"/>
+        <rect x="${labelW}" y="${y + 7}" width="${(b * trackW).toFixed(1)}" height="8" fill="${colour}" opacity="0.35"><title>${esc(`${titleCase(mode)} base share ${fmtPct(b * 100)}`)}</title></rect>
+        <rect x="${labelW}" y="${y + 17}" width="${(s * trackW).toFixed(1)}" height="10" fill="${colour}"><title>${esc(`${titleCase(mode)} scheme share ${fmtPct(s * 100)}`)}</title></rect>
+        <text x="${labelW + trackW + 10}" y="${y + 21}" class="svg-muted">${fmtPct(b * 100)} → ${fmtPct(s * 100)}</text>`;
+    }).join('');
+
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((tick) => `<line x1="${x(tick)}" x2="${x(tick)}" y1="${axisY}" y2="${axisY + 4}" stroke="#708090" stroke-opacity="0.5"/>
+      <text x="${x(tick)}" y="${axisY + 18}" text-anchor="middle" class="svg-muted">${Math.round(tick * 100)}%</text>`).join('');
+
+    const tableRows = shifts.map((row) => `<tr><td>${esc(titleCase(row.mode))}</td><td class="num">${fmtPct(row.base * 100)}</td><td class="num">${fmtPct(row.scheme * 100)}</td><td class="num">${row.diff > 0 ? '+' : ''}${fmtNum(row.diff, 1)} pp</td></tr>`).join('');
+
+    return `<figure class="chart-figure">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="mode-share-title mode-share-desc">
+        <title id="mode-share-title">Mode share, base and scheme</title>
+        <desc id="mode-share-desc">${esc(summary)}</desc>
+        ${rows}
+        <line x1="${labelW}" x2="${labelW + trackW}" y1="${axisY}" y2="${axisY}" stroke="#708090" stroke-opacity="0.4"/>
+        ${ticks}
+        <text x="${labelW + trackW / 2}" y="${H - 2}" text-anchor="middle" class="svg-axis-title">Share of trips</text>
+      </svg>
+      <figcaption class="chart-summary">${esc(summary)} Light bars are the base network; solid bars are the scheme.</figcaption>
+      <div class="chart-legend"><span><i class="swatch-block" style="background:#0000CD;opacity:.35"></i>Base</span><span><i class="swatch-block" style="background:#0000CD"></i>Scheme</span></div>
+      <details class="chart-data">
+        <summary>Data table</summary>
+        <table class="data-table">
+          <caption>Mode share by network (share of trips).</caption>
+          <thead><tr><th scope="col">Mode</th><th scope="col" class="num">Base</th><th scope="col" class="num">Scheme</th><th scope="col" class="num">Change</th></tr></thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </details>
+    </figure>`;
+  }
+
+  function renderDemand() {
+    const element = $('#panel-demand');
+    if (!element || gatePanel(element, 'demand')) return;
+    const tables = state.result.tables || {};
+    const modeShare = tables.mode_share;
+    const demand = tables.demand || {};
+    const access = tables.accessibility || {};
+
+    const demandRows = [
+      ['Base network', `${fmtNum(demand.trips_base_daily, 0)} trips/day`],
+      ['Scheme network', `${fmtNum(demand.trips_scheme_daily, 0)} trips/day`],
+      ['Change (scheme − base)', `${(toNum(demand.trips_delta_daily) ?? 0) > 0 ? '+' : ''}${fmtNum(demand.trips_delta_daily, 0)} trips/day`],
+    ];
+    const accessRows = [
+      ['Mean accessibility index, base', fmtNum(access.base_mean, 3)],
+      ['Mean accessibility index, scheme', fmtNum(access.scheme_mean, 3)],
+      ['Change', fmtSignedPct(access.change_pct)],
+    ];
+
+    element.innerHTML = `<div class="stack">
+      <section class="card chart-card" aria-labelledby="mode-share-heading">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Demand</p>
+            <h2 id="mode-share-heading">Mode share</h2>
+            <p class="card-sub">How travellers split between modes in the base and scheme networks.</p>
+          </div>
+        </div>
+        ${modeShare ? modeShareChart(modeShare) : stateBlock('empty', 'No mode-share data', 'The server did not return mode shares for this scenario.')}
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="demand-table-title">
+          <div class="card-head"><div><h2 id="demand-table-title">Daily demand</h2><p class="card-sub">Trips across the study area.</p></div></div>
+          ${Object.keys(demand).length ? simpleMetricTable('Daily trips by network.', demandRows, 'Daily demand table') : stateBlock('empty', 'No demand data', 'The server did not return demand figures.')}
+        </section>
+        <section class="card" aria-labelledby="access-table-title">
+          <div class="card-head"><div><h2 id="access-table-title">Accessibility</h2><p class="card-sub">Mean accessibility index across zones.</p></div></div>
+          ${Object.keys(access).length ? simpleMetricTable('Mean accessibility index, base and scheme, with the percentage change.', accessRows, 'Accessibility table') : stateBlock('empty', 'No accessibility data', 'The server did not return accessibility figures.')}
+        </section>
+      </div>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Appraisal tables
+   * ---------------------------------------------------------------------- */
+  function renderAppraisal() {
+    const element = $('#panel-appraisal');
+    if (!element || gatePanel(element, 'appraisal')) return;
+    const result = state.result;
+    const ast = result.ast || {};
+    const tee = result.tee || {};
+    const accounts = result.public_accounts || {};
+    const amcb = result.amcb || {};
+
+    const astColumns = Array.isArray(ast.columns) && ast.columns.length
+      ? ast.columns
+      : ['Impact area', 'Assessment', 'Monetised (GBP m PV)', 'Direction', 'Scale'];
+    const astCaption = ast.caption || 'Appraisal summary table. Monetised values in £ million, present value.';
+
+    const teeColumns = [
+      { key: 'line_item', label: 'Line item' },
+      { key: 'business', label: 'Business' },
+      { key: 'commuter', label: 'Commuter' },
+      { key: 'leisure', label: 'Leisure' },
+      { key: 'total', label: 'Total' },
+    ];
+    const teeMoney = ['business', 'commuter', 'leisure', 'total'];
+
+    const accountColumns = [
+      { key: 'account', label: 'Account' },
+      { key: 'capex', label: 'Capex' },
+      { key: 'opex', label: 'Opex' },
+      { key: 'fare_revenue', label: 'Fare revenue' },
+      { key: 'grant', label: 'Grant' },
+      { key: 'total', label: 'Total' },
+    ];
+    const accountMoney = ['capex', 'opex', 'fare_revenue', 'grant', 'total'];
+
+    const amcbRows = Array.isArray(amcb.rows) ? amcb.rows : [];
+    const amcbStrip = `<dl class="stat-strip">
+      <div><dt>Benefits</dt><dd>${esc(fmtMoney(amcb.benefits_m))}</dd></div>
+      <div><dt>Costs</dt><dd>${esc(fmtMoney(amcb.costs_m))}</dd></div>
+      <div><dt>NPV</dt><dd>${esc(fmtMoney(amcb.npv_m))}</dd></div>
+      <div><dt>BCR</dt><dd>${esc(toNum(amcb.bcr) === null ? '–' : fmtNum(amcb.bcr, 2))}</dd></div>
+    </dl>`;
+
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="ast-title">
+        <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="ast-title">Appraisal summary table</h2><p class="card-sub">Impacts, monetised values and direction of effect.</p></div></div>
+        ${Array.isArray(ast.rows) && ast.rows.length
+          ? arrayTable(astCaption, astColumns, ast.rows, { moneyIndexes: [2] })
+          : stateBlock('empty', 'No AST data', 'The server did not return an appraisal summary table.')}
+      </section>
+
+      <section class="card" aria-labelledby="tee-title">
+        <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="tee-title">Transport economic efficiency</h2><p class="card-sub">Benefits by user group and cost category, £ million present value.</p></div></div>
+        ${Array.isArray(tee.rows) && tee.rows.length
+          ? objectTable({ caption: tee.caption || 'Transport economic efficiency (TEE), £ million present value.', columns: teeColumns, rows: tee.rows, total: tee.total, moneyKeys: teeMoney })
+          : stateBlock('empty', 'No TEE data', 'The server did not return TEE figures.')}
+      </section>
+
+      <section class="card" aria-labelledby="pa-title">
+        <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="pa-title">Public accounts</h2><p class="card-sub">Public-sector flows, £ million present value.</p></div></div>
+        ${Array.isArray(accounts.rows) && accounts.rows.length
+          ? objectTable({ caption: accounts.caption || 'Public accounts, £ million present value.', columns: accountColumns, rows: accounts.rows, total: accounts.total, moneyKeys: accountMoney })
+          : stateBlock('empty', 'No public accounts data', 'The server did not return public account figures.')}
+      </section>
+
+      <section class="card" aria-labelledby="amcb-title">
+        <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="amcb-title">Analysis of monetised costs and benefits</h2><p class="card-sub">The AMCB reconciles benefits and costs into the headline BCR.</p></div></div>
+        ${amcbRows.length
+          ? objectTable({
+            caption: amcb.caption || 'Analysis of monetised costs and benefits (AMCB), £ million present value.',
+            columns: ['category', 'type', 'value_m'],
+            rows: amcbRows,
+            moneyKeys: ['value_m'],
+          })
+          : stateBlock('empty', 'No AMCB data', 'The server did not return an AMCB.')}
+        ${amcbRows.length ? amcbStrip : ''}
+      </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Distribution (SDI)
+   * ---------------------------------------------------------------------- */
+  function sdiCellClass(score) {
+    if (!isNum(score)) return '';
+    if (score <= -3) return 'sdi-n3';
+    if (score === -2) return 'sdi-n2';
+    if (score === -1) return 'sdi-n1';
+    if (score === 0) return 'sdi-0';
+    if (score === 1) return 'sdi-p1';
+    if (score === 2) return 'sdi-p2';
+    return 'sdi-p3';
+  }
+
+  function renderDistribution() {
+    const element = $('#panel-distribution');
+    if (!element || gatePanel(element, 'distribution')) return;
+    const sdi = state.result.sdi || {};
+    const groups = Array.isArray(sdi.groups) ? sdi.groups : [];
+    const impacts = Array.isArray(sdi.impacts) ? sdi.impacts : [];
+    const matrix = Array.isArray(sdi.matrix) ? sdi.matrix : [];
+    if (!groups.length || !impacts.length || !matrix.length) {
+      element.innerHTML = `<div class="card">${stateBlock('empty', 'No distributional data', 'The server did not return an SDI matrix for this scenario.')}</div>`;
+      return;
+    }
+    const scale = sdi.scale && Object.keys(sdi.scale).length ? sdi.scale : SDI_LABELS;
+    // The server emits matrix[group][impact] (see reporting.build_sdi).
+    const body = groups.map((group, groupIndex) => `<tr>
+      <th scope="row">${esc(group)}</th>
+      ${impacts.map((impact, impactIndex) => {
+        const raw = matrix[groupIndex]?.[impactIndex];
+        const score = toNum(raw);
+        if (score === null) return '<td class="sdi-cell">–</td>';
+        const rounded = Math.max(-3, Math.min(3, Math.round(score)));
+        const label = scale[String(rounded)] || SDI_LABELS[String(rounded)] || (rounded > 0 ? 'Beneficial' : rounded < 0 ? 'Adverse' : 'Neutral');
+        return `<td class="sdi-cell ${sdiCellClass(rounded)}" title="${escAttr(`${group} - ${impact}: ${rounded}, ${label}`)}">
+          <span aria-hidden="true">${rounded > 0 ? '+' : ''}${rounded}</span>
+          <span class="sr-only">${esc(`${group} - ${impact}: ${rounded}, ${label}`)}</span>
+        </td>`;
+      }).join('')}
+    </tr>`).join('');
+    const legend = [-3, -2, -1, 0, 1, 2, 3].map((score) => `<span><i class="${sdiCellClass(score)}"></i>${score > 0 ? '+' : ''}${score} · ${esc(scale[String(score)] || SDI_LABELS[String(score)])}</span>`).join('');
+
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="sdi-title">
+        <div class="card-head"><div><p class="eyebrow">Distribution</p><h2 id="sdi-title">Social distributional impact</h2><p class="card-sub">Population groups by impact. Scores run from −3 (large adverse) to +3 (large beneficial).</p></div></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Social distributional impact matrix">
+          <table class="data-table sdi-table">
+            <caption>SDI matrix: rows are population groups, columns are impacts. Each cell shows a score and its meaning is available to assistive technology.</caption>
+            <thead><tr><th scope="col">Group</th>${impacts.map((impact) => `<th scope="col">${esc(impact)}</th>`).join('')}</tr></thead>
+            <tbody>${body}</tbody>
+          </table>
+        </div>
+        <div class="sdi-legend" aria-label="SDI score legend">${legend}</div>
+      </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Sensitivity
+   * ---------------------------------------------------------------------- */
+  function tornadoChart(rows, baseBcr) {
+    const params = (Array.isArray(rows) ? rows : []).filter((row) => row && (toNum(row.low_bcr) !== null || toNum(row.high_bcr) !== null));
+    if (!params.length) return stateBlock('empty', 'No sensitivity results', 'No parameter sensitivity data was returned for this scenario.');
+    const swingOf = (row) => {
+      const swing = toNum(row.swing);
+      if (swing !== null) return Math.abs(swing);
+      const low = toNum(row.low_bcr);
+      const high = toNum(row.high_bcr);
+      return low !== null && high !== null ? Math.abs(high - low) : 0;
+    };
+    const sorted = params.slice().sort((a, b) => swingOf(b) - swingOf(a));
+    const base = toNum(baseBcr) ?? 1;
+    const values = [base];
+    sorted.forEach((row) => {
+      [row.low_bcr, row.high_bcr].forEach((value) => {
+        const number = toNum(value);
+        if (number !== null) values.push(number);
+      });
+    });
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (min === max) { min -= 0.1; max += 0.1; }
+    const padding = (max - min) * 0.08;
+    min -= padding;
+    max += padding;
+
+    const W = 780;
+    const labelW = 210;
+    const padR = 112;
+    const padT = 38;
+    const rowH = 34;
+    const axisH = 44;
+    const H = padT + sorted.length * rowH + axisH;
+    const plotW = W - labelW - padR;
+    const x = (value) => labelW + ((value - min) / (max - min)) * plotW;
+    const baseX = x(base);
+    const ticks = niceTicks(min, max, 5);
+    const tickMarkup = ticks.map((tick) => `<line x1="${x(tick).toFixed(1)}" x2="${x(tick).toFixed(1)}" y1="${padT - 8}" y2="${H - axisH + 4}" stroke="#708090" stroke-opacity="0.18"/>
+      <text x="${x(tick).toFixed(1)}" y="${H - axisH + 22}" text-anchor="middle" class="svg-muted">${fmtNum(tick, 2)}</text>`).join('');
+
+    const rowMarkup = sorted.map((row, index) => {
+      const y = padT + index * rowH;
+      const low = toNum(row.low_bcr);
+      const high = toNum(row.high_bcr);
+      const parameter = String(row.parameter ?? 'Parameter');
+      const lowSetting = toNum(row.low);
+      const highSetting = toNum(row.high);
+      const segments = [];
+      if (low !== null) {
+        const colour = low < base ? '#FF4500' : '#0000CD';
+        segments.push(`<rect x="${Math.min(baseX, x(low)).toFixed(1)}" y="${y + 7}" width="${Math.max(1.5, Math.abs(x(low) - baseX)).toFixed(1)}" height="16" rx="2" fill="${colour}"><title>${esc(`${parameter}: BCR ${fmtNum(low, 2)} at the low setting${lowSetting !== null ? ` (${fmtNum(lowSetting, 2)})` : ''}`)}</title></rect>`);
+      }
+      if (high !== null) {
+        const colour = high < base ? '#FF4500' : '#0000CD';
+        segments.push(`<rect x="${Math.min(baseX, x(high)).toFixed(1)}" y="${y + 7}" width="${Math.max(1.5, Math.abs(x(high) - baseX)).toFixed(1)}" height="16" rx="2" fill="${colour}"><title>${esc(`${parameter}: BCR ${fmtNum(high, 2)} at the high setting${highSetting !== null ? ` (${fmtNum(highSetting, 2)})` : ''}`)}</title></rect>`);
+      }
+      const rangeLabel = `${low === null ? '–' : fmtNum(low, 2)}–${high === null ? '–' : fmtNum(high, 2)}`;
+      return `<g>
+        <text x="${labelW - 12}" y="${y + 19}" text-anchor="end" class="svg-label">${esc(truncate(parameter, 28))}</text>
+        ${segments.join('')}
+        <text x="${W - 8}" y="${y + 19}" text-anchor="end" class="svg-muted">${rangeLabel}</text>
+      </g>`;
+    }).join('');
+
+    const baseLabelX = Math.max(labelW + 4, Math.min(W - padR - 4, baseX));
+    const baseAnchor = baseX > W - padR - 70 ? 'end' : baseX < labelW + 70 ? 'start' : 'middle';
+    const tableRows = sorted.map((row) => `<tr>
+      <td>${esc(row.parameter ?? 'Parameter')}</td>
+      <td class="num">${fmtNum(row.low, 2)}</td>
+      <td class="num">${fmtNum(row.high, 2)}</td>
+      <td class="num">${fmtNum(row.low_bcr, 2)}</td>
+      <td class="num">${fmtNum(row.high_bcr, 2)}</td>
+      <td class="num">${fmtNum(row.swing, 2)}</td>
+    </tr>`).join('');
+
+    return `<figure class="chart-figure">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="tornado-title tornado-desc">
+        <title id="tornado-title">Tornado diagram of BCR sensitivity</title>
+        <desc id="tornado-desc">Parameters ranked by swing around a base benefit–cost ratio of ${fmtNum(base, 2)}. Bars to the left of the base are adverse, bars to the right are beneficial.</desc>
+        ${tickMarkup}
+        <line x1="${baseX.toFixed(1)}" x2="${baseX.toFixed(1)}" y1="${padT - 10}" y2="${H - axisH + 4}" stroke="#708090" stroke-width="1" stroke-dasharray="3 4"/>
+        <text x="${baseLabelX.toFixed(1)}" y="${padT - 18}" text-anchor="${baseAnchor}" class="svg-muted">Base BCR ${fmtNum(base, 2)}</text>
+        ${rowMarkup}
+        <line x1="${labelW}" x2="${labelW + plotW}" y1="${H - axisH + 4}" y2="${H - axisH + 4}" stroke="#708090" stroke-opacity="0.4"/>
+        <text x="${labelW + plotW / 2}" y="${H - 2}" text-anchor="middle" class="svg-axis-title">Benefit–cost ratio</text>
+      </svg>
+      <figcaption class="chart-summary">Each parameter is varied between its low and high settings. The bars show the resulting BCR; orange bars fall below the base case, blue bars rise above it.</figcaption>
+      <div class="chart-legend"><span><i style="background:#FF4500"></i>Below base BCR</span><span><i style="background:#0000CD"></i>Above base BCR</span><span><i style="background:#708090"></i>Base case</span></div>
+      <details class="chart-data">
+        <summary>Data table</summary>
+        <table class="data-table">
+          <caption>Tornado inputs and outputs, sorted by BCR swing.</caption>
+          <thead><tr><th scope="col">Parameter</th><th scope="col" class="num">Low</th><th scope="col" class="num">High</th><th scope="col" class="num">BCR low</th><th scope="col" class="num">BCR high</th><th scope="col" class="num">Swing</th></tr></thead>
+          <tbody>${tableRows}</tbody>
+        </table>
+      </details>
+    </figure>`;
+  }
+
+  function monteCarloChart(mc) {
+    const bins = Array.isArray(mc?.histogram?.bins) ? mc.histogram.bins : [];
+    const counts = Array.isArray(mc?.histogram?.counts) ? mc.histogram.counts : [];
+    if (!bins.length || !counts.length) {
+      return stateBlock('empty', 'No Monte Carlo distribution', 'The server did not return a histogram for this scenario.');
+    }
+    const W = 780;
+    const H = 360;
+    const ml = 56;
+    const mr = 20;
+    const mt = 32;
+    const mb = 52;
+    const minBin = Math.min(...bins);
+    const maxBin = Math.max(...bins);
+    const x = (value) => ml + ((value - minBin) / ((maxBin - minBin) || 1)) * (W - ml - mr);
+    const yMax = Math.max(...counts, 1);
+    const y = (count) => H - mb - (count / yMax) * (H - mt - mb);
+    const isEdges = bins.length === counts.length + 1;
+    const spacing = bins.length > 1 ? (maxBin - minBin) / (bins.length - 1) : 1;
+    const bars = counts.map((count, index) => {
+      const left = isEdges ? x(bins[index]) : x(bins[index] - spacing / 2);
+      const right = isEdges ? x(bins[index + 1]) : x(bins[index] + spacing / 2);
+      const width = Math.max(1, right - left - 1.5);
+      return `<rect x="${left.toFixed(1)}" y="${y(count).toFixed(1)}" width="${width.toFixed(1)}" height="${(H - mb - y(count)).toFixed(1)}" fill="#0000CD" opacity="0.6"><title>${esc(`BCR ${fmtNum(bins[index], 2)} to ${fmtNum(isEdges ? bins[index + 1] : bins[index] + spacing, 2)}: ${fmtNum(count, 0)} draws`)}</title></rect>`;
+    }).join('');
+
+    const marks = [
+      { value: toNum(mc.p5), label: 'P5', colour: '#000080' },
+      { value: toNum(mc.p50), label: 'P50', colour: '#000080' },
+      { value: toNum(mc.p95), label: 'P95', colour: '#000080' },
+      { value: toNum(mc.mean_bcr), label: 'Mean', colour: '#C71585' },
+    ].filter((mark) => mark.value !== null && mark.value >= minBin - 1e-9 && mark.value <= maxBin + 1e-9);
+
+    let lastLabelX = -Infinity;
+    let lane = 0;
+    const markMarkup = marks.map((mark) => {
+      const px = x(mark.value);
+      lane = px - lastLabelX < 54 ? (lane + 1) % 2 : 0;
+      lastLabelX = px;
+      const labelY = mt - 10 - lane * 13;
+      return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${mt}" y2="${H - mb}" stroke="${mark.colour}" stroke-width="1.5"${mark.label === 'Mean' ? ' stroke-dasharray="5 4"' : ''}/>
+        <text x="${px.toFixed(1)}" y="${labelY}" text-anchor="middle" font-size="10" fill="${mark.colour}" font-weight="600">${mark.label}</text>`;
+    }).join('');
+
+    const ticks = niceTicks(minBin, maxBin, 6).map((tick) => `<line x1="${x(tick).toFixed(1)}" x2="${x(tick).toFixed(1)}" y1="${H - mb}" y2="${H - mb + 4}" stroke="#708090" stroke-opacity="0.5"/>
+      <text x="${x(tick).toFixed(1)}" y="${H - mb + 18}" text-anchor="middle" class="svg-muted">${fmtNum(tick, 2)}</text>`).join('');
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+      const value = Math.round(yMax * fraction);
+      return `<line x1="${ml - 4}" x2="${ml}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}" stroke="#708090" stroke-opacity="0.5"/>
+        <text x="${ml - 8}" y="${(y(value) + 3).toFixed(1)}" text-anchor="end" class="svg-muted">${fmtNum(value, 0)}</text>`;
+    }).join('');
+
+    return `<figure class="chart-figure">
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="mc-title mc-desc">
+        <title id="mc-title">Monte Carlo distribution of the benefit–cost ratio</title>
+        <desc id="mc-desc">Histogram of ${fmtNum(mc.draws, 0)} draws with a mean BCR of ${fmtNum(mc.mean_bcr, 2)}. The 5th percentile is ${fmtNum(mc.p5, 2)}, the median ${fmtNum(mc.p50, 2)} and the 95th percentile ${fmtNum(mc.p95, 2)}. The probability that BCR exceeds one is ${fmtPct(asPercent(mc.prob_bcr_gt_1), 0)}.</desc>
+        ${bars}
+        <line x1="${ml}" x2="${W - mr}" y1="${H - mb}" y2="${H - mb}" stroke="#708090" stroke-opacity="0.4"/>
+        ${ticks}
+        ${yTicks}
+        ${markMarkup}
+        <text x="${(ml + W - mr) / 2}" y="${H - 4}" text-anchor="middle" class="svg-axis-title">Benefit–cost ratio</text>
+        <text x="14" y="${(mt + H - mb) / 2}" text-anchor="middle" transform="rotate(-90 14 ${(mt + H - mb) / 2})" class="svg-axis-title">Draws</text>
+      </svg>
+      <figcaption class="chart-summary">Distribution of BCR across ${fmtNum(mc.draws, 0)} Monte Carlo draws. Navy lines mark the 5th, 50th and 95th percentiles; the magenta dashed line is the mean.</figcaption>
+      <div class="chart-legend"><span><i class="swatch-block" style="background:#0000CD;opacity:.6"></i>Draws</span><span><i style="background:#000080"></i>P5 / P50 / P95</span><span><i style="background:#C71585"></i>Mean</span></div>
+    </figure>`;
+  }
+
+  function renderSensitivity() {
+    const element = $('#panel-sensitivity');
+    if (!element || gatePanel(element, 'sensitivity')) return;
+    const result = state.result;
+    const tornadoRows = Array.isArray(result.tornado) ? result.tornado : [];
+    const mc = result.monte_carlo || null;
+    const baseBcr = result.kpis?.bcr;
+
+    const probability = asPercent(mc?.prob_bcr_gt_1);
+    const summaryRows = mc ? [
+      ['Draws', fmtNum(mc.draws, 0)],
+      ['Mean BCR', fmtNum(mc.mean_bcr, 2)],
+      ['5th percentile', fmtNum(mc.p5, 2)],
+      ['Median (P50)', fmtNum(mc.p50, 2)],
+      ['95th percentile', fmtNum(mc.p95, 2)],
+      ['Probability BCR > 1', probability === null ? '–' : fmtPct(probability, 0)],
+    ] : [];
+
+    element.innerHTML = `<div class="stack">
+      <section class="card chart-card" aria-labelledby="tornado-heading">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Sensitivity</p>
+            <h2 id="tornado-heading">Tornado diagram</h2>
+            <p class="card-sub">Parameters ranked by their swing in BCR around the base case.</p>
+          </div>
+        </div>
+        ${tornadoRows.length ? tornadoChart(tornadoRows, baseBcr) : stateBlock('empty', 'No tornado data', 'The server did not return parameter sensitivity results.')}
+      </section>
+
+      <section class="card chart-card" aria-labelledby="mc-heading">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Sensitivity</p>
+            <h2 id="mc-heading">Monte Carlo</h2>
+            <p class="card-sub">Distribution of the benefit–cost ratio across probabilistic draws.</p>
+          </div>
+        </div>
+        ${mc ? `${monteCarloChart(mc)}
+          <div class="section-head" style="margin-top:24px"><h3 class="section-title">Summary statistics</h3></div>
+          ${simpleMetricTable('Monte Carlo summary statistics for the benefit–cost ratio.', summaryRows, 'Monte Carlo summary table')}`
+          : stateBlock('empty', 'No Monte Carlo results', 'The server did not return a Monte Carlo distribution.')}
+      </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Report
+   * ---------------------------------------------------------------------- */
+  function inlineMarkdown(text) {
+    let value = esc(text);
+    value = value.replace(/`([^`]+)`/g, '<code>$1</code>');
+    value = value.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    value = value.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    value = value.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      const safe = /^(https?:|mailto:|#|\/|\.\/)/i.test(url) ? url : '#';
+      return `<a href="${safe}" rel="noopener noreferrer">${label}</a>`;
+    });
+    return value;
+  }
+
+  function renderMarkdown(markdown) {
+    const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    let paragraph = [];
+    let index = 0;
+    const flushParagraph = () => {
+      if (paragraph.length) {
+        out.push(`<p>${inlineMarkdown(paragraph.join(' '))}</p>`);
+        paragraph = [];
+      }
+    };
+
+    while (index < lines.length) {
+      const line = lines[index];
+      if (!line.trim()) {
+        flushParagraph();
+        index += 1;
+        continue;
+      }
+
+      if (/^```/.test(line)) {
+        flushParagraph();
+        const code = [];
+        index += 1;
+        while (index < lines.length && !/^```/.test(lines[index])) {
+          code.push(lines[index]);
+          index += 1;
+        }
+        index += 1;
+        out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+        continue;
+      }
+
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        flushParagraph();
+        const level = heading[1].length;
+        out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+        index += 1;
+        continue;
+      }
+
+      if (/^\s*\|/.test(line) && index + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[index + 1])) {
+        flushParagraph();
+        const splitRow = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+        const headerCells = splitRow(line);
+        const aligns = splitRow(lines[index + 1]).map((cell) => {
+          if (/^:-+:$/.test(cell)) return 'center';
+          if (/^-+:$/.test(cell)) return 'right';
+          return 'left';
+        });
+        index += 2;
+        const bodyRows = [];
+        while (index < lines.length && /^\s*\|/.test(lines[index])) {
+          bodyRows.push(splitRow(lines[index]));
+          index += 1;
+        }
+        const headMarkup = headerCells.map((cell, cellIndex) => `<th scope="col"${aligns[cellIndex] && aligns[cellIndex] !== 'left' ? ` style="text-align:${aligns[cellIndex]}"` : ''}>${inlineMarkdown(cell)}</th>`).join('');
+        const bodyMarkup = bodyRows.map((row) => `<tr>${headerCells.map((_, cellIndex) => `<td${aligns[cellIndex] && aligns[cellIndex] !== 'left' ? ` style="text-align:${aligns[cellIndex]}"` : ''}>${inlineMarkdown(row[cellIndex] ?? '')}</td>`).join('')}</tr>`).join('');
+        out.push(`<table><thead><tr>${headMarkup}</tr></thead><tbody>${bodyMarkup}</tbody></table>`);
+        continue;
+      }
+
+      if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) {
+        flushParagraph();
+        const ordered = /^\s*\d+\./.test(line);
+        const items = [];
+        while (index < lines.length) {
+          const match = lines[index].match(/^\s*(?:[-*+]|\d+\.)\s+(.*)$/);
+          if (!match) break;
+          items.push(match[1]);
+          index += 1;
+        }
+        out.push(`<${ordered ? 'ol' : 'ul'}>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`);
+        continue;
+      }
+
+      if (/^>\s?/.test(line)) {
+        flushParagraph();
+        const quote = [];
+        while (index < lines.length && /^>\s?/.test(lines[index])) {
+          quote.push(lines[index].replace(/^>\s?/, ''));
+          index += 1;
+        }
+        out.push(`<blockquote>${quote.map((item) => `<p>${inlineMarkdown(item)}</p>`).join('')}</blockquote>`);
+        continue;
+      }
+
+      if (/^(?:---|\*\*\*|___)\s*$/.test(line)) {
+        flushParagraph();
+        out.push('<hr>');
+        index += 1;
+        continue;
+      }
+
+      paragraph.push(line.trim());
+      index += 1;
+    }
+    flushParagraph();
+    return out.join('\n');
+  }
+
+  function renderReport() {
+    const element = $('#panel-report');
+    if (!element || gatePanel(element, 'report')) return;
+    const markdown = state.result.report_markdown;
+    const exportHref = state.slug ? `/api/export/${encodeURIComponent(state.slug)}` : '#';
+    element.innerHTML = `<section class="card" aria-labelledby="report-title">
+      <div class="card-head">
+        <div>
+          <p class="eyebrow">Documentation</p>
+          <h2 id="report-title">Appraisal report</h2>
+          <p class="card-sub">Generated from the current scenario and assumptions.</p>
+        </div>
+        <a class="btn btn-primary" href="${exportHref}" download>Export appraisal pack</a>
+      </div>
+      ${markdown && String(markdown).trim()
+        ? `<div class="report">${renderMarkdown(markdown)}</div>`
+        : stateBlock('empty', 'No report yet', 'The server did not return report text for this scenario.')}
+    </section>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Scenario Studio and authoring
+   * ---------------------------------------------------------------------- */
+  const PRESETS = [
+    { key: 'blank', label: 'Blank', hint: 'Minimal two-zone scaffold' },
+    { key: 'rail', label: 'New rail / Overground corridor', hint: 'Adds a rail service across the current stops' },
+    { key: 'express', label: 'Express bus / stop-skip', hint: 'Adds a limited-stop bus service' },
+    { key: 'congestion', label: 'Road user / congestion charge', hint: 'Applies a car surcharge to every zone' },
+    { key: 'fare', label: 'Fare reform', hint: 'Cuts scheme fares and the fare cap' },
+    { key: 'growth', label: 'Opportunity Area growth', hint: 'Raises land-use growth assumptions' },
+  ];
+
+  function defaultStudio() {
+    return {
+      open: false,
+      mode: 'new',
+      baseSlug: null,
+      working: null,
+      preset: null,
+      busy: false,
+      message: null,
+      error: null,
+      rawOpen: false,
+      jsonTimer: null,
+      compare: [],
+      authoring: {
+        mode: 'pan',
+        selectedStation: null,
+        suggestion: null,
+        link: { mode: 'rail', speed_kmh: 45, headway_min: 10, fare: 2.8, interchange_penalty_min: 8, stops: [] },
+        shock: { kind: 'car_surcharge_gbp', value: 5 },
+      },
+    };
+  }
+
+  function deepCopy(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function ensurePath(object, path) {
+    let node = object;
+    path.split('.').forEach((part) => {
+      if (!node[part] || typeof node[part] !== 'object') node[part] = {};
+      node = node[part];
+    });
+    return node;
+  }
+
+  function slugify(value) {
+    return String(value || '').toLowerCase().trim()
+      .replace(/['’]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'scenario';
+  }
+
+  function uniqueSlug(base) {
+    const taken = new Set(state.scenarios.map((item) => item.slug));
+    const slug = slugify(base);
+    if (!taken.has(slug)) return slug;
+    let index = 2;
+    while (taken.has(`${slug}-${index}`)) index += 1;
+    return `${slug}-${index}`;
+  }
+
+  function uniqueId(prefix, existing) {
+    const taken = new Set(existing);
+    let index = 1;
+    while (taken.has(`${prefix}-${index}`)) index += 1;
+    return `${prefix}-${index}`;
+  }
+
+  function kmBetween(lonA, latA, lonB, latB) {
+    const dLat = (latA - latB) * 111.32;
+    const dLon = (lonA - lonB) * 111.32 * Math.cos((((latA + latB) / 2) * Math.PI) / 180);
+    return Math.hypot(dLat, dLon);
+  }
+
+  function nearestZone(zones, lon, lat) {
+    let best = null;
+    (zones || []).forEach((zone) => {
+      const distance = kmBetween(lon, lat, toNum(zone.lon) ?? 0, toNum(zone.lat) ?? 0);
+      if (!best || distance < best.distance_km) best = { ...zone, distance_km: distance };
+    });
+    return best;
+  }
+
+  function blankScenario() {
+    const stamp = Date.now().toString(36);
+    return {
+      schema: 'imperialtag.scenario/1',
+      name: 'Blank scenario',
+      slug: `blank-${stamp}`,
+      description: 'A minimal ImperialTAG scenario. Add stations, corridors and zonal shocks in the Studio.',
+      study_area: { centre: [-0.1276, 51.5072], bbox: [-0.55, 51.28, 0.25, 51.72] },
+      zones: [
+        { id: 'z1', name: 'Origin', lon: -0.18, lat: 51.50, population: 60000, employment: 25000, car_ownership: 0.4, imd_decile: 4, borough: 'Camden' },
+        { id: 'z2', name: 'Destination', lon: -0.10, lat: 51.52, population: 50000, employment: 60000, car_ownership: 0.3, imd_decile: 5, borough: 'Islington' },
+      ],
+      stations: [
+        { id: 'stop-1', name: 'Origin stop', lon: -0.18, lat: 51.50, zone: 'z1' },
+        { id: 'stop-2', name: 'Destination stop', lon: -0.10, lat: 51.52, zone: 'z2' },
+      ],
+      services: [
+        { id: 'existing-bus', name: 'Existing bus', mode: 'bus', stops: ['stop-1', 'stop-2'], headway_min: 10, speed_kmh: 18, fare: 1.75, capacity: 90, in_base: true, in_scheme: true },
+        { id: 'new-express', name: 'New express', mode: 'bus', stops: ['stop-1', 'stop-2'], headway_min: 12, speed_kmh: 30, fare: 1.75, capacity: 90, in_base: false, in_scheme: true, policy_target: true },
+      ],
+      assumptions: {
+        appraisal: { capex_m: 50, opex_m_per_year: 2, construction_years: 2, optimism_bias_pct: 30 },
+      },
+    };
+  }
+
+  function authoringActive() {
+    return Boolean(state.view === 'studio' && state.studio.open && state.studio.working);
+  }
+
+  function workingMapData() {
+    const working = state.studio.working || {};
+    const zones = Array.isArray(working.zones) ? working.zones : [];
+    const stations = Array.isArray(working.stations) ? working.stations : [];
+    const services = Array.isArray(working.services) ? working.services : [];
+    const modes = new Map();
+    services.forEach((service) => {
+      (service.stops || []).forEach((id) => {
+        if (!modes.has(id)) modes.set(id, new Set());
+        modes.get(id).add(service.mode);
+      });
+    });
+    return {
+      zones: zones.map((zone) => ({ ...zone, delta_access_pct: 0, benefit_m: 0 })),
+      stations: stations.map((station) => ({
+        ...station,
+        modes: Array.from(modes.get(station.id) || []),
+        base: true,
+        scheme: true,
+        bypassed: Boolean(station.bypassed),
+      })),
+      corridors: services.map((service) => ({
+        id: service.id, service: service.name, mode: service.mode, path: service.stops || [],
+        in_base: service.in_base !== false, in_scheme: service.in_scheme !== false,
+        policy_target: Boolean(service.policy_target),
+      })),
+    };
+  }
+
+  function svgToLonLat(point) {
+    const projection = state.map.projection;
+    if (!projection) return null;
+    const x = (point.x - projection.offsetX) / projection.scale;
+    const mercatorY = projection.mercMax - (point.y - projection.offsetY) / projection.scale;
+    const lat = (2 * Math.atan(Math.exp(mercatorY)) - Math.PI / 2) * (180 / Math.PI);
+    return { lon: projection.minLon + x, lat };
+  }
+
+  function openStudio(kind) {
+    const studio = state.studio;
+    const base = state.scenario ? deepCopy(state.scenario) : blankScenario();
+    if (kind === 'clone' && state.slug) {
+      base.name = `${base.name} (option 2)`;
+      base.slug = uniqueSlug(`${state.slug}-option-2`);
+    } else {
+      base.name = 'New scenario';
+      base.slug = uniqueSlug('new-scenario');
+    }
+    studio.open = true;
+    studio.mode = kind === 'clone' ? 'clone' : 'new';
+    studio.baseSlug = kind === 'clone' ? state.slug : null;
+    studio.working = base;
+    studio.preset = null;
+    studio.message = null;
+    studio.error = null;
+    studio.busy = false;
+    studio.authoring = defaultStudio().authoring;
+    state.view = 'studio';
+    if (location.hash !== '#studio') history.pushState(null, '', '#studio');
+    renderAll();
+  }
+
+  function applyPreset(key) {
+    const studio = state.studio;
+    if (!studio.working) return;
+    let working = studio.working;
+    const assumptions = working.assumptions || (working.assumptions = {});
+    if (key === 'blank') {
+      working = blankScenario();
+    } else if (key === 'rail' || key === 'express') {
+      const stopIds = (working.stations || []).map((station) => station.id);
+      let chosen = key === 'express'
+        ? stopIds.filter((_, index) => index % 2 === 0 || index === stopIds.length - 1)
+        : stopIds;
+      chosen = [...new Set(chosen)];
+      if (chosen.length >= 2) {
+        working.services = working.services || [];
+        working.services.push({
+          id: uniqueId(`${key}-corridor`, working.services.map((service) => service.id)),
+          name: key === 'rail' ? 'New rail corridor' : 'Express bus (limited stop)',
+          mode: key === 'rail' ? 'rail' : 'bus',
+          stops: chosen,
+          headway_min: key === 'rail' ? 10 : 8,
+          speed_kmh: key === 'rail' ? 45 : 28,
+          fare: key === 'rail' ? 2.8 : 1.75,
+          capacity: key === 'rail' ? 900 : 90,
+          in_base: false, in_scheme: true, policy_target: true,
+        });
+      } else {
+        studio.error = 'Add at least two stops before applying a corridor preset.';
+      }
+    } else if (key === 'congestion') {
+      (working.zones || []).forEach((zone) => { zone.car_surcharge_gbp = 5; });
+    } else if (key === 'fare') {
+      (working.services || []).filter((service) => service.policy_target).forEach((service) => {
+        service.fare = Math.round((toNum(service.fare) ?? 1.75) * 0.8 * 100) / 100;
+      });
+      ensurePath(working, 'assumptions.values').max_fare_cap = 6;
+    } else if (key === 'growth') {
+      ensurePath(working, 'assumptions.appraisal').land_use_growth = { population_pct: 12, employment_pct: 15 };
+    }
+    studio.working = working;
+    studio.preset = key;
+    if (!studio.error) {
+      studio.message = `Preset applied: ${PRESETS.find((preset) => preset.key === key)?.label || key}.`;
+    }
+    renderAll();
+  }
+
+  function fieldRow(label, field, value, options = {}) {
+    const id = `studio-${field.replace(/[^a-z0-9]/gi, '-')}`;
+    const type = options.type || 'text';
+    const step = options.step ? ` step="${options.step}"` : '';
+    const min = options.min !== undefined ? ` min="${options.min}"` : '';
+    const placeholder = options.placeholder ? ` placeholder="${escAttr(options.placeholder)}"` : '';
+    return `<label class="field" for="${id}">
+      <span class="field-label">${esc(label)}</span>
+      <input id="${id}" type="${type}" value="${escAttr(value ?? '')}" data-studio-field="${escAttr(field)}"${step}${min}${placeholder}>
+    </label>`;
+  }
+
+  function studioFormMarkup(working) {
+    const appraisal = ensurePath(working, 'assumptions.appraisal');
+    const discount = ensurePath(working, 'assumptions.discount');
+    const policy = (working.services || []).filter((service) => service.policy_target);
+    const headway = policy.length ? policy[0].headway_min : '';
+    const fare = policy.length ? policy[0].fare : '';
+    const zoneRows = (working.zones || []).map((zone) => `<tr>
+      <th scope="row">${esc(zone.name || zone.id)}</th>
+      <td class="num">${esc(zone.borough || '–')}</td>
+      ${['o_growth_pct', 'd_growth_pct', 'car_surcharge_gbp'].map((field) => `<td class="num"><input class="cell-input" type="number" step="1" value="${escAttr(zone[field] ?? 0)}" data-zone-id="${escAttr(zone.id)}" data-zone-field="${field}" aria-label="${escAttr(`${zone.name || zone.id}: ${field}`)}"></td>`).join('')}
+    </tr>`).join('');
+    return `<div class="stack">
+      <section class="card" aria-labelledby="studio-scheme-title">
+        <div class="card-head"><div><p class="eyebrow">Scheme</p><h3 id="studio-scheme-title">Identity and costs</h3></div></div>
+        <div class="studio-grid">
+          ${fieldRow('Scheme name', 'name', working.name)}
+          ${fieldRow('Slug', 'slug', working.slug, { placeholder: 'lowercase-hyphenated' })}
+          ${fieldRow('Capex (£m)', 'capex_m', appraisal.capex_m, { type: 'number', step: '1', min: 0 })}
+          ${fieldRow('Opex (£m/yr)', 'opex_m_per_year', appraisal.opex_m_per_year, { type: 'number', step: '0.5', min: 0 })}
+          ${fieldRow('Optimism bias (%)', 'optimism_bias_pct', appraisal.optimism_bias_pct, { type: 'number', step: '1', min: 0 })}
+          ${fieldRow('Construction years', 'construction_years', appraisal.construction_years, { type: 'number', step: '1', min: 1 })}
+          ${fieldRow('Appraisal horizon (years)', 'horizon_years', discount.horizon_years ?? 60, { type: 'number', step: '1', min: 1 })}
+          ${fieldRow('Policy-target headway (min)', 'policy_headway', headway, { type: 'number', step: '0.5', min: 1 })}
+          ${fieldRow('Policy-target fare (£)', 'policy_fare', fare, { type: 'number', step: '0.1', min: 0 })}
+          <div class="field field--wide">
+            <label class="field" for="studio-description"><span class="field-label">Description</span>
+              <textarea id="studio-description" rows="3" data-studio-field="description">${esc(working.description || '')}</textarea>
+            </label>
+          </div>
+        </div>
+        <p class="studio-note">Headway and fare apply to every service flagged as a policy target (the scheme services).</p>
+      </section>
+      <section class="card" aria-labelledby="studio-zonal-title">
+        <div class="card-head"><div><p class="eyebrow">Zonal shocks</p><h3 id="studio-zonal-title">O<sub>i</sub>/D<sub>j</sub> growth and car surcharges</h3><p class="card-sub">Two-way with the map: click a zone in Zonal shock mode to write the same values.</p></div></div>
+        ${zoneRows ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Zonal shock table">
+          <table class="data-table studio-zones">
+            <caption>Origin growth (%), destination growth (%) and car cost surcharge (£) by zone.</caption>
+            <thead><tr><th scope="col">Zone</th><th scope="col" class="num">Borough</th><th scope="col" class="num">O<sub>i</sub> growth %</th><th scope="col" class="num">D<sub>j</sub> growth %</th><th scope="col" class="num">Car surcharge £</th></tr></thead>
+            <tbody>${zoneRows}</tbody>
+          </table>
+        </div>` : stateBlock('empty', 'No zones', 'This scenario has no zones yet; place a stop on the map to create one.')}
+      </section>
+    </div>`;
+  }
+
+  function rawDrawerMarkup(working) {
+    return `<details class="studio-json"${state.studio.rawOpen ? ' open' : ''}>
+      <summary>Raw JSON drawer</summary>
+      <textarea id="studio-json" class="studio-json-text" spellcheck="false" aria-label="Scenario JSON">${esc(JSON.stringify(working, null, 2))}</textarea>
+      <div class="studio-actions">
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="apply-json">Apply JSON</button>
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="import-json">Import JSON</button>
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="download-json">Download JSON</button>
+        <input type="file" id="studio-import" accept=".json,application/json" hidden>
+      </div>
+      <p class="studio-json-status" id="studio-json-status" role="status"></p>
+    </details>`;
+  }
+
+  function fmtPp(value) {
+    const number = toNum(value);
+    return number === null ? '–' : `${number > 0 ? '+' : ''}${fmtNum(number, 2)} pp`;
+  }
+
+  function comparisonMarkup() {
+    const options = state.scenarios.filter((item) => item.kpis);
+    const selected = state.studio.compare.filter((slug) => options.some((item) => item.slug === slug));
+    const chosen = selected.map((slug) => options.find((item) => item.slug === slug));
+    const rows = [
+      ['BCR', (k) => (toNum(k.bcr) === null ? '–' : fmtNum(k.bcr, 2))],
+      ['NPV', (k) => fmtMoney(k.npv_m)],
+      ['Monte Carlo P5', (k) => fmtNum(k.p5, 2)],
+      ['Monte Carlo P50', (k) => fmtNum(k.p50, 2)],
+      ['Monte Carlo P95', (k) => fmtNum(k.p95, 2)],
+      ['Probability BCR > 1', (k) => (toNum(k.prob_bcr_gt_1) === null ? '–' : fmtPct(asPercent(k.prob_bcr_gt_1), 0))],
+      ['VfM rating', (k) => k.vfm_rating || '–'],
+      ['Mode shift: car', (k) => fmtPp(k.mode_shift_pp?.car)],
+      ['Mode shift: bus', (k) => fmtPp(k.mode_shift_pp?.bus)],
+      ['Mode shift: rail', (k) => fmtPp(k.mode_shift_pp?.rail)],
+      ['SDI severance flags', (k) => `${fmtNum(k.severance_flags ?? 0, 0)} zones${k.severance_major ? ` · ${fmtNum(k.severance_major, 0)} major` : ''}`],
+    ];
+    return `<section class="card" aria-labelledby="compare-title">
+      <div class="card-head"><div><p class="eyebrow">Sifting</p><h2 id="compare-title">Option comparison</h2><p class="card-sub">Select two or three scenarios to compare their appraisal outcomes side by side.</p></div></div>
+      <div class="compare-picker" role="group" aria-label="Scenarios to compare">
+        ${options.length ? options.map((item) => `<label class="compare-option"><input type="checkbox" data-compare-slug="${escAttr(item.slug)}"${selected.includes(item.slug) ? ' checked' : ''}> <span>${esc(item.name)}</span></label>`).join('') : '<p class="studio-note">Run an appraisal to populate the comparison.</p>'}
+      </div>
+      ${chosen.length >= 2 ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Option comparison table">
+        <table class="data-table compare-table">
+          <caption>Option sifting comparison across ${chosen.length} scenarios.</caption>
+          <thead><tr><th scope="col">Metric</th>${chosen.map((item) => `<th scope="col" class="num">${esc(item.name)}</th>`).join('')}</tr></thead>
+          <tbody>${rows.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th>${chosen.map((item) => `<td class="num">${esc(value(item.kpis || {}))}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>
+      </div>` : `<p class="studio-note">${chosen.length === 1 ? 'Select one more scenario to compare.' : 'No options selected yet.'}</p>`}
+    </section>`;
+  }
+
+  function renderStudio() {
+    const element = $('#panel-studio');
+    if (!element) return;
+    const studio = state.studio;
+    if (!studio.working) {
+      const notice = studio.message
+        ? `<p class="studio-status is-ok" role="status">${esc(studio.message)}</p>`
+        : '';
+      element.innerHTML = `<div class="stack">
+        <section class="card studio-intro" aria-labelledby="studio-intro-title">
+          <p class="eyebrow">Author</p>
+          <h2 id="studio-intro-title">Scenario Studio</h2>
+          <p class="card-sub">Create a hypothetical scheme, edit its network on the map, run the full appraisal and compare options side by side.</p>
+          ${notice}
+          <div class="studio-actions">
+            <button class="btn btn-primary" type="button" data-studio-action="new">+ New Scenario</button>
+            <button class="btn btn-secondary" type="button" data-studio-action="clone">Clone current option</button>
+            <button class="btn btn-secondary" type="button" data-studio-action="close">Back to appraisal</button>
+          </div>
+        </section>
+        ${comparisonMarkup()}
+      </div>`;
+      return;
+    }
+    const working = studio.working;
+    const status = studio.error
+      ? `<p class="studio-status is-error" role="alert">${esc(studio.error)}</p>`
+      : studio.message
+        ? `<p class="studio-status is-ok" role="status">${esc(studio.message)}</p>`
+        : '';
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="studio-title">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">Author · ${esc(studio.mode === 'clone' ? 'option variant' : studio.mode === 'edit' ? 'editing saved scenario' : 'new scenario')}</p>
+            <h2 id="studio-title">Scenario Studio</h2>
+            <p class="card-sub">Name the scheme, tune its appraisal inputs, then edit stops, corridors and zonal shocks on the Map tab.</p>
+          </div>
+          <div class="studio-head-actions">
+            <button class="btn btn-secondary btn-small" type="button" data-studio-action="close">Back to appraisal</button>
+            <button class="btn btn-secondary btn-small" type="button" data-studio-action="discard">Discard</button>
+          </div>
+        </div>
+        ${status}
+        <div class="preset-grid" role="group" aria-label="Archetype presets">
+          ${PRESETS.map((preset) => `<button type="button" class="preset-btn${studio.preset === preset.key ? ' is-active' : ''}" data-preset="${preset.key}" title="${escAttr(preset.hint)}">${esc(preset.label)}</button>`).join('')}
+        </div>
+        <div class="studio-actions studio-actions--primary">
+          <button class="btn btn-primary" type="button" data-studio-action="save-run"${studio.busy ? ' disabled' : ''}>${studio.busy ? 'Running appraisal…' : 'Save & Run Appraisal'}</button>
+          ${studio.mode === 'clone' ? '<button class="btn btn-secondary" type="button" data-studio-action="clone-save">Clone Option</button>' : ''}
+          <span class="studio-note">Runs the full model, 1,000 Monte Carlo draws and writes 20 export files to outputs/${esc(working.slug || 'slug')}/.</span>
+        </div>
+      </section>
+      <div id="studio-form">${studioFormMarkup(working)}</div>
+      <section class="card" aria-labelledby="studio-json-title">
+        <div class="card-head"><div><p class="eyebrow">Data</p><h3 id="studio-json-title">Raw JSON</h3><p class="card-sub">Edit the document directly; valid JSON updates the form, and form edits update this drawer.</p></div></div>
+        ${rawDrawerMarkup(working)}
+      </section>
+      ${comparisonMarkup()}
+    </div>`;
+  }
+
+  function refreshStudioForm() {
+    const host = $('#studio-form');
+    if (host && state.studio.working) host.innerHTML = studioFormMarkup(state.studio.working);
+  }
+
+  function syncRawDrawer() {
+    const textarea = $('#studio-json');
+    if (textarea && document.activeElement !== textarea) {
+      textarea.value = JSON.stringify(state.studio.working, null, 2);
+    }
+  }
+
+  function renderAuthoringBar() {
+    if (!authoringActive()) {
+      return `<div class="authoring-bar authoring-bar--idle">
+        <p class="authoring-title">Authoring mode</p>
+        <p class="studio-note">Open the Scenario Studio to place stops, connect corridors, bypass stops and assign zonal shocks on this map.</p>
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="new">+ New Scenario</button>
+      </div>`;
+    }
+    const authoring = state.studio.authoring;
+    const modes = [['pan', 'Pan'], ['station', 'Add station'], ['link', 'Connect corridor'], ['bypass', 'Toggle bypass'], ['shock', 'Zonal shock']];
+    return `<div class="authoring-bar">
+      <div class="authoring-head">
+        <p class="authoring-title">Authoring mode</p>
+        <div class="segmented" role="group" aria-label="Authoring tools">
+          ${modes.map(([key, label]) => `<button type="button" class="seg-btn" data-authoring-mode="${key}" aria-pressed="${authoring.mode === key}">${esc(label)}</button>`).join('')}
+        </div>
+      </div>
+      ${authoringContext()}
+    </div>`;
+  }
+
+  function authoringContext() {
+    const authoring = state.studio.authoring;
+    if (authoring.mode === 'station') {
+      const selected = authoring.selectedStation
+        ? (state.studio.working.stations || []).find((station) => String(station.id) === String(authoring.selectedStation))
+        : null;
+      const suggestion = authoring.suggestion
+        ? `<p class="authoring-hint">Suggested: <strong>${esc(authoring.suggestion.naptan?.name || 'no NaPTAN stop')}</strong> · ${esc(authoring.suggestion.msoa?.name || 'no MSOA')} · ${esc(authoring.suggestion.lsoa?.name || 'no LSOA')}</p>`
+        : '';
+      return `<div class="authoring-context">
+        <p class="authoring-hint">Click the map to place a stop. Click an existing stop to edit its name and interchange status.</p>
+        ${suggestion}
+        <div class="studio-actions">
+          <button class="btn btn-secondary btn-small" type="button" data-studio-action="add-centre-stop">Add stop at map centre</button>
+        </div>
+        ${selected ? `<div class="authoring-station-edit">
+          <label class="field"><span class="field-label">Stop name</span><input type="text" value="${escAttr(selected.name)}" data-station-id="${escAttr(selected.id)}" data-station-field="name"></label>
+          <label class="toggle"><input type="checkbox" data-station-id="${escAttr(selected.id)}" data-station-field="interchange"${selected.interchange ? ' checked' : ''}> Interchange</label>
+        </div>` : ''}
+      </div>`;
+    }
+    if (authoring.mode === 'link') {
+      const stops = authoring.link.stops.map((id) => state.studio.working.stations.find((station) => station.id === id)?.name || id);
+      return `<div class="authoring-context">
+        <p class="authoring-hint">Click stops in order to build the route. Pending: ${stops.length ? stops.map((name) => `<span class="authoring-chip">${esc(name)}</span>`).join(' ') : '<em>none</em>'}</p>
+        <div class="authoring-fields">
+          <label class="field"><span class="field-label">Mode</span><select data-link-field="mode">${['rail', 'bus', 'car'].map((mode) => `<option value="${mode}"${authoring.link.mode === mode ? ' selected' : ''}>${titleCase(mode)}</option>`).join('')}</select></label>
+          <label class="field"><span class="field-label">Speed (km/h)</span><input type="number" min="1" step="1" value="${escAttr(authoring.link.speed_kmh)}" data-link-field="speed_kmh"></label>
+          <label class="field"><span class="field-label">Headway (min)</span><input type="number" min="1" step="0.5" value="${escAttr(authoring.link.headway_min)}" data-link-field="headway_min"></label>
+          <label class="field"><span class="field-label">Fare (£)</span><input type="number" min="0" step="0.1" value="${escAttr(authoring.link.fare)}" data-link-field="fare"></label>
+          <label class="field"><span class="field-label">Interchange penalty (min)</span><input type="number" min="0" step="0.5" value="${escAttr(authoring.link.interchange_penalty_min)}" data-link-field="interchange_penalty_min"></label>
+        </div>
+        <div class="studio-actions">
+          <button class="btn btn-primary btn-small" type="button" data-studio-action="create-link"${authoring.link.stops.length < 2 ? ' disabled' : ''}>Create link</button>
+          <button class="btn btn-secondary btn-small" type="button" data-studio-action="clear-link">Clear stops</button>
+        </div>
+      </div>`;
+    }
+    if (authoring.mode === 'bypass') {
+      return '<div class="authoring-context"><p class="authoring-hint">Click a corridor stop to mark it skipped in the scheme case. Bypassed stops feed the severance and equity audit.</p></div>';
+    }
+    if (authoring.mode === 'shock') {
+      return `<div class="authoring-context">
+        <p class="authoring-hint">Click a zone bubble to assign the shock. The Studio table updates with the same value.</p>
+        <div class="authoring-fields">
+          <label class="field"><span class="field-label">Shock type</span><select data-shock-field="kind">
+            <option value="car_surcharge_gbp"${authoring.shock.kind === 'car_surcharge_gbp' ? ' selected' : ''}>Car cost surcharge (£)</option>
+            <option value="o_growth_pct"${authoring.shock.kind === 'o_growth_pct' ? ' selected' : ''}>O<sub>i</sub> land-use growth (%)</option>
+            <option value="d_growth_pct"${authoring.shock.kind === 'd_growth_pct' ? ' selected' : ''}>D<sub>j</sub> land-use growth (%)</option>
+          </select></label>
+          <label class="field"><span class="field-label">Value</span><input type="number" step="1" value="${escAttr(authoring.shock.value)}" data-shock-field="value"></label>
+        </div>
+      </div>`;
+    }
+    return '<div class="authoring-context"><p class="authoring-hint">Pan and zoom as usual. Pick a tool above to author the working scenario.</p></div>';
+  }
+
+  function toggleLinkStop(stationId) {
+    const stops = state.studio.authoring.link.stops;
+    const index = stops.indexOf(stationId);
+    if (index >= 0) stops.splice(index, 1);
+    else stops.push(stationId);
+    renderAll();
+  }
+
+  function toggleBypass(stationId) {
+    const station = (state.studio.working?.stations || []).find((item) => String(item.id) === String(stationId));
+    if (!station) return;
+    station.bypassed = !station.bypassed;
+    state.studio.message = `${station.name || station.id} is ${station.bypassed ? 'bypassed' : 'served'} in the scheme case.`;
+    renderAll();
+  }
+
+  function applyShock(zoneId) {
+    const authoring = state.studio.authoring;
+    const zone = (state.studio.working?.zones || []).find((item) => String(item.id) === String(zoneId));
+    if (!zone) return;
+    const value = toNum(authoring.shock.value) ?? 0;
+    zone[authoring.shock.kind] = value;
+    state.studio.message = `${humanise(authoring.shock.kind)} = ${value} applied to ${zone.name || zone.id}.`;
+    renderAll();
+  }
+
+  function createLinkFromDraft() {
+    const studio = state.studio;
+    const working = studio.working;
+    const link = studio.authoring.link;
+    if (!working || link.stops.length < 2) return;
+    working.services = working.services || [];
+    const id = uniqueId(`${link.mode}-link`, working.services.map((service) => service.id));
+    working.services.push({
+      id, name: `${titleCase(link.mode)} link ${working.services.length + 1}`, mode: link.mode,
+      stops: [...link.stops], headway_min: toNum(link.headway_min) ?? 10,
+      speed_kmh: toNum(link.speed_kmh) ?? 30, fare: toNum(link.fare) ?? 2.8,
+      capacity: link.mode === 'rail' ? 900 : 90, in_base: false, in_scheme: true,
+      policy_target: true, interchange_penalty_min: toNum(link.interchange_penalty_min) ?? 8,
+    });
+    link.stops = [];
+    studio.message = `Added service ${id}.`;
+    renderAll();
+  }
+
+  async function placeStation(lon, lat) {
+    const studio = state.studio;
+    const working = studio.working;
+    if (!working) return;
+    working.zones = working.zones || [];
+    working.stations = working.stations || [];
+    let zone = nearestZone(working.zones, lon, lat);
+    if (!zone || zone.distance_km > 3) {
+      zone = {
+        id: uniqueId('zone', working.zones.map((item) => item.id)),
+        name: `Zone ${working.zones.length + 1}`, lon: Number(lon.toFixed(6)), lat: Number(lat.toFixed(6)),
+        population: 40000, employment: 15000, car_ownership: 0.35, imd_decile: 5, borough: '',
+      };
+      working.zones.push(zone);
+    }
+    const station = {
+      id: uniqueId('stop', working.stations.map((item) => item.id)),
+      name: 'New stop', lon: Number(lon.toFixed(6)), lat: Number(lat.toFixed(6)), zone: zone.id,
+    };
+    working.stations.push(station);
+    studio.authoring.selectedStation = station.id;
+    studio.authoring.suggestion = null;
+    studio.message = 'Stop placed. Looking up the nearest cached stop name and zone…';
+    renderAll();
+    try {
+      const data = await getJSON(`/api/suggest?lon=${encodeURIComponent(lon)}&lat=${encodeURIComponent(lat)}`);
+      if (station.name === 'New stop' && data.naptan?.name) station.name = data.naptan.name;
+      const zoneRecord = working.zones.find((item) => item.id === zone.id);
+      if (zoneRecord && data.msoa && /^Zone \d+$/.test(zoneRecord.name)) {
+        zoneRecord.name = data.msoa.name;
+        zoneRecord.borough = data.msoa.name;
+      }
+      studio.authoring.suggestion = { naptan: data.naptan, msoa: data.msoa, lsoa: data.lsoa };
+      studio.message = `Placed ${station.name} in ${zoneRecord?.name || zone.id}.`;
+    } catch (error) {
+      studio.message = `Stop placed. Suggestion unavailable: ${error.message}`;
+    }
+    const editing = document.activeElement instanceof HTMLElement
+      && document.activeElement.closest('.authoring-station-edit');
+    if (!editing) renderAll();
+  }
+
+  function handleStudioField(target) {
+    const working = state.studio.working;
+    if (!working) return;
+    const field = target.dataset.studioField;
+    const numeric = (value) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? number : 0;
+    };
+    const appraisal = ensurePath(working, 'assumptions.appraisal');
+    const discount = ensurePath(working, 'assumptions.discount');
+    if (field === 'name') working.name = target.value;
+    else if (field === 'slug') working.slug = slugify(target.value);
+    else if (field === 'description') working.description = target.value;
+    else if (field === 'capex_m') appraisal.capex_m = Math.max(0, numeric(target.value));
+    else if (field === 'opex_m_per_year') appraisal.opex_m_per_year = Math.max(0, numeric(target.value));
+    else if (field === 'optimism_bias_pct') appraisal.optimism_bias_pct = Math.max(0, numeric(target.value));
+    else if (field === 'construction_years') appraisal.construction_years = Math.max(1, Math.round(numeric(target.value)));
+    else if (field === 'horizon_years') discount.horizon_years = Math.max(1, Math.round(numeric(target.value)));
+    else if (field === 'policy_headway') {
+      (working.services || []).filter((service) => service.policy_target)
+        .forEach((service) => { service.headway_min = Math.max(1, numeric(target.value)); });
+    } else if (field === 'policy_fare') {
+      (working.services || []).filter((service) => service.policy_target)
+        .forEach((service) => { service.fare = Math.max(0, numeric(target.value)); });
+    }
+    syncRawDrawer();
+  }
+
+  function handleZoneField(target) {
+    const zone = (state.studio.working?.zones || []).find((item) => String(item.id) === target.dataset.zoneId);
+    if (!zone) return;
+    const value = Number(target.value);
+    if (!Number.isFinite(value)) return;
+    zone[target.dataset.zoneField] = value;
+    syncRawDrawer();
+  }
+
+  function handleStationField(target) {
+    const station = (state.studio.working?.stations || []).find((item) => String(item.id) === target.dataset.stationId);
+    if (!station) return;
+    if (target.dataset.stationField === 'interchange') station.interchange = target.checked;
+    else station.name = target.value;
+    syncRawDrawer();
+  }
+
+  function handleLinkField(target) {
+    const key = target.dataset.linkField;
+    const link = state.studio.authoring.link;
+    link[key] = key === 'mode' ? target.value : Number(target.value);
+    if (key === 'mode') renderAll();
+  }
+
+  function handleShockField(target) {
+    const key = target.dataset.shockField;
+    const shock = state.studio.authoring.shock;
+    shock[key] = key === 'kind' ? target.value : Number(target.value);
+  }
+
+  function handleRawInput(text) {
+    const status = $('#studio-json-status');
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON must be an object');
+      ['zones', 'stations', 'services'].forEach((key) => {
+        if (key in parsed && !Array.isArray(parsed[key])) throw new Error(`${key} must be an array`);
+      });
+      if ('assumptions' in parsed && (parsed.assumptions === null || typeof parsed.assumptions !== 'object' || Array.isArray(parsed.assumptions))) {
+        throw new Error('assumptions must be an object');
+      }
+      state.studio.working = parsed;
+      if (status) {
+        status.textContent = 'Applied to the form.';
+        status.className = 'studio-json-status is-ok';
+      }
+      clearTimeout(state.studio.jsonTimer);
+      state.studio.jsonTimer = setTimeout(() => refreshStudioForm(), 450);
+    } catch (error) {
+      if (status) {
+        status.textContent = `Not applied: ${error.message}`;
+        status.className = 'studio-json-status is-error';
+      }
+    }
+  }
+
+  function applyRawJson() {
+    const textarea = $('#studio-json');
+    if (textarea) handleRawInput(textarea.value);
+  }
+
+  function downloadJson() {
+    const working = state.studio.working;
+    if (!working) return;
+    const blob = new Blob([JSON.stringify(working, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${working.slug || 'scenario'}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  async function importJsonFile(file) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const textarea = $('#studio-json');
+      if (textarea) textarea.value = text;
+      handleRawInput(text);
+    } catch (error) {
+      state.studio.error = `Import failed: ${error.message}`;
+      renderAll();
+    }
+  }
+
+  function toggleCompare(target) {
+    const slug = target.dataset.compareSlug;
+    let selected = state.studio.compare.filter((item) => item !== slug);
+    if (target.checked) {
+      if (selected.length >= 3) {
+        target.checked = false;
+        state.studio.message = 'Compare at most three options at a time.';
+      } else {
+        selected.push(slug);
+      }
+    }
+    state.studio.compare = selected;
+    renderAll();
+  }
+
+  async function refreshScenarios() {
+    try {
+      const data = await getJSON('/api/scenarios');
+      state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
+      renderHeader();
+    } catch {
+      /* keep the previous list when refresh fails */
+    }
+  }
+
+  async function saveAndRun() {
+    const studio = state.studio;
+    const working = studio.working;
+    if (!working || studio.busy) return;
+    studio.busy = true;
+    studio.error = null;
+    studio.message = 'Running the model, 1,000-draw Monte Carlo and 20 report exports…';
+    renderStudio();
+    const payload = deepCopy(working);
+    if (studio.mode === 'edit' && studio.baseSlug === working.slug) payload.overwrite = true;
+    try {
+      const response = await fetch('/api/scenarios', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        studio.error = Array.isArray(data.errors) && data.errors.length
+          ? `Could not save: ${data.errors.join('; ')}`
+          : (data.error || `The server responded with status ${response.status}.`);
+        return;
+      }
+      studio.mode = 'edit';
+      studio.baseSlug = working.slug;
+      studio.message = `Saved and appraised ${working.slug}. Exports are in outputs/${working.slug}/.`;
+      await refreshScenarios();
+      activateTab('overview');
+      await loadScenario(working.slug);
+    } catch (error) {
+      studio.error = error?.message || 'The appraisal could not be saved.';
+    } finally {
+      studio.busy = false;
+      renderAll();
+    }
+  }
+
+  async function cloneOption() {
+    const studio = state.studio;
+    const working = studio.working;
+    const source = studio.baseSlug || state.slug;
+    if (!working || !source || studio.busy) return;
+    studio.busy = true;
+    studio.error = null;
+    studio.message = `Cloning ${source}…`;
+    renderStudio();
+    try {
+      const response = await fetch(`/api/scenarios/${encodeURIComponent(source)}/clone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ slug: working.slug, name: working.name }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        studio.error = Array.isArray(data.errors) && data.errors.length
+          ? data.errors.join('; ')
+          : (data.error || `The server responded with status ${response.status}.`);
+        return;
+      }
+      studio.working = data.scenario;
+      studio.baseSlug = data.slug;
+      studio.mode = 'edit';
+      studio.message = `Cloned ${source} as ${data.slug}. Edit it and run the appraisal when ready.`;
+      await refreshScenarios();
+      await loadScenario(data.slug);
+    } catch (error) {
+      studio.error = error?.message || 'The option could not be cloned.';
+    } finally {
+      studio.busy = false;
+      renderAll();
+    }
+  }
+
+  function handleStudioAction(action) {
+    if (action === 'new') openStudio('new');
+    else if (action === 'clone') openStudio('clone');
+    else if (action === 'close') closeStudio();
+    else if (action === 'discard') {
+      state.studio = defaultStudio();
+      renderAll();
+    } else if (action === 'save-run') saveAndRun();
+    else if (action === 'clone-save') cloneOption();
+    else if (action === 'apply-json') applyRawJson();
+    else if (action === 'import-json') $('#studio-import')?.click();
+    else if (action === 'download-json') downloadJson();
+    else if (action === 'create-link') createLinkFromDraft();
+    else if (action === 'add-centre-stop') {
+      const projection = state.map.projection;
+      if (projection) {
+        const centre = svgToLonLat({ x: (500 - state.map.x) / state.map.k, y: (300 - state.map.y) / state.map.k });
+        if (centre) placeStation(centre.lon, centre.lat);
+      }
+    }
+    else if (action === 'clear-link') {
+      state.studio.authoring.link.stops = [];
+      renderAll();
+    }
+  }
+
+  function bindStudioEvents() {
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || state.view !== 'studio') return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('input, textarea, select')) return;
+      closeStudio();
+    });
+    document.addEventListener('toggle', (event) => {
+      const details = event.target;
+      if (details instanceof HTMLElement && details.matches('.studio-json')) {
+        state.studio.rawOpen = details.open;
+      }
+    }, true);
+    document.addEventListener('input', (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.matches('[data-studio-field]')) handleStudioField(target);
+      else if (target.matches('[data-zone-field]')) handleZoneField(target);
+      else if (target.matches('[data-link-field]')) handleLinkField(target);
+      else if (target.matches('[data-shock-field]')) handleShockField(target);
+      else if (target.id === 'studio-json') handleRawInput(target.value);
+      else if (target.matches('[data-station-field]') && target.dataset.stationField !== 'interchange') handleStationField(target);
+    });
+    document.addEventListener('change', (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.matches('[data-compare-slug]')) toggleCompare(target);
+      else if (target.matches('[data-station-field]')) handleStationField(target);
+      else if (target.matches('[data-link-field]')) handleLinkField(target);
+      else if (target.matches('[data-shock-field]')) handleShockField(target);
+      else if (target.id === 'studio-import') importJsonFile(target.files?.[0]);
+    });
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+      const action = target.closest('[data-studio-action]');
+      if (action) {
+        event.preventDefault();
+        handleStudioAction(action.dataset.studioAction);
+        return;
+      }
+      const preset = target.closest('[data-preset]');
+      if (preset) {
+        applyPreset(preset.dataset.preset);
+        return;
+      }
+      const mode = target.closest('[data-authoring-mode]');
+      if (mode) {
+        state.studio.authoring.mode = mode.dataset.authoringMode;
+        renderAll();
+      }
+    });
+  }
+
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})();

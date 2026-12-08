@@ -1,0 +1,163 @@
+{
+  "generated": "2026-12-08T16:22:02+00:00",
+  "datasets": {
+    "boroughs": {
+      "name": "boroughs",
+      "kind": "boundaries",
+      "format": "geojson",
+      "path": "data\\cache\\boroughs.geojson",
+      "source": "ONS LAD boundaries via housequest-data GeoJSON",
+      "status": "online",
+      "error": null,
+      "records": 33,
+      "bytes": 1347067,
+      "sha256": "a529182c60b12bbf6acf0d42e3aa2090db5ba9129c9bdb223909827d5b83ab70",
+      "fetched_at": "2026-12-08T13:41:21+00:00"
+    },
+    "imd": {
+      "name": "imd",
+      "kind": "attributes",
+      "format": "csv",
+      "path": "data\\cache\\imd_2019.csv",
+      "source": "English Indices of Deprivation 2019 (ONS lookup)",
+      "status": "online",
+      "error": null,
+      "records": 32844,
+      "bytes": 1006698,
+      "sha256": "56f4ba58935e685393cb6dd765b4674535cde5a66d4b992097bbf14e4fca4bf9",
+      "fetched_at": "2026-12-08T13:42:42+00:00"
+    },
+    "naptan": {
+      "name": "naptan",
+      "kind": "stops",
+      "format": "csv",
+      "path": "data\\cache\\naptan_london.csv",
+      "source": "DfT NaPTAN access nodes API",
+      "status": "online",
+      "error": null,
+      "records": 30056,
+      "bytes": 1682703,
+      "sha256": "458ee5a054d8a16c9f5e8ca22398bb0d434e359117ff3cc55af374372a002209",
+      "fetched_at": "2026-12-08T13:39:57+00:00"
+    },
+    "msoa": {
+      "name": "msoa",
+      "kind": "boundaries",
+      "format": "geojson",
+      "path": "data\\cache\\msoa_london.geojson",
+      "source": "ONS Open Geography MSOA 2021 (ArcGIS)",
+      "status": "online",
+      "error": null,
+      "records": 1253,
+      "bytes": 440587,
+      "sha256": "066bdd5ba7a4e35bfc8b1c7a3020a6b0afc4e5b291d303fb357066a147ff52ce",
+      "fetched_at": "2026-12-08T13:39:58+00:00"
+    },
+    "lsoa": {
+      "name": "lsoa",
+      "kind": "boundaries",
+      "format": "geojson",
+      "path": "data\\cache\\lsoa_london.geojson",
+      "source": "ONS Open Geography LSOA 2021 (ArcGIS)",
+      "status": "online",
+      "error": null,
+      "records": 6043,
+      "bytes": 1681074,
+      "sha256": "4e946c07b33a77d47df768e1275d8cca7c170fb421e41c86ed07ac0f10fa716d",
+      "fetched_at": "2026-12-08T13:42:47+00:00"
+    },
+    "opportunity_areas": {
+      "name": "opportunity_areas",
+      "kind": "boundaries",
+      "format": "geojson",
+      "path": "data\\cache\\opportunity_areas.geojson",
+      "source": "London Datastore - London Plan Opportunity Areas",
+      "status": "online",
+      "error": null,
+      "records": 250,
+      "bytes": 239720,
+      "sha256": "426e37d2865e51ff681bbab350cab0306f22aba25eefb137132fae91a0b1598b",
+      "fetched_at": "2026-12-08T13:42:48+00:00"
+    },
+    "osm_walk": {
+      "name": "osm_walk",
+      "kind": "graph",
+      "format": "graphml",
+      "path": "data\\cache\\osm_walk.graphml",
+      "source": "OpenStreetMap via Overpass API (walk)",
+      "status": "fallback",
+      "error": "RuntimeError: OSM walk graph empty",
+      "records": 1708,
+      "bytes": 343028,
+      "sha256": "9dee144d2c486faea53b471f2f92d0a92a8130ae148b0c4334b54d89eca5d606",
+      "fetched_at": "2026-12-08T14:26:37+00:00"
+    },
+    "osm_drive": {
+      "name": "osm_drive",
+      "kind": "graph",
+      "format": "graphml",
+      "path": "data\\cache\\osm_drive.graphml",
+      "source": "OpenStreetMap via Overpass API (drive)",
+      "status": "fallback",
+      "error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+      "records": 492,
+      "bytes": 101153,
+      "sha256": "ce5242f7670050de8af1d47c97dd9b407df9a0c866edf3c89307a471c824385b",
+      "fetched_at": "2026-12-08T14:26:39+00:00"
+    },
+    "osm_rail": {
+      "name": "osm_rail",
+      "kind": "graph",
+      "format": "graphml",
+      "path": "data\\cache\\osm_rail.graphml",
+      "source": "OpenStreetMap via Overpass API (rail)",
+      "status": "fallback",
+      "error": "JSONDecodeError: Expecting value: line 1 column 1 (char 0)",
+      "records": 30,
+      "bytes": 7923,
+      "sha256": "4cb3f254ef25e88bf3dd2b94c14caaf6c47d184788987b1304d72771c68cc8f0",
+      "fetched_at": "2026-12-08T14:26:41+00:00"
+    },
+    "census": {
+      "name": "census",
+      "kind": "attributes",
+      "format": "csv",
+      "path": "data\\cache\\census_2021.csv",
+      "source": "Census 2021 via Nomis (TS001, TS045, TS066)",
+      "status": "online",
+      "error": null,
+      "records": 33,
+      "bytes": 1530,
+      "sha256": "983bd2d9c8c8dfca555727f7df17186e8888f04252addda4ca3ee7f3e898bea2",
+      "fetched_at": "2026-12-08T14:51:37+00:00"
+    },
+    "tiles": {
+      "name": "tiles",
+      "kind": "tiles",
+      "format": "tiles",
+      "path": "C:\\Users\\Lucas\\Code\\projects\\imperial\\CIVE70120_hackathon\\data\\tiles",
+      "source": "CartoDB Positron / OpenStreetMap",
+      "status": "online",
+      "error": null,
+      "records": 1744,
+      "bytes": 47182595,
+      "sha256": "98a4e073795cbd5760b169447fd950fabbb190139b7ca4052b9659ceb9682e16",
+      "fetched_at": "2026-12-08T16:22:02+00:00",
+      "detail": {
+        "total": 1744,
+        "real": 1744,
+        "fallback": 0,
+        "providers": {
+          "osm": 1744
+        },
+        "by_zoom": {
+          "10": 9,
+          "11": 25,
+          "12": 90,
+          "13": 340,
+          "14": 1280
+        }
+      }
+    }
+  }
+}

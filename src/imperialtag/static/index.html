@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="ImperialTAG is a transport appraisal workspace for London schemes, built at Imperial College London.">
+  <meta name="theme-color" content="#0000CD">
+  <title>ImperialTAG · Transport appraisal</title>
+  <link rel="preload" href="/static/fonts/ImperialSansText-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/ImperialSansDisplay-Semibold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/styles.css?v=1.0.1">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img class="brand-logo" src="/static/assets/IMPERIAL_logo_RGB_Blue_2024.svg" alt="Imperial College London" width="291" height="32">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-name">ImperialTAG</span>
+      </div>
+      <div class="header-actions">
+        <button class="btn btn-secondary" id="studio-home-btn" type="button" data-studio-action="close" hidden>← Back to appraisal</button>
+        <label class="scenario-picker" for="scenario-select">
+          <span class="sr-only">Scenario</span>
+          <select id="scenario-select" disabled>
+            <option>Loading scenarios…</option>
+          </select>
+        </label>
+        <button class="btn btn-secondary" id="new-scenario-btn" type="button">+ New Scenario</button>
+        <button class="btn btn-secondary" id="clone-option-btn" type="button">Clone Option</button>
+        <a class="btn btn-primary" id="export-btn" href="#" aria-disabled="true">Export</a>
+      </div>
+    </div>
+    <div class="loading-bar" id="loading-bar" role="progressbar" aria-label="Updating appraisal" aria-hidden="true" hidden><span></span></div>
+  </header>
+
+  <div class="app-shell">
+    <aside class="control-rail" aria-labelledby="assumptions-title">
+      <div class="rail-card">
+        <h2 class="rail-title" id="assumptions-title">Assumptions</h2>
+        <p class="rail-note">Adjust the levers; the appraisal recalculates automatically.</p>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-headway">Headway factor</label>
+            <output class="slider-value" id="out-headway" for="sl-headway">1.00×</output>
+          </div>
+          <input id="sl-headway" type="range" min="0.5" max="2" step="0.05" value="1" data-override="headway_factor" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>0.5×</span><span>2.0×</span></div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-fare">Fare factor</label>
+            <output class="slider-value" id="out-fare" for="sl-fare">1.00×</output>
+          </div>
+          <input id="sl-fare" type="range" min="0.5" max="2" step="0.05" value="1" data-override="fare_factor" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>0.5×</span><span>2.0×</span></div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-vot">Value of time factor</label>
+            <output class="slider-value" id="out-vot" for="sl-vot">1.00×</output>
+          </div>
+          <input id="sl-vot" type="range" min="0.5" max="2" step="0.05" value="1" data-override="vot_factor" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>0.5×</span><span>2.0×</span></div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-capex">Capex</label>
+            <output class="slider-value" id="out-capex" for="sl-capex">£0m</output>
+          </div>
+          <input id="sl-capex" type="range" min="0" max="3000" step="10" value="0" data-override="capex_m" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>£0m</span><span>£3,000m</span></div>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-head">
+            <label for="sl-land">Land-use growth</label>
+            <output class="slider-value" id="out-land" for="sl-land">0%</output>
+          </div>
+          <input id="sl-land" type="range" min="-20" max="30" step="1" value="0" data-override="land_use_growth_pct" disabled>
+          <div class="slider-scale" aria-hidden="true"><span>−20%</span><span>+30%</span></div>
+        </div>
+
+        <div class="rail-actions">
+          <button class="btn btn-secondary btn-block" id="reset-overrides" type="button" disabled>Reset to scenario defaults</button>
+        </div>
+        <p class="eval-status" id="eval-status" role="status" aria-live="polite"></p>
+      </div>
+    </aside>
+
+    <main class="main-content" id="main-content">
+      <div class="page-heading">
+        <p class="eyebrow" id="scenario-eyebrow">Transport appraisal · London</p>
+        <h1 id="scenario-title">ImperialTAG</h1>
+        <p class="lede" id="scenario-description">Loading the appraisal workspace…</p>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Appraisal views">
+        <button class="tab" id="tab-overview" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview" type="button">Overview</button>
+        <button class="tab" id="tab-map" role="tab" aria-selected="false" aria-controls="panel-map" data-tab="map" tabindex="-1" type="button">Map</button>
+        <button class="tab" id="tab-demand" role="tab" aria-selected="false" aria-controls="panel-demand" data-tab="demand" tabindex="-1" type="button">Demand</button>
+        <button class="tab" id="tab-appraisal" role="tab" aria-selected="false" aria-controls="panel-appraisal" data-tab="appraisal" tabindex="-1" type="button">Appraisal</button>
+        <button class="tab" id="tab-distribution" role="tab" aria-selected="false" aria-controls="panel-distribution" data-tab="distribution" tabindex="-1" type="button">Distribution</button>
+        <button class="tab" id="tab-sensitivity" role="tab" aria-selected="false" aria-controls="panel-sensitivity" data-tab="sensitivity" tabindex="-1" type="button">Sensitivity</button>
+        <button class="tab" id="tab-report" role="tab" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1" type="button">Report</button>
+      </nav>
+
+      <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0"></section>
+      <section class="studio-page" id="panel-studio" aria-label="Scenario Studio" hidden></section>
+      <section class="tab-panel" id="panel-map" role="tabpanel" aria-labelledby="tab-map" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-demand" role="tabpanel" aria-labelledby="tab-demand" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-appraisal" role="tabpanel" aria-labelledby="tab-appraisal" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-distribution" role="tabpanel" aria-labelledby="tab-distribution" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-sensitivity" role="tabpanel" aria-labelledby="tab-sensitivity" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden></section>
+    </main>
+  </div>
+
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <p>ImperialTAG · Transport appraisal · Imperial College London</p>
+      <p id="footer-date"></p>
+    </div>
+  </footer>
+
+  <noscript>
+    <div class="noscript">ImperialTAG needs JavaScript to render the appraisal workspace. Please enable JavaScript in your browser.</div>
+  </noscript>
+
+  <script src="/static/app.js?v=1.0.1"></script>
+</body>
+</html>

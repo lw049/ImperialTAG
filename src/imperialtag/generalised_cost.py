@@ -1,0 +1,360 @@
+"""Generalised cost and mode shift.
+
+Implements the ImperialTAG cost specification::
+
+    c_ijk = m_ijk + v * (t_ivt + w_walk*t_walk + w_wait*t_wait + w_int*N_int)
+
+with purpose-specific values of time (Business GBP 35/h, Commute GBP 7/h,
+Leisure GBP 7/h) and the WebTAG Unit M2.1 incremental logit::
+
+    P1_ijk proportional to P0_ijk * exp(-lambda * delta_c_ijk)
+
+The proportionality constant is the normalising sum over modes, so P1 sums to 1.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from .spatial import haversine_m
+
+MODES = ("rail", "bus", "car")
+PURPOSES = ("commute", "business", "leisure")
+
+# Dwell time per intermediate stop, minutes.
+DWELL_MIN = 0.5
+
+INF = math.inf
+
+
+# ---------------------------------------------------------------------------
+# Values of time
+# ---------------------------------------------------------------------------
+def vot_gbp_per_hour(values: dict, purpose: str) -> float:
+    key = {"commute": "vot_commute_hr", "business": "vot_business_hr",
+           "leisure": "vot_leisure_hr"}[purpose]
+    return float(values[key])
+
+
+def generalised_cost(leg, vot_hr: float, values: dict) -> float:
+    """c = m + v*(ivt + w_walk*walk + w_wait*wait + w_int*N_int), pounds."""
+    if not isinstance(leg, dict):
+        leg = leg.as_dict()
+    if not leg.get("available", False):
+        return INF
+    v = vot_hr / 60.0  # GBP per minute
+    return (float(leg["fare"])
+            + v * (float(leg["ivt_min"])
+                   + float(values["walk_weight"]) * float(leg["walk_min"])
+                   + float(values["wait_weight"]) * float(leg["wait_min"])
+                   + float(values["interchange_penalty_min"]) * float(leg["interchanges"])))
+
+
+# ---------------------------------------------------------------------------
+# Network routing per mode
+# ---------------------------------------------------------------------------
+@dataclass
+class Leg:
+    mode: str
+    available: bool = False
+    ivt_min: float = 0.0
+    walk_min: float = 0.0
+    wait_min: float = 0.0
+    interchanges: int = 0
+    fare: float = 0.0
+    distance_km: float = 0.0
+    services: tuple = field(default_factory=tuple)
+
+    def as_dict(self) -> dict:
+        return {"mode": self.mode, "available": self.available,
+                "ivt_min": round(self.ivt_min, 4), "walk_min": round(self.walk_min, 4),
+                "wait_min": round(self.wait_min, 4), "interchanges": self.interchanges,
+                "fare": round(self.fare, 4), "distance_km": round(self.distance_km, 4),
+                "services": list(self.services)}
+
+
+def _segment_time_min(a: dict, b: dict, speed_kmh: float) -> float:
+    km = haversine_m(float(a["lon"]), float(a["lat"]),
+                     float(b["lon"]), float(b["lat"])) / 1000.0
+    return km / max(speed_kmh, 1.0) * 60.0 + DWELL_MIN
+
+
+def _build_mode_adjacency(services: list[dict], stations: dict[str, dict],
+                         mode: str, values: dict, vot_hr: float) -> tuple[dict, dict, dict]:
+    """State graph over (stop, service). Returns adjacency, at_stop, headways."""
+    adj: dict[tuple[str, str], list[tuple[tuple[str, str], float, str, float]]] = defaultdict(list)
+    at_stop: dict[str, list[str]] = defaultdict(list)
+    headway: dict[str, float] = {}
+    v = vot_hr / 60.0
+    for svc in services:
+        if svc["mode"] != mode:
+            continue
+        sid = svc["id"]
+        headway[sid] = float(svc["headway_min"])
+        stops = svc["stops"]
+        for stop in stops:
+            at_stop[stop].append(sid)
+        for a, b in zip(stops[:-1], stops[1:]):
+            t = _segment_time_min(stations[a], stations[b], float(svc["speed_kmh"]))
+            adj[(a, sid)].append(((b, sid), v * t, "ride", t))
+            adj[(b, sid)].append(((a, sid), v * t, "ride", t))
+    penalty = float(values["interchange_penalty_min"])
+    w_wait = float(values["wait_weight"])
+    fares = {sv["id"]: float(sv["fare"]) for sv in services if sv["mode"] == mode}
+    penalties = {sv["id"]: float(sv.get("interchange_penalty_min", penalty)) for sv in services}
+    for stop, svcs in at_stop.items():
+        for s1 in svcs:
+            for s2 in svcs:
+                if s1 == s2:
+                    continue
+                # Bus transfers are free under the Hopper fare; rail interchange
+                # pays a 50% marginal fare (a zonal-cap approximation).
+                fare_inc = 0.0 if mode == "bus" else 0.5 * fares.get(s2, 0.0)
+                transfer_cost = v * (penalties.get(s2, penalty) + w_wait * 0.5 * headway[s2]) + fare_inc
+                adj[(stop, s1)].append(((stop, s2), transfer_cost, "transfer", 0.5 * headway[s2]))
+    # Ensure isolated states exist.
+    for stop, svcs in at_stop.items():
+        for sid in svcs:
+            adj.setdefault((stop, sid), [])
+    return adj, at_stop, headway
+
+
+def _nearby(network, point: str, candidates: list[str], limit_m: float) -> list[tuple[str, float]]:
+    out = []
+    dist = network.distances_from(point)
+    for c in candidates:
+        d = dist.get(c, INF)
+        if math.isfinite(d) and d <= limit_m:
+            out.append((c, d))
+    out.sort(key=lambda x: x[1])
+    return out
+
+
+def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[dict],
+                   network, mode: str, values: dict, vot_hr: float,
+                   max_walk_m: float = 2000.0) -> dict:
+    """Return {(origin zone, destination zone): Leg} for one transit mode and VoT."""
+    adj, at_stop, headway = _build_mode_adjacency(services, stations, mode, values, vot_hr)
+    if not at_stop:
+        return {}
+    walk_speed_kmh = float(values["walk_speed_kmh"])
+    w_walk = float(values["walk_weight"])
+    w_wait = float(values["wait_weight"])
+    v = vot_hr / 60.0
+    station_ids = sorted(at_stop)
+    results: dict[tuple[str, str], Leg] = {}
+
+    for origin in zones:
+        oid = origin["id"]
+        access = _nearby(network, oid, station_ids, max_walk_m)
+        if not access:
+            continue
+        # Label = (cost, ivt, wait, interchanges, services, access_walk).
+        # Carrying the components in the label keeps them exactly consistent
+        # with the optimal path (no post-hoc path reconstruction).
+        labels: dict[tuple[str, str], tuple] = {}
+        pq: list = []
+        counter = 0
+        for stop, dist_m in access:
+            walk_min = dist_m / 1000.0 / walk_speed_kmh * 60.0
+            for sid in at_stop[stop]:
+                fare = float(next(s for s in services if s["id"] == sid)["fare"])
+                cost = v * (w_walk * walk_min + w_wait * 0.5 * headway[sid]) + fare
+                key = (stop, sid)
+                if key not in labels or cost < labels[key][0] - 1e-12:
+                    labels[key] = (cost, 0.0, 0.5 * headway[sid], 0, (sid,), walk_min)
+                    counter += 1
+                    heapq.heappush(pq, (cost, counter, key))
+        while pq:
+            d, _, u = heapq.heappop(pq)
+            label = labels.get(u)
+            if label is None or d > label[0] + 1e-12:
+                continue
+            for nxt, w, kind, raw in adj.get(u, ()):
+                nd = d + w
+                old = labels.get(nxt)
+                if old is not None and nd >= old[0] - 1e-12:
+                    continue
+                if kind == "ride":
+                    new = (nd, label[1] + raw, label[2], label[3], label[4], label[5])
+                else:  # transfer
+                    new = (nd, label[1], label[2] + raw, label[3] + 1,
+                           label[4] + (nxt[1],), label[5])
+                labels[nxt] = new
+                counter += 1
+                heapq.heappush(pq, (nd, counter, nxt))
+        for destination in zones:
+            did = destination["id"]
+            if did == oid:
+                continue
+            egress = _nearby(network, did, station_ids, max_walk_m)
+            if not egress:
+                continue
+            best = None
+            for stop, dist_m in egress:
+                walk_min = dist_m / 1000.0 / walk_speed_kmh * 60.0
+                for sid in at_stop[stop]:
+                    state = (stop, sid)
+                    if state not in labels:
+                        continue
+                    label = labels[state]
+                    total = label[0] + v * w_walk * walk_min
+                    if best is None or total < best[0]:
+                        best = (total, state, walk_min)
+            if best is None:
+                continue
+            total, state, egress_walk = best
+            _, ivt, wait, inter, boarded, access_walk = labels[state]
+            fares = {b: float(next(s for s in services if s["id"] == b)["fare"])
+                     for b in boarded}
+            fare = fares[boarded[0]]
+            for b in boarded[1:]:
+                fare += 0.0 if mode == "bus" else 0.5 * fares[b]
+            leg = Leg(mode=mode, available=True, ivt_min=ivt,
+                      walk_min=access_walk + egress_walk, wait_min=wait,
+                      interchanges=inter, fare=fare,
+                      distance_km=0.0, services=tuple(boarded))
+            results[(oid, did)] = leg
+    return results
+
+
+def _route_car(zones: list[dict], values: dict) -> dict:
+    speed = float(values["car_speed_kmh"])
+    per_km = float(values["car_cost_per_km"])
+    fixed = float(values["car_fixed_cost"])
+    route_factor = 1.25
+    out = {}
+    for o in zones:
+        for d in zones:
+            if o["id"] == d["id"]:
+                continue
+            km = haversine_m(float(o["lon"]), float(o["lat"]),
+                             float(d["lon"]), float(d["lat"])) / 1000.0 * route_factor
+            surcharge = float(o.get("car_surcharge_gbp", 0.0) or 0.0)
+            out[(o["id"], d["id"])] = Leg(
+                mode="car", available=True, ivt_min=km / speed * 60.0,
+                walk_min=0.0, wait_min=0.0, interchanges=0,
+                fare=fixed + per_km * km + surcharge, distance_km=km, services=("car",))
+    return out
+
+
+@dataclass
+class TransportModel:
+    """Leg costs and mode-choice model for one network variant."""
+
+    zones: list[dict]
+    stations: dict[str, dict]
+    services: list[dict]
+    network: object
+    values: dict
+    legs: dict[str, dict[str, dict[tuple[str, str], Leg]]] = field(default_factory=dict)
+
+    def build(self) -> "TransportModel":
+        for purpose in PURPOSES:
+            vot = vot_gbp_per_hour(self.values, purpose)
+            per_purpose: dict[str, dict[tuple[str, str], Leg]] = {}
+            for mode in MODES:
+                if mode == "car":
+                    per_purpose[mode] = _route_car(self.zones, self.values)
+                else:
+                    per_purpose[mode] = _route_transit(self.services, self.stations, self.zones,
+                                                       self.network, mode, self.values, vot)
+            self.legs[purpose] = per_purpose
+        return self
+
+    # -- costs -----------------------------------------------------------
+    def cost_matrix(self, purpose: str) -> dict[str, dict[tuple[str, str], float]]:
+        v = vot_gbp_per_hour(self.values, purpose)
+        legs = self.legs.get(purpose, {})
+        return {mode: {key: generalised_cost(leg, v, self.values)
+                       for key, leg in legs.get(mode, {}).items()}
+                for mode in MODES}
+
+    def available_modes(self, purpose: str = "commute") -> list[str]:
+        return [m for m in MODES if self.legs.get(purpose, {}).get(m)]
+
+
+# ---------------------------------------------------------------------------
+# Logit, calibration and incremental mode shift
+# ---------------------------------------------------------------------------
+def _stable_softmax(utilities: dict[str, float]) -> dict[str, float]:
+    finite = {k: u for k, u in utilities.items() if math.isfinite(u)}
+    if not finite:
+        return {}
+    m = max(finite.values())
+    exps = {k: math.exp(u - m) for k, u in finite.items()}
+    total = sum(exps.values())
+    return {k: e / total for k, e in exps.items()}
+
+
+def logit_shares(costs: dict[str, float], lam: float, asc: dict[str, float] | None = None,
+                 extra_utility: dict[str, float] | None = None) -> dict[str, float]:
+    """Multinomial logit shares: P_k = exp(-lam*c_k + ASC_k) / sum."""
+    asc = asc or {}
+    extra = extra_utility or {}
+    utilities = {k: -lam * c + asc.get(k, 0.0) + extra.get(k, 0.0)
+                 for k, c in costs.items() if math.isfinite(c)}
+    return _stable_softmax(utilities)
+
+
+def incremental_logit(p0: dict[str, float], c0: dict[str, float], c1: dict[str, float],
+                      lam: float) -> dict[str, float]:
+    """WebTAG M2.1 incremental logit: P1_k proportional to P0_k*exp(-lam*delta_c_k)."""
+    terms = {}
+    for k, p in p0.items():
+        if p <= 0 or not math.isfinite(c0.get(k, INF)) or not math.isfinite(c1.get(k, INF)):
+            continue
+        terms[k] = p * math.exp(-lam * (c1[k] - c0[k]))
+    total = sum(terms.values())
+    if total <= 0:
+        return dict(p0)
+    return {k: v / total for k, v in terms.items()}
+
+
+def calibrate_asc(cost_sets: list[dict[str, float]], targets: dict[str, float],
+                  lam: float, iterations: int = 200, tol: float = 1e-10) -> dict[str, float]:
+    """Calibrate ASCs so modelled aggregate shares match the target mode shares."""
+    modes = sorted({k for cs in cost_sets for k, c in cs.items() if math.isfinite(c)})
+    target = {m: max(float(targets.get(m, 0.0)), 1e-9) for m in modes}
+    tsum = sum(target.values())
+    target = {m: t / tsum for m, t in target.items()}
+    asc = {m: 0.0 for m in modes}
+    for _ in range(iterations):
+        agg = {m: 0.0 for m in modes}
+        for cs in cost_sets:
+            shares = logit_shares(cs, lam, asc)
+            for m, s in shares.items():
+                agg[m] += s
+        n = max(len(cost_sets), 1)
+        agg = {m: v / n for m, v in agg.items()}
+        delta = 0.0
+        for m in modes:
+            if agg[m] <= 1e-12:
+                asc[m] += 5.0
+            else:
+                step = math.log(target[m] / agg[m])
+                asc[m] += step
+                delta = max(delta, abs(step))
+        mean = sum(asc.values()) / len(asc)
+        for m in asc:
+            asc[m] -= mean
+        if delta < tol:
+            break
+    return asc
+
+
+def composite_cost(mode_costs: dict[str, float], lam: float, beta: float | None = None) -> float:
+    """Composite logsum impedance C_ij = -(1/beta)*ln(sum_k exp(-lambda*c_ijk)).
+
+    ``beta`` defaults to ``lambda``, which makes C the standard logsum.
+    """
+    beta = lam if beta is None else beta
+    finite = [c for c in mode_costs.values() if math.isfinite(c)]
+    if not finite:
+        return INF
+    m = min(finite)
+    s = sum(math.exp(-lam * (c - m)) for c in finite)
+    return (lam * m - math.log(s)) / beta

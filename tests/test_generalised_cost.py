@@ -1,0 +1,75 @@
+import math
+
+import pytest
+
+from imperialtag.generalised_cost import (Leg, composite_cost, generalised_cost,
+                                         incremental_logit, logit_shares, vot_gbp_per_hour)
+from imperialtag.model import run_model
+
+VALUES = {
+    "vot_business_hr": 35.0,
+    "vot_commute_hr": 7.0,
+    "vot_leisure_hr": 7.0,
+    "walk_weight": 2.0,
+    "wait_weight": 2.0,
+    "interchange_penalty_min": 8.0,
+}
+
+
+def test_web_tag_values_of_time():
+    assert vot_gbp_per_hour(VALUES, "business") == 35.0
+    assert vot_gbp_per_hour(VALUES, "commute") == 7.0
+    assert vot_gbp_per_hour(VALUES, "leisure") == 7.0
+
+
+def test_generalised_cost_manual():
+    leg = Leg(mode="bus", available=True, ivt_min=20.0, walk_min=10.0,
+              wait_min=6.0, interchanges=1, fare=1.75)
+    # 1.75 + 7/60 * (20 + 2*10 + 2*6 + 8*1) = 8.75
+    expected = 1.75 + 7.0 / 60.0 * (20 + 2 * 10 + 2 * 6 + 8 * 1)
+    assert generalised_cost(leg, 7.0, VALUES) == pytest.approx(expected)
+    assert expected == pytest.approx(8.75)
+
+
+def test_generalised_cost_unavailable_is_infinite():
+    leg = Leg(mode="rail", available=False)
+    assert generalised_cost(leg, 35.0, VALUES) == math.inf
+
+
+def test_logit_shares_sum_to_one():
+    shares = logit_shares({"rail": 4.0, "bus": 3.0, "car": 8.0}, 0.08, {"bus": 0.2})
+    assert sum(shares.values()) == pytest.approx(1.0)
+    assert shares["bus"] > shares["rail"]  # cheaper cost plus a positive ASC
+
+
+def test_incremental_logit_proportional_form():
+    p0 = {"rail": 0.2, "bus": 0.3, "car": 0.5}
+    c0 = {"rail": 5.0, "bus": 4.0, "car": 6.0}
+    c1 = {"rail": 4.0, "bus": 4.0, "car": 6.0}
+    p1 = incremental_logit(p0, c0, c1, 0.08)
+    raw = {k: p0[k] * math.exp(-0.08 * (c1[k] - c0[k])) for k in p0}
+    norm = sum(raw.values())
+    assert p1["rail"] == pytest.approx(raw["rail"] / norm)
+    assert sum(p1.values()) == pytest.approx(1.0)
+    assert p1["rail"] > p0["rail"]  # rail got cheaper
+
+
+def test_composite_cost_logsum_default_beta():
+    costs = {"rail": 3.0, "bus": 5.0, "car": 4.0}
+    lam = 0.2
+    direct = -math.log(sum(math.exp(-lam * c) for c in costs.values())) / lam
+    assert composite_cost(costs, lam) == pytest.approx(direct)
+
+
+def test_scheme_never_worsens_generalised_cost(toy_scenario):
+    run = run_model(toy_scenario, use_osm=False)
+    base_model, scheme_model = run["base_model"], run["scheme_model"]
+    for purpose in ("commute", "business", "leisure"):
+        base_costs = base_model.cost_matrix(purpose)
+        scheme_costs = scheme_model.cost_matrix(purpose)
+        for mode in ("rail", "bus"):
+            for key, c0 in base_costs.get(mode, {}).items():
+                c1 = scheme_costs.get(mode, {}).get(key)
+                if c1 is None or not (math.isfinite(c0) and math.isfinite(c1)):
+                    continue
+                assert c1 <= c0 + 1e-9, (purpose, mode, key, c0, c1)

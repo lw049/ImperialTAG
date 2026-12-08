@@ -1,0 +1,523 @@
+"""Local web application: static frontend + JSON appraisal API.
+
+Zero external services: the stdlib HTTP server serves the Imperial-branded SPA
+and the same Python appraisal engine used by the CLI.  The frontend recalculates
+live on slider changes through ``POST /api/evaluate``.
+"""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import mimetypes
+import re
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import __version__
+from . import data_pipeline
+from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
+                     normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
+from .data_pipeline import fallback_tile_png, load_dataset, tile_path
+from .model import run_model
+from .reporting import assemble_result, write_outputs
+from .spatial import haversine_m
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+TILE_ROUTE = re.compile(r"^/tiles/(\d{1,2})/(\d+)/(\d+)\.png$")
+_CACHE: dict[str, dict] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_MAX = 32
+_STUDIO_LOCK = threading.Lock()
+_RUN_LOCK = threading.Lock()
+_SUMMARY_CACHE: dict[str, dict] = {}
+_SUGGEST_CACHE: dict[str, list] = {}
+BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+class ApiError(Exception):
+    """A request-level failure with an HTTP status and optional field errors."""
+
+    def __init__(self, status: int, message: str, errors: list[str] | None = None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.errors = errors or []
+
+
+
+def _cache_key(slug: str, overrides: dict) -> str:
+    return slug + ":" + json.dumps(overrides or {}, sort_keys=True)
+
+
+def _cached(slug: str, overrides: dict) -> dict | None:
+    with _CACHE_LOCK:
+        return _CACHE.get(_cache_key(slug, overrides))
+
+
+def _store(slug: str, overrides: dict, result: dict) -> None:
+    with _CACHE_LOCK:
+        if len(_CACHE) >= _CACHE_MAX:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[_cache_key(slug, overrides)] = result
+
+
+def _evict(slug: str) -> None:
+    with _CACHE_LOCK:
+        for key in [k for k in _CACHE if k == slug or k.startswith(slug + ":")]:
+            _CACHE.pop(key, None)
+
+
+def _scenario_file(slug: str) -> Path:
+    slug = str(slug)
+    if not _SLUG_RE.match(slug):
+        raise ApiError(404, f"Scenario not found: {slug}")
+    return scenarios_dir() / f"{slug}.json"
+
+
+def _summary_from_result(result: dict) -> dict:
+    kpis = result.get("kpis", {}) or {}
+    mc = result.get("monte_carlo", {}) or {}
+    shares = (result.get("tables", {}) or {}).get("mode_share", {}) or {}
+    base, scheme = shares.get("base", {}) or {}, shares.get("scheme", {}) or {}
+    equity = (result.get("tables", {}) or {}).get("equity", {}) or {}
+    mode_shift = {mode: round((float(scheme.get(mode, 0)) - float(base.get(mode, 0))) * 100, 2)
+                  for mode in sorted(set(base) | set(scheme))}
+    return {
+        "bcr": kpis.get("bcr"), "npv_m": kpis.get("npv_m"),
+        "vfm_rating": kpis.get("vfm_rating"),
+        "benefits_m": kpis.get("benefits_m"), "costs_m": kpis.get("costs_m"),
+        "p5": mc.get("p5"), "p50": mc.get("p50"), "p95": mc.get("p95"),
+        "prob_bcr_gt_1": mc.get("prob_bcr_gt_1"),
+        "mode_shift_pp": mode_shift,
+        "severance_flags": equity.get("zones_flagged", 0),
+        "severance_major": equity.get("major", 0),
+    }
+
+
+def scenario_summary(slug: str) -> dict | None:
+    """Cached KPI summary from the in-memory run or the last exported result."""
+    cached = _cached(slug, {})
+    if cached is not None:
+        return _summary_from_result(cached)
+    if slug in _SUMMARY_CACHE:
+        return _SUMMARY_CACHE[slug]
+    path = PROJECT_ROOT / "outputs" / slug / "result.json"
+    if not path.is_file():
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            summary = _summary_from_result(json.load(fh))
+    except Exception:
+        return None
+    _SUMMARY_CACHE[slug] = summary
+    return summary
+
+
+def list_scenarios() -> list[dict]:
+    out = []
+    for path in sorted(scenarios_dir().glob("*.json")):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = json.load(fh)
+        except Exception:
+            continue
+        if not isinstance(raw, dict):
+            continue
+        slug = raw.get("slug", path.stem)
+        if not isinstance(slug, str) or not _SLUG_RE.match(slug):
+            slug = path.stem
+        out.append({"slug": slug, "name": str(raw.get("name", path.stem)),
+                    "description": str(raw.get("description", "")),
+                    "protected": slug in BENCHMARK_SLUGS,
+                    "kpis": scenario_summary(slug)})
+    return out
+
+
+def _payload_errors(raw: dict) -> list[str]:
+    errors = list(validate_scenario(raw))
+    slug = str(raw.get("slug", "") or "")
+    if slug and not _SLUG_RE.match(slug):
+        errors.append("slug must be lowercase letters, numbers and hyphens (max 64)")
+    if not errors:
+        try:
+            normalise_scenario(raw)
+        except ScenarioError as exc:
+            errors = [line.strip().lstrip("-").strip()
+                      for line in str(exc).splitlines()
+                      if line.strip() and not line.startswith("Invalid scenario")]
+    return errors
+
+
+def create_scenario(raw) -> dict:
+    """Validate, persist, run and export a new scenario; returns state.json."""
+    if not isinstance(raw, dict):
+        raise ApiError(422, "Invalid scenario", ["payload must be a JSON object"])
+    raw = dict(raw)
+    overwrite_flag = raw.pop("overwrite", False)
+    if isinstance(raw.get("scenario"), dict):
+        inner = dict(raw["scenario"])
+        overwrite_flag = inner.pop("overwrite", overwrite_flag)
+        raw = inner
+    overwrite = overwrite_flag is True or (
+        isinstance(overwrite_flag, str) and overwrite_flag.strip().lower() == "true")
+    errors = _payload_errors(raw)
+    if errors:
+        raise ApiError(422, "Invalid scenario", errors)
+    try:
+        scenario = normalise_scenario(raw)
+    except ScenarioError as exc:
+        raise ApiError(422, "Invalid scenario", [str(exc)]) from None
+    except (TypeError, AttributeError, KeyError, ValueError) as exc:
+        raise ApiError(422, "Invalid scenario", [f"malformed scenario structure: {exc}"]) from None
+    slug = scenario["slug"]
+    path = _scenario_file(slug)
+    with _STUDIO_LOCK:
+        if path.exists() and slug in BENCHMARK_SLUGS:
+            raise ApiError(403, f"Benchmark scenario '{slug}' is protected")
+        if path.exists() and not overwrite:
+            raise ApiError(409, f"Scenario already exists: {slug}")
+        save_scenario(scenario, path)
+        _evict(slug)
+        _SUMMARY_CACHE.pop(slug, None)
+    with _RUN_LOCK:
+        result = evaluate(slug, {})
+        out_dir = PROJECT_ROOT / "outputs" / slug
+        write_outputs(result["_run"], public_result(result), out_dir)
+        with open(out_dir / "state.json", "r", encoding="utf-8") as fh:
+            return json.load(fh)
+
+
+def clone_scenario(source_slug: str, payload: dict) -> dict:
+    source = _scenario_file(source_slug)
+    if not source.is_file():
+        raise ApiError(404, f"Scenario not found: {source_slug}")
+    with open(source, "r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    new_slug = str(payload.get("slug") or payload.get("new_slug") or "").strip().lower()
+    if not _SLUG_RE.match(new_slug):
+        raise ApiError(422, "Invalid clone", ["slug must be lowercase letters, numbers and hyphens (max 64)"])
+    if new_slug == source_slug:
+        raise ApiError(422, "Invalid clone", ["slug must differ from the source scenario"])
+    new_name = str(payload.get("name") or payload.get("new_name") or f"{raw.get('name', source_slug)} (variant)").strip()
+    if not new_name:
+        raise ApiError(422, "Invalid clone", ["name must not be empty"])
+    dest = _scenario_file(new_slug)
+    with _STUDIO_LOCK:
+        if new_slug in BENCHMARK_SLUGS:
+            raise ApiError(403, f"Benchmark scenario '{new_slug}' is protected")
+        if dest.exists():
+            raise ApiError(409, f"Scenario already exists: {new_slug}")
+        raw = copy.deepcopy(raw)
+        raw["slug"] = new_slug
+        raw["name"] = new_name
+        try:
+            scenario = normalise_scenario(raw)
+        except ScenarioError as exc:
+            raise ApiError(422, "Invalid clone", [str(exc)]) from None
+        except (TypeError, AttributeError, KeyError, ValueError) as exc:
+            raise ApiError(422, "Invalid clone", [f"malformed scenario structure: {exc}"]) from None
+        save_scenario(scenario, dest)
+    _evict(new_slug)
+    _SUMMARY_CACHE.pop(new_slug, None)
+    return {"slug": new_slug, "name": new_name,
+            "scenario": {k: v for k, v in scenario.items() if not k.startswith("_")}}
+
+
+def delete_scenario(slug: str) -> dict:
+    if slug in BENCHMARK_SLUGS:
+        raise ApiError(403, f"Benchmark scenario '{slug}' is protected")
+    path = _scenario_file(slug)
+    with _STUDIO_LOCK:
+        if not path.is_file():
+            raise ApiError(404, f"Scenario not found: {slug}")
+        path.unlink()
+    _evict(slug)
+    _SUMMARY_CACHE.pop(slug, None)
+    return {"deleted": slug}
+
+
+def _nearest(points: list[dict], lon: float, lat: float) -> dict | None:
+    best = None
+    for point in points:
+        try:
+            distance = haversine_m(lon, lat, float(point["lon"]), float(point["lat"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if best is None or distance < best["distance_m"]:
+            best = {**point, "distance_m": round(distance, 1)}
+    return best
+
+
+def _boundary_points(name: str) -> list[dict]:
+    key = f"boundary:{name}"
+    if key in _SUGGEST_CACHE:
+        return _SUGGEST_CACHE[key]
+    data = load_dataset(name)
+    points = []
+    for feature in data.get("features", []):
+        geometry = feature.get("geometry") or {}
+        if geometry.get("type") == "Polygon":
+            ring = geometry["coordinates"][0]
+        elif geometry.get("type") == "MultiPolygon":
+            ring = geometry["coordinates"][0][0]
+        else:
+            continue
+        if not ring:
+            continue
+        lon = sum(float(p[0]) for p in ring) / len(ring)
+        lat = sum(float(p[1]) for p in ring) / len(ring)
+        props = feature.get("properties") or {}
+        code = next((str(v) for k, v in props.items() if k.endswith("CD")), "")
+        label = next((str(v) for k, v in props.items() if k.endswith("NM")), code)
+        points.append({"code": code, "name": label, "lon": lon, "lat": lat})
+    _SUGGEST_CACHE[key] = points
+    return points
+
+
+def suggest_location(lon: float | None, lat: float | None, q: str | None = None,
+                     scenario_slug: str | None = None) -> dict:
+    """Place lookup merged with the nearest cached London boundaries and zone."""
+    if scenario_slug:
+        _scenario_file(scenario_slug)  # reject path traversal before any lookup
+    payload = dict(data_pipeline.suggest_location(lon, lat, q))
+    point_lon = payload.get("lon") if payload.get("lon") is not None else lon
+    point_lat = payload.get("lat") if payload.get("lat") is not None else lat
+    has_point = point_lon is not None and point_lat is not None
+    payload["msoa"] = _nearest(_boundary_points("msoa"), point_lon, point_lat) if has_point else None
+    payload["lsoa"] = _nearest(_boundary_points("lsoa"), point_lon, point_lat) if has_point else None
+    if scenario_slug:
+        try:
+            zones = load_scenario(scenario_slug)["zones"]
+            payload["zone"] = _nearest(zones, point_lon, point_lat) if has_point else None
+        except ScenarioError:
+            payload["zone"] = None
+    return payload
+
+
+def evaluate(slug: str, overrides: dict | None = None) -> dict:
+    _scenario_file(slug)  # reject path separators before touching the filesystem
+    cached = _cached(slug, overrides or {})
+    if cached is not None:
+        return cached
+    scenario = apply_overrides(load_scenario(slug), overrides or {})
+    run = run_model(scenario)
+    result = assemble_result(run)
+    result["_run"] = run
+    _store(slug, overrides or {}, result)
+    return result
+
+
+def public_result(result: dict) -> dict:
+    return {k: v for k, v in result.items() if not k.startswith("_")}
+
+
+def _tile_in_uk(z: int, x: int, y: int) -> bool:
+    """True when tile z/x/y overlaps the UK extent (cheap check before any download)."""
+    lon0, lat0, lon1, lat1 = data_pipeline.tile_lonlat(z, x, y)
+    xmin, ymin, xmax, ymax = data_pipeline.UK_BBOX
+    return lon0 <= xmax and lon1 >= xmin and lat0 <= ymax and lat1 >= ymin
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = f"ImperialTAG/{__version__}"
+    protocol_version = "HTTP/1.1"
+
+    # -- helpers -----------------------------------------------------------
+    def _send(self, code: int, body: bytes, content_type: str,
+              extra_headers: dict | None = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json")
+                         else "no-cache")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, payload: dict) -> None:
+        self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _error(self, code: int, message: str, errors: list[str] | None = None) -> None:
+        payload = {"error": message, "status": code}
+        if errors:
+            payload["errors"] = errors
+        self._json(code, payload)
+
+    def log_message(self, fmt: str, *args) -> None:  # quieter default logging
+        if getattr(self.server, "verbose", False):
+            super().log_message(fmt, *args)
+
+    # -- routing -----------------------------------------------------------
+    def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+        path = urlparse(self.path).path
+        try:
+            if path in ("/", "/index.html"):
+                return self._static("index.html")
+            if path.startswith("/static/"):
+                return self._static(path[len("/static/"):])
+            tile_match = TILE_ROUTE.match(path)
+            if tile_match:
+                return self._tile(*(int(g) for g in tile_match.groups()))
+            if path == "/api/health":
+                return self._json(200, {"status": "ok", "version": __version__})
+            if path == "/api/scenarios":
+                return self._json(200, {"scenarios": list_scenarios()})
+            if path == "/api/suggest":
+                query = parse_qs(urlparse(self.path).query)
+                q = (query.get("q", [""])[0] or "").strip() or None
+                try:
+                    lon = float(query["lon"][0]) if query.get("lon", [""])[0] else None
+                    lat = float(query["lat"][0]) if query.get("lat", [""])[0] else None
+                except ValueError:
+                    if q is None:
+                        return self._error(400, "Query parameters 'lon' and 'lat' must be numeric")
+                    lon = lat = None
+                if q is None and (lon is None or lat is None):
+                    return self._error(400, "Query parameters 'lon' and 'lat' are required")
+                return self._json(200, suggest_location(lon, lat, q,
+                                                        query.get("scenario", [None])[0]))
+            if path.startswith("/api/scenario/"):
+                slug = unquote(path[len("/api/scenario/"):])
+                result = evaluate(slug, {})
+                scenario = load_scenario(slug)
+                return self._json(200, {"scenario": {k: v for k, v in scenario.items()
+                                                     if not k.startswith("_")},
+                                        "result": public_result(result)})
+            if path.startswith("/api/export/"):
+                slug = unquote(path[len("/api/export/"):])
+                return self._export(slug)
+            return self._error(404, f"Not found: {path}")
+        except ApiError as exc:
+            return self._error(exc.status, exc.message, exc.errors)
+        except ScenarioError as exc:
+            return self._error(400, str(exc))
+        except FileNotFoundError as exc:
+            return self._error(404, str(exc))
+        except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    def _read_json(self, limit: int = 2_000_000):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            self.close_connection = True
+            raise ApiError(400, "Invalid Content-Length") from None
+        if length <= 0 or length > limit:
+            self.close_connection = True
+            raise ApiError(400, "Invalid request body size")
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ApiError(400, "Malformed JSON body") from None
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/evaluate":
+                payload = self._read_json()
+                if not isinstance(payload, dict):
+                    return self._error(400, "Request body must be an object")
+                slug = payload.get("scenario")
+                if not slug:
+                    return self._error(400, "Missing 'scenario'")
+                overrides = payload.get("overrides") or {}
+                if not isinstance(overrides, dict):
+                    return self._error(400, "'overrides' must be an object")
+                result = evaluate(str(slug), overrides)
+                return self._json(200, {"result": public_result(result)})
+            if path == "/api/scenarios":
+                return self._json(201, create_scenario(self._read_json()))
+            if path.startswith("/api/scenarios/") and path.endswith("/clone"):
+                slug = unquote(path[len("/api/scenarios/"):-len("/clone")]).strip("/")
+                payload = self._read_json()
+                if not isinstance(payload, dict):
+                    raise ApiError(422, "Invalid clone", ["payload must be a JSON object"])
+                return self._json(201, clone_scenario(slug, payload))
+            return self._error(404, f"Not found: {path}")
+        except ApiError as exc:
+            return self._error(exc.status, exc.message, exc.errors)
+        except ScenarioError as exc:
+            return self._error(400, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if not path.startswith("/api/scenarios/"):
+                return self._error(404, f"Not found: {path}")
+            slug = unquote(path[len("/api/scenarios/"):]).strip("/")
+            return self._json(200, delete_scenario(slug))
+        except ApiError as exc:
+            return self._error(exc.status, exc.message, exc.errors)
+        except Exception as exc:  # noqa: BLE001
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    # -- static and export --------------------------------------------------
+    def _static(self, rel: str) -> None:
+        rel = unquote(rel).replace("\\", "/")
+        target = (STATIC_DIR / rel).resolve()
+        if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
+            return self._error(404, f"Static file not found: {rel}")
+        ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if target.suffix == ".woff2":
+            ctype = "font/woff2"
+        return self._send(200, target.read_bytes(), ctype)
+
+    def _tile(self, z: int, x: int, y: int) -> None:
+        if z > 19 or x >= 2 ** z or y >= 2 ** z:
+            return self._error(404, f"Invalid tile coordinates: {z}/{x}/{y}")
+        path = tile_path(z, x, y)
+        if path.exists():
+            return self._send(200, path.read_bytes(), "image/png")
+        # Proxy-fetch only UK tiles (8s timeout inside), then serve; anything
+        # else or any failure falls back to the drawn UK/LAD tile in memory.
+        if _tile_in_uk(z, x, y):
+            try:
+                data_pipeline._download_tile(z, x, y)  # noqa: SLF001 - shared tile cache
+                if path.exists():
+                    return self._send(200, path.read_bytes(), "image/png")
+            except Exception:  # noqa: BLE001 - every download failure is a fallback
+                pass
+        return self._send(200, fallback_tile_png(z, x, y), "image/png")
+
+    def _export(self, slug: str) -> None:
+        with _RUN_LOCK:
+            result = evaluate(slug, {})
+            run = result["_run"]
+            out_dir = PROJECT_ROOT / "outputs" / slug
+            write_outputs(run, public_result(result), out_dir)
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for path in sorted(out_dir.rglob("*")):
+                    if path.is_file():
+                        zf.write(path, arcname=f"{slug}/{path.relative_to(out_dir)}")
+            body = buf.getvalue()
+        return self._send(200, body, "application/zip",
+                          {"Content-Disposition": f'attachment; filename="imperialtag-{slug}.zip"'})
+
+
+def serve(host: str = "127.0.0.1", port: int = 8600, open_browser: bool = False,
+          verbose: bool = False) -> None:
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.verbose = verbose  # type: ignore[attr-defined]
+    url = f"http://{host}:{port}/"
+    print(f"ImperialTAG web app running at {url}")
+    print("Press Ctrl+C to stop.")
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping ImperialTAG server.")
+    finally:
+        server.server_close()
