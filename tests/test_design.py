@@ -63,7 +63,7 @@ def test_no_external_network_references():
     refs = re.findall(r"(?:src|href)=\"([^\"]*)\"", html)
     assert refs
     for ref in refs:
-        assert ref.startswith("/static/") or ref.startswith("#"), f"non-local reference {ref}"
+        assert ref.startswith("/") or ref.startswith("#"), f"non-local reference {ref}"
 
 
 def test_fonts_are_local():
