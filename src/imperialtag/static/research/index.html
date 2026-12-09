@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CIVE70120 research lab: tour-based ABM, endogenous bid-rent land market and forecast governance audit for ImperialTAG.">
+  <meta name="theme-color" content="#0000CD">
+  <title>ImperialTAG · CIVE70120 research lab</title>
+  <link rel="preload" href="/static/fonts/ImperialSansText-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/ImperialSansDisplay-Semibold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/research/research.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img class="brand-logo" src="/static/assets/IMPERIAL_logo_RGB_Blue_2024.svg" alt="Imperial College London" width="291" height="32">
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-name">ImperialTAG Research</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Research modules">
+        <button class="tab is-active" id="tab-abm" role="tab" aria-selected="true" aria-controls="panel-abm" data-tab="abm" type="button">Tour ABM</button>
+        <button class="tab" id="tab-bidrent" role="tab" aria-selected="false" aria-controls="panel-bidrent" data-tab="bidrent" type="button">Bid-rent market</button>
+        <button class="tab" id="tab-governance" role="tab" aria-selected="false" aria-controls="panel-governance" data-tab="governance" type="button">Forecast governance</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell" id="main-content">
+    <!-- Module 1: tour ABM -->
+    <section class="panel is-active" id="panel-abm" role="tabpanel" aria-labelledby="tab-abm">
+      <div class="panel-heading">
+        <p class="eyebrow">Module 1 · CIVE70120</p>
+        <h1>Tour/activity-based micro-simulator</h1>
+        <p class="lede">Score a policy on the six Imperial Urban Systems Lab dimensions, chain legs into tours and attribute cold- versus warm-start emissions from vehicle soak time.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Policy capability profile</h2>
+          <p class="muted">Tick the ABM capabilities the policy needs. Each dimension scores 1–10.</p>
+          <div id="abm-dimensions" class="dimension-grid"></div>
+        </div>
+        <div class="card">
+          <h2>Tour legs</h2>
+          <p class="muted">Dwell between legs sets the soak time: over 60 minutes is a cold start, under 30 is warm.</p>
+          <table class="data-table" id="leg-table">
+            <thead>
+              <tr><th>Purpose</th><th>Start</th><th>End</th><th>km</th><th><span class="sr-only">Remove</span></th></tr>
+            </thead>
+            <tbody id="leg-body"></tbody>
+          </table>
+          <button class="btn btn-secondary" id="add-leg" type="button">+ Add leg</button>
+        </div>
+        <div class="card results-card">
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Six-dimensional matrix</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-matrix" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-matrix" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="abm-matrix"></div>
+          </div>
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Chained tour vs independent trips</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-tour" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-tour" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="abm-tour"></div>
+          </div>
+          <h2>Start attribution by leg</h2>
+          <div id="abm-legs"></div>
+          <p class="status" id="status-abm" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 2: bid-rent -->
+    <section class="panel" id="panel-bidrent" role="tabpanel" aria-labelledby="tab-bidrent" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 2 · CIVE70120</p>
+        <h1>Endogenous bid-rent land market</h1>
+        <p class="lede">Households and firms bid for zonal plots from accessibility-based willingness to pay. Rents clear endogenously and are compared with an exogenous discrete-choice land-use assumption.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Zones</h2>
+          <table class="data-table" id="zone-table">
+            <thead>
+              <tr><th>Zone</th><th>Accessibility</th><th>Supply</th><th>Base rent</th><th><span class="sr-only">Remove</span></th></tr>
+            </thead>
+            <tbody id="zone-body"></tbody>
+          </table>
+          <button class="btn btn-secondary" id="add-zone" type="button">+ Add zone</button>
+        </div>
+        <div class="card">
+          <h2>Bidders</h2>
+          <table class="data-table" id="bidder-table">
+            <thead>
+              <tr><th>Bidder</th><th>WTP base</th><th>WTP / access</th><th>Demand</th><th><span class="sr-only">Remove</span></th></tr>
+            </thead>
+            <tbody id="bidder-body"></tbody>
+          </table>
+          <button class="btn btn-secondary" id="add-bidder" type="button">+ Add bidder</button>
+          <div class="field-row">
+            <label for="beta">Logit dispersion β</label>
+            <input id="beta" type="number" min="0.05" max="3" step="0.05" value="0.6">
+          </div>
+        </div>
+        <div class="card results-card">
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Cleared rents</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="bidrent-rents" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="bidrent-rents" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="bidrent-rents"></div>
+          </div>
+          <h2>Allocation (plots)</h2>
+          <div id="bidrent-allocation"></div>
+          <h2>Exogenous discrete-choice comparison</h2>
+          <div id="bidrent-exogenous"></div>
+          <p class="status" id="status-bidrent" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 3: governance -->
+    <section class="panel" id="panel-governance" role="tabpanel" aria-labelledby="tab-governance" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 3 · CIVE70120</p>
+        <h1>Forecast inaccuracy &amp; TBC governance auditor</h1>
+        <p class="lede">Decompose forecast risk across Flyvbjerg’s empirically ranked failure modes and map WebTAG evidence and statutory frameworks across the Five Cases.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Forecast inaccuracy profiler</h2>
+          <div class="field-row">
+            <label for="governance-mode">Scheme type</label>
+            <select id="governance-mode">
+              <option value="rail">Rail</option>
+              <option value="road">Road</option>
+            </select>
+          </div>
+          <p class="muted">Scheme exposure to each empirically ranked failure mode.</p>
+          <div id="exposure-controls"></div>
+        </div>
+        <div class="card">
+          <h2>Evidence present</h2>
+          <p class="muted">Uncheck documents that are not available to audit Five Case gaps.</p>
+          <div id="evidence-checklist" class="checklist"></div>
+        </div>
+        <div class="card results-card">
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Risk decomposition</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="governance-profile" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="governance-profile" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="governance-profile"></div>
+          </div>
+          <h2>Five Case evidence matrix</h2>
+          <div id="governance-matrix"></div>
+          <h2>Evidence gaps</h2>
+          <div id="governance-gaps"></div>
+          <p class="status" id="status-governance" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>ImperialTAG Research · CIVE70120 · Imperial College London</p>
+    <p>Standalone workbench: no existing appraisal files are modified.</p>
+  </footer>
+
+  <script src="/static/research/research.js"></script>
+</body>
+</html>
