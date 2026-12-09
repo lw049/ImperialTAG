@@ -151,27 +151,29 @@ def _http_get(url: str, params: dict | None = None, timeout: int = 60,
 
 def _arcgis_query(service: str, bbox: tuple[float, float, float, float],
                   fields: str = "*", extra: str = "", timeout: int = 120,
-                  retries: int = 2) -> bytes:
+                  retries: int = 2, geometry: bool = True) -> bytes:
     base = ("https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/"
             f"{service}/FeatureServer/0/query")
     xmin, ymin, xmax, ymax = bbox
-    params = (
-        "?where=1%3D1&outFields=" + fields + "&f=geojson"
+    envelope = (
         f"&geometry={xmin},{ymin},{xmax},{ymax}"
         "&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects"
-        + extra
+        if geometry else ""
     )
+    params = ("?where=1%3D1&outFields=" + fields + "&f=geojson" + envelope + extra)
     return _http_get(base + params, timeout=timeout, retries=retries)
 
 
 def _arcgis_query_all(service: str, bbox: tuple[float, float, float, float],
                       fields: str = "*", page_size: int = 1000,
-                      timeout: int = 120, retries: int = 2) -> dict:
+                      timeout: int = 120, retries: int = 2,
+                      geometry: bool = True) -> dict:
     """Page through the ArcGIS feature service (it caps responses at 2000)."""
     features: list = []
     offset = 0
     while True:
         raw = _arcgis_query(service, bbox, fields, timeout=timeout, retries=retries,
+                            geometry=geometry,
                             extra=f"&resultOffset={offset}&resultRecordCount={page_size}")
         page = json.loads(raw)
         batch = page.get("features", [])
@@ -796,10 +798,14 @@ def _nation_of_code(code: str) -> str:
 
 
 def fetch_lad_uk(ctx: dict) -> dict:
-    """UK Local Authority Districts from the ONS ArcGIS boundary service."""
+    """UK Local Authority Districts from the ONS ArcGIS boundary service.
+
+    The UK envelope is queried without a geometry filter: the server is much
+    slower with the huge envelope, and every UK LAD lies inside the bbox anyway.
+    """
     gj = _arcgis_query_all("Local_Authority_Districts_December_2022_UK_BGC_V2",
                            ctx.get("bbox", DEFAULT_BBOX), fields="LAD22CD,LAD22NM",
-                           timeout=60, retries=0)
+                           timeout=60, retries=1, geometry=False)
     for feat in gj.get("features", []):
         props = feat.setdefault("properties", {})
         name = props.get("LAD22NM") or ""
@@ -898,8 +904,8 @@ def fetch_imd_uk(ctx: dict) -> list[dict]:
 
 
 def fetch_naptan_uk(ctx: dict) -> list[dict]:
-    """UK NaPTAN stops from the DfT API, bounded to a 30s timeout."""
-    return fetch_naptan({**ctx, "timeout": 30, "bbox": ctx.get("bbox", UK_BBOX)})
+    """UK NaPTAN stops from the DfT API (full CSV, bounded timeout)."""
+    return fetch_naptan({**ctx, "timeout": 240, "bbox": ctx.get("bbox", UK_BBOX)})
 
 
 def fetch_osm_graph(kind: str, ctx: dict):

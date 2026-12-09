@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-08T23:51:40+00:00",
+  "generated": "2026-12-09T00:00:27+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -167,12 +167,12 @@
       "format": "geojson",
       "path": "data\\cache\\lad_uk.geojson",
       "source": "ONS Local Authority Districts (UK) via ArcGIS",
-      "status": "fallback",
-      "error": "RuntimeError: HTTP fetch failed for https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2021_UK_BGC_V2/FeatureServer/0/query?where=1%3D1&outFields=LAD21CD,LAD21NM&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000: 400 Client Error: Bad Request for url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Local_Authority_Districts_December_2021_UK_BGC_V2/FeatureServer/0/query?where=1%3D1&outFields=LAD21CD,LAD21NM&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000",
-      "records": 73,
-      "bytes": 27322,
-      "sha256": "ecbe740b93e66cfb69d35c1811b9ea036be324a7acde1d335ac2af02ed7e1cc3",
-      "fetched_at": "2026-12-08T23:11:42+00:00"
+      "status": "online",
+      "error": null,
+      "records": 374,
+      "bytes": 8304440,
+      "sha256": "24a4c57f8fa1c81ef4ea18f44db4735ad956d1618f33fea62f1de623daad7eaa",
+      "fetched_at": "2026-12-08T23:59:41+00:00"
     },
     "census_uk": {
       "name": "census_uk",
@@ -206,12 +206,12 @@
       "format": "csv",
       "path": "data\\cache\\naptan_uk.csv",
       "source": "DfT NaPTAN access nodes API (UK)",
-      "status": "fallback",
+      "status": "online",
       "error": null,
-      "records": 1022,
-      "bytes": 54471,
-      "sha256": "451d896874b57f650881846a06350970a639aa2898bd76115251ba42222e8e06",
-      "fetched_at": "2026-12-08T23:12:06+00:00"
+      "records": 401681,
+      "bytes": 21876717,
+      "sha256": "4b568b91800476d1e268c00ff05a1bde738c49ff5a7986bcb9772035220fdce2",
+      "fetched_at": "2026-12-09T00:00:27+00:00"
     }
   }
 }
