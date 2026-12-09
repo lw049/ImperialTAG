@@ -189,8 +189,10 @@ class Handler(BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         self._send(200, target.read_bytes(), ctype)
 
-    def _read_json(self) -> dict:
+    def _read_json(self, limit: int = 2_000_000) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
+        if length < 0 or length > limit:
+            raise ValueError("request body too large")
         raw = self.rfile.read(length) if length else b""
         if not raw:
             return {}
@@ -250,7 +252,7 @@ def serve(host: str = "127.0.0.1", port: int = 8601,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="imperialtag.research_web",
-                                     description="Serve the CIVE70120 research UI.")
+                                     description="Serve the research UI.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8601)
     parser.add_argument("--open", action="store_true", help="open the browser")

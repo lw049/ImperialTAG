@@ -195,7 +195,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="imperialtag-research",
-        description="CIVE70120 research modules: tour ABM, bid-rent land "
+        description="Research modules: tour ABM, bid-rent land "
                     "market and forecast governance.")
     sub = p.add_subparsers(dest="command", required=True)
 

@@ -26,6 +26,11 @@ def test_health(server):
     assert r.json()["status"] == "ok"
 
 
+def test_non_local_host_is_rejected(server):
+    r = requests.get(server + "/api/health", timeout=10, headers={"Host": "evil.example"})
+    assert r.status_code == 403
+
+
 def test_scenarios_listed(server):
     r = requests.get(server + "/api/scenarios", timeout=10)
     assert r.status_code == 200

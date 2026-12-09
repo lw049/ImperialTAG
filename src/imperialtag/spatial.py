@@ -37,13 +37,6 @@ def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def project_km(lon: float, lat: float, lon0: float, lat0: float) -> tuple[float, float]:
-    """Equirectangular projection to kilometres around an origin."""
-    x = math.radians(lon - lon0) * 6371.0088 * math.cos(math.radians(lat0))
-    y = math.radians(lat - lat0) * 6371.0088
-    return x, y
-
-
 def dijkstra(adj: dict, sources: dict) -> tuple[dict, dict]:
     """Dijkstra with multiple sources. ``adj[u] = [(v, w), ...]``."""
     dist: dict = {}

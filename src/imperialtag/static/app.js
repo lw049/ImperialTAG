@@ -162,12 +162,6 @@
     return fmtNum(number, digits);
   }
 
-  function moneyClass(value) {
-    const number = toNum(value);
-    if (number === null || number === 0) return '';
-    return number < 0 ? 'neg' : 'pos';
-  }
-
   function asPercent(value) {
     const number = toNum(value);
     if (number === null) return null;
@@ -410,7 +404,7 @@
       });
     });
 
-    // CIVE70120 curriculum levers: every control rides along as
+    // Method levers: every control rides along as
     // {"curriculum": {...}} inside the evaluate overrides.
     $$('[data-curriculum]').forEach((input) => {
       input.addEventListener(input.type === 'range' ? 'input' : 'change', () => {
@@ -895,7 +889,7 @@
   }
 
   function renderOverview() {
-    const element = $('#panel-overview');
+    const element = $('#overview-main');
     if (!element || gatePanel(element, 'overview')) return;
     const result = state.result;
     const kpis = result.kpis || {};
@@ -1655,7 +1649,7 @@
    * Appraisal tables
    * ---------------------------------------------------------------------- */
   function renderAppraisal() {
-    const element = $('#panel-appraisal');
+    const element = $('#appraisal-main');
     if (!element || gatePanel(element, 'appraisal')) return;
     const result = state.result;
     const ast = result.ast || {};
@@ -1867,7 +1861,7 @@
   }
 
   /* ---------------------------------------------------------------------- *
-   * CIVE70120 curriculum
+   * Methods
    * ---------------------------------------------------------------------- */
   const ACCESS_METHOD_LABELS = { log_sum: 'Log-sum', cumulative: 'Cumulative opportunity', hansen: 'Hansen (headline)' };
 
@@ -1909,7 +1903,7 @@
       ], 'Accessibility method results');
     }
     return `<section class="card" aria-labelledby="cur-access-title">
-      ${cardHead('CIVE70120', 'Accessibility and deterrence', 'cur-access-title', 'Hansen, log-sum and cumulative-opportunity measures side by side with the gravity deterrence function.')}
+      ${cardHead('Methods', 'Accessibility and deterrence', 'cur-access-title', 'Hansen, log-sum and cumulative-opportunity measures side by side with the gravity deterrence function.')}
       ${body}
     </section>`;
   }
@@ -1949,14 +1943,14 @@
       <p class="card-sub">Population and employment totals are held fixed; their distribution reacts to accessibility over the simulated years.</p>`;
     }
     return `<section class="card" aria-labelledby="cur-lutm-title">
-      ${cardHead('CIVE70120', 'Manheim land-use / transport model', 'cur-lutm-title', 'Multi-year land-use/transport interaction with the Manheim feedback loop.')}
+      ${cardHead('Methods', 'Manheim land-use / transport model', 'cur-lutm-title', 'Multi-year land-use/transport interaction with the Manheim feedback loop.')}
       ${body}
     </section>`;
   }
 
   function curriculumAssignment(assignment) {
     const title = 'WP1 / WP2 assignment';
-    const head = cardHead('CIVE70120', title, 'cur-assignment-title', 'User equilibrium against system optimal on the commute OD network, with the Price of Anarchy.');
+    const head = cardHead('Methods', title, 'cur-assignment-title', 'User equilibrium against system optimal on the commute OD network, with the Price of Anarchy.');
     if (!assignment || !Object.keys(assignment).length) {
       return `<section class="card" aria-labelledby="cur-assignment-title">${head}${stateBlock('empty', 'No assignment results', 'The server did not return an assignment block.')}</section>`;
     }
@@ -1988,7 +1982,7 @@
 
   function curriculumWelfare(cv) {
     const title = 'Welfare: exact log-sum CV vs Rule of a Half';
-    const head = cardHead('CIVE70120', title, 'cur-cv-title', 'Log-sum compensating variation against the linear-demand trapezoid.');
+    const head = cardHead('Methods', title, 'cur-cv-title', 'Log-sum compensating variation against the linear-demand trapezoid.');
     if (!cv || !Object.keys(cv).length) {
       return `<section class="card" aria-labelledby="cur-cv-title">${head}${stateBlock('empty', 'No welfare results', 'The server did not return a CV block.')}</section>`;
     }
@@ -2015,7 +2009,7 @@
 
   function curriculumEmdss(emdss) {
     const title = 'EM-DSS decision support';
-    const head = cardHead('CIVE70120', title, 'cur-emdss-title', 'CBA, FRA Monte Carlo and MCDA combined: Basic SMARTER with multiplicative AHP, Expert eigenvector AHP.');
+    const head = cardHead('Methods', title, 'cur-emdss-title', 'CBA, FRA Monte Carlo and MCDA combined: Basic SMARTER with multiplicative AHP, Expert eigenvector AHP.');
     if (!emdss || !Object.keys(emdss).length) {
       return `<section class="card" aria-labelledby="cur-emdss-title">${head}${stateBlock('empty', 'No EM-DSS results', 'The server did not return an EM-DSS block.')}</section>`;
     }
@@ -2067,7 +2061,7 @@
 
   function curriculumFuture(future) {
     const title = 'Future mobility matrix';
-    const head = cardHead('CIVE70120', title, 'cur-future-title', 'Multi-future scenarios under the Predict & Provide perspective.');
+    const head = cardHead('Methods', title, 'cur-future-title', 'Multi-future scenarios under the Predict & Provide perspective.');
     if (!future || !future.matrix) {
       return `<section class="card" aria-labelledby="cur-future-title">${head}${stateBlock('empty', 'No future-mobility matrix', 'The server did not return a futures block.')}</section>`;
     }
@@ -2093,7 +2087,7 @@
 
   function curriculumStakeholders(stakeholders) {
     const title = 'Stakeholder alignment and mitigation';
-    const head = cardHead('CIVE70120', title, 'cur-stake-title', 'Madrid-Plan-A style alignment matrix mapped into the DfT Five Cases and the AST.');
+    const head = cardHead('Methods', title, 'cur-stake-title', 'Madrid-Plan-A style alignment matrix mapped into the DfT Five Cases and the AST.');
     const rows = Array.isArray(stakeholders.rows) ? stakeholders.rows : [];
     if (!rows.length) {
       return `<section class="card" aria-labelledby="cur-stake-title">${head}${stateBlock('empty', 'No stakeholder matrix', 'The server did not return stakeholder rows.')}</section>`;
@@ -2145,7 +2139,7 @@
     const rows = Object.entries(entries).flatMap(([caseName, items]) => (Array.isArray(items) ? items : []).map((item) => [
       CASE_TITLES[caseName] || titleCase(caseName), item.assessment || '', item.evidence || '',
     ]));
-    const head = cardHead('CIVE70120', 'DfT Five Cases mapping', 'cur-cases-title', 'Where the curriculum assessments land in the Five Case Model.');
+    const head = cardHead('Methods', 'DfT Five Cases mapping', 'cur-cases-title', 'Where the curriculum assessments land in the Five Case Model.');
     return `<section class="card" aria-labelledby="cur-cases-title">
       ${head}
       ${rows.length ? arrayTable('Curriculum assessments by Five Case.', ['Case', 'Assessment', 'Evidence'], rows) : stateBlock('empty', 'No Five Cases mapping', 'The appraisal did not return a curriculum mapping.')}
@@ -2170,7 +2164,7 @@
     ];
     element.innerHTML = `<div class="stack">
       <section class="card" aria-labelledby="curriculum-title">
-        ${cardHead('CIVE70120', 'Curriculum methods', 'curriculum-title', 'The levers in the assumptions rail configure these methods; the values below come from the current appraisal run.')}
+        ${cardHead('Methods', 'Methods overview', 'curriculum-title', 'The levers in the assumptions rail configure these methods; the values below come from the current appraisal run.')}
         <div class="chip-row">${chips.map(([label, value]) => `<span class="metric-chip"><strong>${esc(label)}</strong> ${esc(value)}</span>`).join('')}</div>
       </section>
       ${curriculumAccessibility(curriculum)}
@@ -2839,7 +2833,7 @@
   }
 
   /* ---------------------------------------------------------------------- *
-   * Research lab: standalone CIVE70120 modules behind /api/research/<tool>
+   * Research lab: standalone research modules behind /api/research/<tool>
    * ---------------------------------------------------------------------- */
   const RESEARCH_TOOLS = [
     ['sifting', 'EAST sift'],
@@ -2863,7 +2857,7 @@
     }).join('');
     return advCard('Research lab', 'EAST sifting, TAG A2.2 switching values, tour ABM, bid-rent land market and the Flyvbjerg governance audit, computed on demand for the selected scenario.', `
       <div class="research-actions">${buttons}</div>
-      <div class="research-output" aria-live="polite">${panels || '<p class="muted">Pick a module to run it against this scenario.</p>'}</div>`, 'CIVE70120 research');
+      <div class="research-output" aria-live="polite">${panels || '<p class="muted">Pick a module to run it against this scenario.</p>'}</div>`, 'Research lab');
   }
 
   async function runResearch(tool) {

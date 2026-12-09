@@ -160,13 +160,15 @@ def trace_od(run: dict, origin: str, destination: str, purpose: str = "commute",
     balance = furness(seed, O, D)
     a_i = float(balance.row_factors[i] / O[i]) if O[i] > 0 else None
     b_j = float(balance.col_factors[j] / D[j]) if D[j] > 0 else None
+    a_text = f"{a_i:.6f}" if a_i is not None else "n/a"
+    b_text = f"{b_j:.6f}" if b_j is not None else "n/a"
     steps.append({
         "n": 4, "id": "furness", "title": "Furness balancing factors",
         "formula": "T_ij = A_i O_i B_j D_j exp(-lambda_g C_ij); IPF alternates row/column scaling",
         "inputs": {"O_i": _num(O[i], 6), "D_j": _num(D[j], 6), "gravity_lambda": gravity,
                    "row_factor": _num(balance.row_factors[i]), "col_factor": _num(balance.col_factors[j]),
                    "iterations": balance.iterations, "max_error": _num(balance.max_error, 12)},
-        "result": f"A_i = {a_i:.6f}; B_j = {b_j:.6f}; T_ij(IPF) = {balance.matrix[i, j]:.6f} "
+        "result": f"A_i = {a_text}; B_j = {b_text}; T_ij(IPF) = {balance.matrix[i, j]:.6f} "
                   f"(model T0 = {T0[i, j]:.6f})",
         "units": "factors dimensionless",
     })

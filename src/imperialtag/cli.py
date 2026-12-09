@@ -22,19 +22,25 @@ from .model import run_model
 from .reporting import assemble_result, write_outputs
 
 
+def _fmt(value, spec: str = ",.1f") -> str:
+    """Format a number that may have been nulled by jsonable (non-finite)."""
+    return "n/a" if value is None else format(value, spec)
+
+
 def _print_summary(result: dict, manifest: dict) -> None:
     k = result["kpis"]
+    mc = result["monte_carlo"]
     print(f"\n{result['meta']['name']}  ({result['meta']['slug']})")
-    print(f"  BCR               {k['bcr']:.2f}  ({k['vfm_rating']} value for money)")
-    print(f"  NPV               £{k['npv_m']:,.1f}m")
-    print(f"  Benefits / costs  £{k['benefits_m']:,.1f}m / £{k['costs_m']:,.1f}m")
-    print(f"  User benefits     £{k['user_benefits_m']:,.1f}m")
-    print(f"  Daily trips       {k['trips_scheme_daily']:,.0f}")
-    print(f"  Car vkm change    {k['car_vkm_change_daily']:+,.0f} per day")
-    print(f"  Accessibility     {k['accessibility_change_pct']:+.2f}%")
-    print(f"  Monte Carlo P5/P50/P95  {result['monte_carlo']['p5']:.2f} / "
-          f"{result['monte_carlo']['p50']:.2f} / {result['monte_carlo']['p95']:.2f}"
-          f"  P(BCR>1)={result['monte_carlo']['prob_bcr_gt_1'] * 100:.0f}%")
+    print(f"  BCR               {_fmt(k['bcr'], '.2f')}  ({k['vfm_rating']} value for money)")
+    print(f"  NPV               £{_fmt(k['npv_m'])}m")
+    print(f"  Benefits / costs  £{_fmt(k['benefits_m'])}m / £{_fmt(k['costs_m'])}m")
+    print(f"  User benefits     £{_fmt(k['user_benefits_m'])}m")
+    print(f"  Daily trips       {_fmt(k['trips_scheme_daily'], ',.0f')}")
+    print(f"  Car vkm change    {_fmt(k['car_vkm_change_daily'], '+,.0f')} per day")
+    print(f"  Accessibility     {_fmt(k['accessibility_change_pct'], '+.2f')}%")
+    print(f"  Monte Carlo P5/P50/P95  {_fmt(mc['p5'], '.2f')} / "
+          f"{_fmt(mc['p50'], '.2f')} / {_fmt(mc['p95'], '.2f')}"
+          f"  P(BCR>1)={_fmt(None if mc['prob_bcr_gt_1'] is None else mc['prob_bcr_gt_1'] * 100, '.0f')}%")
     print(f"  Outputs           {manifest['out_dir']}  ({len(manifest['files'])} files)")
 
 
@@ -128,7 +134,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 result = assemble_result(run)
                 out = PROJECT_ROOT / "outputs" / sc["slug"]
                 m = write_outputs(run, result, out)
-                print(f"  scenario {sc['slug']:<16} BCR {result['kpis']['bcr']:.2f}  "
+                print(f"  scenario {sc['slug']:<16} BCR {_fmt(result['kpis']['bcr'], '.2f')}  "
                       f"{len(m['files'])} files -> {out}")
             except Exception as exc:  # noqa: BLE001
                 failures += 1
@@ -179,7 +185,7 @@ def build_parser() -> argparse.ArgumentParser:
     v.set_defaults(func=cmd_verify)
 
     r = sub.add_parser("research",
-                       help="CIVE70120 research modules (ABM, bid-rent, governance)")
+                       help="research modules (ABM, bid-rent, governance)")
     r.add_argument("research_args", nargs=argparse.REMAINDER,
                    help="subcommand and options, e.g. 'abm --json' or 'serve --open'")
     r.set_defaults(func=cmd_research)

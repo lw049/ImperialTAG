@@ -3,7 +3,7 @@
 **UK Transport Planning & Policy Appraisal Suite** - a WebTAG-style, Five Cases transport appraisal
 engine with a UK-wide evidence base and an interactive Imperial-branded web workspace.
 
-Built for CIVE70120 at Imperial College London.
+Built at Imperial College London.
 
 ---
 

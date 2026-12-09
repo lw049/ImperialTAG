@@ -308,10 +308,6 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     }
 
 
-def mode_share_table(demand) -> dict:
-    return {"base": demand.mode_share_base, "scheme": demand.mode_share_scheme}
-
-
 # ---------------------------------------------------------------------------
 # Advanced appraisal: nested logit, WEIs, data fusion, consensus, glass box
 # ---------------------------------------------------------------------------

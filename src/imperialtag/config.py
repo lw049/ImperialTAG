@@ -252,6 +252,43 @@ def validate_scenario(sc: dict) -> list[str]:
             else:
                 if horizon < 1:
                     errors.append("'assumptions.discount.horizon_years' must be >= 1")
+                elif horizon > 200:
+                    errors.append("'assumptions.discount.horizon_years' must be <= 200")
+        values = assumptions.get("values")
+        if isinstance(values, dict):
+            for field, minimum, strict in (
+                    ("walk_speed_kmh", 0.0, True), ("car_speed_kmh", 0.0, True),
+                    ("logit_lambda", 0.0, True), ("gravity_lambda", 0.0, True),
+                    ("logsum_beta", 0.0, True), ("hansen_beta", 0.0, True),
+                    ("trips_per_person_day", 0.0, True),
+                    ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
+                    ("interchange_penalty_min", 0.0, False)):
+                if field not in values:
+                    continue
+                try:
+                    number = float(values[field])
+                except (TypeError, ValueError):
+                    errors.append(f"'assumptions.values.{field}' must be numeric")
+                    continue
+                if number < minimum or (strict and number == minimum):
+                    bound = ">" if strict else ">="
+                    errors.append(f"'assumptions.values.{field}' must be {bound} {minimum:g}")
+            if "nest_mu" in values:
+                try:
+                    mu = float(values["nest_mu"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.values.nest_mu' must be numeric")
+                else:
+                    if not 0.0 < mu <= 1.0:
+                        errors.append("'assumptions.values.nest_mu' must lie in (0, 1]")
+        if "days_per_year" in assumptions:
+            try:
+                days = float(assumptions["days_per_year"])
+            except (TypeError, ValueError):
+                errors.append("'assumptions.days_per_year' must be numeric")
+            else:
+                if not 0.0 < days <= 1000.0:
+                    errors.append("'assumptions.days_per_year' must be within (0, 1000]")
     for z in sc["zones"]:
         for field in ("id", "name", "lon", "lat", "population", "employment", "car_ownership"):
             if field not in z:
@@ -261,9 +298,12 @@ def validate_scenario(sc: dict) -> list[str]:
         for field in ("lon", "lat", "population", "employment"):
             if field in z:
                 try:
-                    float(z[field])
+                    number = float(z[field])
                 except (TypeError, ValueError):
                     errors.append(f"zone {z.get('id', '?')}: {field} must be numeric")
+                    continue
+                if field in ("population", "employment") and number < 0:
+                    errors.append(f"zone {z.get('id', '?')}: {field} must be >= 0")
     for s in sc["stations"]:
         for field in ("id", "name", "lon", "lat", "zone"):
             if field not in s:

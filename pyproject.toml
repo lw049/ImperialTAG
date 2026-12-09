@@ -9,7 +9,7 @@ description = "ImperialTAG - UK Transport Planning & Policy Appraisal Suite (Web
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Imperial College London - CIVE70120" }]
+authors = [{ name = "Imperial College London" }]
 dependencies = [
     "numpy>=1.26",
     "matplotlib>=3.8",

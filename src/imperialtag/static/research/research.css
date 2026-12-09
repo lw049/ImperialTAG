@@ -229,7 +229,7 @@ input[type="range"] {
 .metric-label { font-weight: 500; }
 .metric-value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--imperial-blue); }
 .metric-note { color: var(--imperial-slate); font-size: 0.75rem; }
-.metric-note.warn { color: var(--orange-red); font-weight: 600; }
+.metric-note.warn { color: #B01030; font-weight: 600; }
 .bar-track {
   display: block; height: 8px; border-radius: 999px;
   background: rgb(112 128 144 / 18%); overflow: hidden;

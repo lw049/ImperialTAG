@@ -260,17 +260,30 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     costs = capex_pv * capex * ((1 + ob) / (1 + base_ob)) + opex_pv * opex
     bcr = np.divide(benefits, costs, out=np.full_like(benefits, np.inf), where=costs > 0)
     finite = bcr[np.isfinite(bcr)]
-    hist_counts, hist_bins = np.histogram(finite, bins=30)
     probs = np.linspace(0.0, 1.0, 21)
-    cdf_bcr = np.quantile(finite, probs) if finite.size else np.zeros_like(probs)
+    if finite.size:
+        hist_counts, hist_bins = np.histogram(finite, bins=30)
+        cdf_bcr = np.quantile(finite, probs)
+        mean_bcr = round(float(np.mean(finite)), 4)
+        p5 = round(float(np.percentile(finite, 5)), 4)
+        p50 = round(float(np.percentile(finite, 50)), 4)
+        p95 = round(float(np.percentile(finite, 95)), 4)
+        prob1 = round(float(np.mean(finite > 1.0)), 4)
+        prob2 = round(float(np.mean(finite > 2.0)), 4)
+    else:
+        # Every draw is infinite (zero costs, positive benefits): report the limit.
+        hist_counts, hist_bins = np.zeros(30, dtype=int), np.linspace(0.0, 1.0, 31)
+        cdf_bcr = np.zeros_like(probs)
+        mean_bcr = p5 = p50 = p95 = math.inf
+        prob1 = prob2 = 1.0
     return {
         "draws": int(draws),
-        "mean_bcr": round(float(np.mean(finite)), 4),
-        "p5": round(float(np.percentile(finite, 5)), 4),
-        "p50": round(float(np.percentile(finite, 50)), 4),
-        "p95": round(float(np.percentile(finite, 95)), 4),
-        "prob_bcr_gt_1": round(float(np.mean(finite > 1.0)), 4),
-        "prob_bcr_gt_2": round(float(np.mean(finite > 2.0)), 4),
+        "mean_bcr": mean_bcr,
+        "p5": p5,
+        "p50": p50,
+        "p95": p95,
+        "prob_bcr_gt_1": prob1,
+        "prob_bcr_gt_2": prob2,
         # FRA: empirical CDF as a quantile grid, ready for a fan/cdf chart.
         "cdf": {"probabilities": [round(float(p), 4) for p in probs],
                 "bcr": [round(float(v), 4) for v in cdf_bcr]},
@@ -861,7 +874,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
             "bcr": round(amcb_benefits / amcb_costs, 4) if amcb_costs > 0 else None}
 
     # Zone benefits for the map (PV GBP m) -------------------------------------------------
-    zone_pv = zone_cs * days * float(df.sum()) / 1e6
+    zone_pv = zone_cs * days * float(np.sum(df * demand_factor)) / 1e6
 
     # SDI, MC, Tornado ---------------------------------------------------------------------
     access_change_pct = scenario.get("_access_change_pct", 0.0)
@@ -1063,7 +1076,8 @@ def ethical_appraisal_lenses(zones: list[dict], net_benefit_m: float | None = No
     pops = np.array([max(float(z.get("population", 0.0)), 0.0) for z in zones])
     benefits = np.array([float(z.get("benefit_m", 0.0) or 0.0) for z in zones])
     imd = np.array([int(z.get("imd_decile", 5)) for z in zones])
-    access = np.array([float(z.get("access_min", math.inf)) for z in zones])
+    access = np.array([float(z["access_min"]) if z.get("access_min") is not None else math.inf
+                       for z in zones])
     car = np.clip(np.array([float(z.get("car_ownership", 0.0)) for z in zones]), 0.0, 1.0)
     hansen = np.array([float(z.get("hansen_scheme", 0.0) or 0.0) for z in zones])
     # benefit_m is GBP millions, population is persons: per-capita in GBP.

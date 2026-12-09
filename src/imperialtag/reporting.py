@@ -372,7 +372,7 @@ def _md_table(rows: list[list], header: list[str]) -> str:
 def _curriculum_markdown(result: dict) -> list[str]:
     """CIVE70120 curriculum section: methods, assignment, CV, MCDA, futures,
     stakeholders and the DfT Five Cases mapping."""
-    lines = ["", "## CIVE70120 curriculum", ""]
+    lines = ["", "## Methods", ""]
     cur = result.get("curriculum") or {}
     tables = result.get("tables") or {}
     method = cur.get("accessibility_method") or (tables.get("accessibility") or {}).get(
@@ -526,7 +526,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
         f"# {meta['name']} - Appraisal Report",
         "",
         f"**ImperialTAG / WebTAG Five Cases appraisal**  ",
-        f"Imperial College London - CIVE70120  ",
+        f"Imperial College London  ",
         f"Generated {meta['generated_at']} · Price base {meta['price_base']} · "
         f"{meta['horizon_years']}-year appraisal period",
         "",
@@ -704,7 +704,8 @@ def markdown_to_html(md: str) -> str:
 
 def _html_table(rows: list[str]) -> str:
     def cells(row):
-        return [c.strip() for c in row.strip().strip("|").split("|")]
+        return [c.strip().replace("\\|", "|")
+                for c in re.split(r"(?<!\\)\|", row.strip().strip("|"))]
     header = cells(rows[0])
     body = [cells(r) for r in rows[2:]] if len(rows) > 1 else []
     thead = "".join(f"<th>{_inline_md(c)}</th>" for c in header)
@@ -840,11 +841,6 @@ def _polygon_rings(geometry: dict):
     return []
 
 
-def _mercator_y(lat: float) -> float:
-    """Web Mercator northing (radians) for a latitude in degrees."""
-    return math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
-
-
 def _strip_svg_metadata(path: Path) -> None:
     """Remove the RDF metadata block so exported SVG has no external URLs."""
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -859,8 +855,8 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
     from matplotlib.collections import PatchCollection
     import matplotlib.colors as mcolors
 
-    from .data_pipeline import (choose_tile_zoom, load_dataset, tile_lonlat,
-                                tile_path, tiles_for_bbox)
+    from .data_pipeline import (choose_tile_zoom, load_dataset, mercator_y,
+                                tile_lonlat, tile_path, tiles_for_bbox)
 
     zones = result["map"]["zones"]
     stations = result["map"]["stations"]
@@ -891,7 +887,7 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
                 continue
             img = plt.imread(path)
             lon0, lat0, lon1, lat1 = tile_lonlat(zoom, x, y)
-            ax.imshow(img, extent=(lon0, lon1, _mercator_y(lat0), _mercator_y(lat1)),
+            ax.imshow(img, extent=(lon0, lon1, mercator_y(lat0), mercator_y(lat1)),
                       origin="upper", interpolation="bilinear", zorder=0)
     except Exception:
         pass
@@ -909,7 +905,7 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
             if name not in by_borough:
                 continue
             for ring in _polygon_rings(feat.get("geometry")):
-                patches.append(MplPolygon([(lon, _mercator_y(lat)) for lon, lat in ring],
+                patches.append(MplPolygon([(lon, mercator_y(lat)) for lon, lat in ring],
                                           closed=True))
                 colors.append(by_borough[name])
         if patches:
@@ -920,7 +916,7 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
             fig.colorbar(pc, ax=ax, shrink=0.55, label="Zone user benefit (£m PV)")
             drew_poly = True
     if not drew_poly:
-        ax.scatter([z["lon"] for z in zones], [_mercator_y(z["lat"]) for z in zones],
+        ax.scatter([z["lon"] for z in zones], [mercator_y(z["lat"]) for z in zones],
                    c=[z["benefit_m"] for z in zones],
                    s=[max(20, z["population"] / 1500) for z in zones], cmap=cmap,
                    norm=norm, edgecolor=IMPERIAL_NAVY, linewidth=0.6, alpha=0.75, zorder=2)
@@ -932,17 +928,17 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
         color = {"rail": IMPERIAL_BLUE, "bus": IMPERIAL_PALETTE[1]}.get(corridor["mode"], IMPERIAL_SLATE)
         pts = [coords[s] for s in corridor["path"] if s in coords]
         if len(pts) > 1:
-            ax.plot([p[0] for p in pts], [_mercator_y(p[1]) for p in pts], color=color,
+            ax.plot([p[0] for p in pts], [mercator_y(p[1]) for p in pts], color=color,
                     linewidth=2.6 if corridor["mode"] == "rail" else 1.8, alpha=0.95,
                     zorder=5, label=corridor["service"])
     for st in stations:
         color = IMPERIAL_BLUE if "rail" in st["modes"] else IMPERIAL_PALETTE[1]
-        ax.scatter([st["lon"]], [_mercator_y(st["lat"])], s=22, facecolor="white",
+        ax.scatter([st["lon"]], [mercator_y(st["lat"])], s=22, facecolor="white",
                    edgecolor=color, linewidth=1.4, zorder=6)
     # Frame the study area in Web Mercator space.
-    ymerc = [_mercator_y(v) for v in ys]
+    ymerc = [mercator_y(v) for v in ys]
     padx = max(0.015, (max(xs) - min(xs)) * 0.04)
-    pady = max(_mercator_y(max(ys) + 0.01) - _mercator_y(max(ys)),
+    pady = max(mercator_y(max(ys) + 0.01) - mercator_y(max(ys)),
                (max(ymerc) - min(ymerc)) * 0.04)
     ax.set_xlim(min(xs) - padx, max(xs) + padx)
     ax.set_ylim(min(ymerc) - pady, max(ymerc) + pady)

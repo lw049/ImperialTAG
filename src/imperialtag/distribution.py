@@ -377,18 +377,27 @@ def _category_diagnostic(cat0: dict | None, cat1: dict | None) -> dict:
 # ---------------------------------------------------------------------------
 # Demand model
 # ---------------------------------------------------------------------------
+def _positive_share(values: np.ndarray, total: float) -> np.ndarray:
+    """Shares summing to ``total`` with no zero entry, so IPF always has support."""
+    v = np.maximum(np.asarray(values, dtype=float), 0.0)
+    if v.sum() <= 0:
+        v = np.ones_like(v)
+    share = np.maximum(v / v.sum(), 1e-12)
+    return share / share.sum() * total
+
+
 def trip_ends(zones: list[dict], purpose: str, values: dict) -> tuple[np.ndarray, np.ndarray]:
     """Origins from population, destinations from employment/population mix."""
     pop = np.array([float(z["population"]) for z in zones])
     emp = np.array([float(z["employment"]) for z in zones])
     share = float(values["purpose_shares"][purpose])
     total = pop.sum() * float(values["trips_per_person_day"]) * share
-    O = pop / pop.sum() * total
+    O = _positive_share(pop, total)
     if purpose in ("commute", "business"):
         attract = emp
     else:
         attract = 0.5 * emp + 0.5 * pop
-    D = attract / attract.sum() * total
+    D = _positive_share(attract, total)
     return O, D
 
 

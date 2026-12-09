@@ -234,7 +234,9 @@ img, svg {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
   min-width: 0;
 }
@@ -492,11 +494,6 @@ input[type='range']::-moz-range-thumb {
   box-shadow: 0 0 0 1px var(--blue);
 }
 
-input[type='range']:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-
 .slider-scale {
   display: flex;
   justify-content: space-between;
@@ -597,6 +594,11 @@ h1 {
 
 .tab-panel[hidden] {
   display: none;
+}
+
+/* A merged view keeps its own render function and container inside the host tab. */
+.tab-embed {
+  margin-top: 24px;
 }
 
 /* Layout helpers --------------------------------------------------------- */
@@ -930,11 +932,6 @@ h1 {
   border-radius: var(--radius-s);
 }
 
-.table-wrap:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
-
 table.data-table {
   width: 100%;
   min-width: 480px;
@@ -1238,10 +1235,6 @@ details.chart-data .table-wrap + .table-wrap {
 
 .basemap-layer[hidden] {
   display: none;
-}
-
-.basemap-tile {
-  pointer-events: none;
 }
 
 .map-attribution {
@@ -1804,11 +1797,6 @@ details.chart-data .table-wrap + .table-wrap {
 }
 
 /* Scenario Studio -------------------------------------------------------- */
-.header-actions {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
 /* The Studio is its own page view, not a tab under the loaded scenario. */
 .app-shell.is-studio {
   grid-template-columns: minmax(0, 1fr);
@@ -1952,14 +1940,6 @@ details.chart-data .table-wrap + .table-wrap {
 
 .field textarea {
   resize: vertical;
-}
-
-.field input:focus-visible,
-.field select:focus-visible,
-.field textarea:focus-visible,
-.cell-input:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .cell-input {
@@ -2115,11 +2095,6 @@ details.chart-data .table-wrap + .table-wrap {
   border-radius: var(--radius-s);
   background: var(--white);
   font-size: 0.875rem;
-}
-
-.place-search-row input:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .place-results {
@@ -2599,6 +2574,10 @@ details.chart-data .table-wrap + .table-wrap {
   .hero-bcr {
     margin: 0;
   }
+
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 767px) {
@@ -2608,16 +2587,24 @@ details.chart-data .table-wrap + .table-wrap {
     gap: 12px;
   }
 
+  /* Brand must never push the page wider than the viewport. */
   .brand-logo {
-    height: 28px;
+    height: 24px;
+    max-width: 52vw;
+    object-fit: contain;
+    object-position: left center;
   }
 
   .brand-name {
-    font-size: 1.25rem;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 1.125rem;
+    text-overflow: ellipsis;
   }
 
   .header-actions {
     width: 100%;
+    justify-content: flex-start;
   }
 
   .scenario-picker {
@@ -2677,6 +2664,10 @@ details.chart-data .table-wrap + .table-wrap {
   .footer-inner {
     padding: 16px;
   }
+
+  .authoring-fields {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 @media (max-width: 480px) {
@@ -2684,14 +2675,15 @@ details.chart-data .table-wrap + .table-wrap {
     grid-template-columns: 1fr;
   }
 
+  /* Keep the sticky header short: picker on its own row, actions two-up. */
   .header-actions {
-    flex-direction: column;
-    align-items: stretch;
-    flex-wrap: nowrap;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
   }
 
   .scenario-picker {
-    flex-basis: auto;
+    grid-column: 1 / -1;
   }
 
   .header-actions .btn {
@@ -2700,6 +2692,10 @@ details.chart-data .table-wrap + .table-wrap {
 
   .map-wrap {
     height: 360px;
+  }
+
+  .authoring-fields {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -2724,47 +2720,7 @@ details.chart-data .table-wrap + .table-wrap {
   }
 }
 
-/* Scenario Studio responsive */
-@media (max-width: 900px) {
-  .studio-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 767px) {
-  .header-actions {
-    justify-content: flex-start;
-  }
-
-  .authoring-fields {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-@media (max-width: 480px) {
-  .authoring-fields {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Header brand must never push the page wider than the viewport */
-@media (max-width: 767px) {
-  .brand-logo {
-    height: 24px;
-    max-width: 52vw;
-    object-fit: contain;
-    object-position: left center;
-  }
-
-  .brand-name {
-    min-width: 0;
-    overflow: hidden;
-    font-size: 1.125rem;
-    text-overflow: ellipsis;
-  }
-}
-
-/* CIVE70120 curriculum --------------------------------------------------- */
+/* Methods ----------------------------------------------------------------- */
 .rail-section {
   margin-top: 24px;
   padding-top: 18px;
@@ -2803,11 +2759,6 @@ details.chart-data .table-wrap + .table-wrap {
 
 .rail-field select:disabled {
   opacity: 0.55;
-}
-
-.rail-field select:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
 }
 
 .chip-row {

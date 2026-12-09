@@ -12,6 +12,7 @@ import io
 import json
 import mimetypes
 import re
+import shutil
 import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,7 +22,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
-                     normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
+                     normalise_scenario, resolve_scenario_path, save_scenario,
+                     scenarios_dir, validate_scenario)
 from .data_pipeline import fallback_tile_png, load_dataset, tile_path
 from .model import run_model
 from .inspector import trace_od
@@ -37,11 +39,12 @@ _CACHE_LOCK = threading.Lock()
 # Each entry keeps the full run (~4 MB), so a small cap bounds memory.
 _CACHE_MAX = 8
 _STUDIO_LOCK = threading.Lock()
-_RUN_LOCK = threading.Lock()
+_RUN_LOCK = threading.RLock()
 _SUMMARY_CACHE: dict[str, dict] = {}
 _SUGGEST_CACHE: dict[str, list] = {}
 BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class ApiError(Exception):
@@ -56,7 +59,12 @@ class ApiError(Exception):
 
 
 def _cache_key(slug: str, overrides: dict) -> str:
-    return slug + ":" + json.dumps(overrides or {}, sort_keys=True)
+    # Include the file mtime so an edited scenario cannot be served a stale result.
+    try:
+        stamp = (scenarios_dir() / f"{slug}.json").stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    return f"{slug}:{stamp}:" + json.dumps(overrides or {}, sort_keys=True)
 
 
 def _cached(slug: str, overrides: dict) -> dict | None:
@@ -82,6 +90,15 @@ def _scenario_file(slug: str) -> Path:
     if not _SLUG_RE.match(slug):
         raise ApiError(404, f"Scenario not found: {slug}")
     return scenarios_dir() / f"{slug}.json"
+
+
+def _existing_scenario_file(slug: str) -> Path:
+    """Resolve a listed scenario even when its file name differs from its slug."""
+    _scenario_file(slug)  # slug syntax first: never touch the filesystem on bad input
+    try:
+        return resolve_scenario_path(slug)
+    except ScenarioError:
+        raise ApiError(404, f"Scenario not found: {slug}") from None
 
 
 def _summary_from_result(result: dict) -> dict:
@@ -205,9 +222,7 @@ def create_scenario(raw) -> dict:
 
 
 def clone_scenario(source_slug: str, payload: dict) -> dict:
-    source = _scenario_file(source_slug)
-    if not source.is_file():
-        raise ApiError(404, f"Scenario not found: {source_slug}")
+    source = _existing_scenario_file(source_slug)
     with open(source, "r", encoding="utf-8") as fh:
         raw = json.load(fh)
     new_slug = str(payload.get("slug") or payload.get("new_slug") or "").strip().lower()
@@ -243,11 +258,12 @@ def clone_scenario(source_slug: str, payload: dict) -> dict:
 def delete_scenario(slug: str) -> dict:
     if slug in BENCHMARK_SLUGS:
         raise ApiError(403, f"Benchmark scenario '{slug}' is protected")
-    path = _scenario_file(slug)
+    path = _existing_scenario_file(slug)
     with _STUDIO_LOCK:
         if not path.is_file():
             raise ApiError(404, f"Scenario not found: {slug}")
         path.unlink()
+        shutil.rmtree(PROJECT_ROOT / "outputs" / slug, ignore_errors=True)
     _evict(slug)
     _SUMMARY_CACHE.pop(slug, None)
     return {"deleted": slug}
@@ -313,18 +329,23 @@ def suggest_location(lon: float | None, lat: float | None, q: str | None = None,
 
 def evaluate(slug: str, overrides: dict | None = None) -> dict:
     _scenario_file(slug)  # reject path separators before touching the filesystem
-    cached = _cached(slug, overrides or {})
+    overrides = overrides or {}
+    cached = _cached(slug, overrides)
     if cached is not None:
         return cached
-    scenario = apply_overrides(load_scenario(slug), overrides or {})
-    run = run_model(scenario)
-    result = assemble_result(run)
-    # CIVE70120: expose the Five Cases curriculum mapping alongside the
-    # assembled blocks (assemble_result already nests it under each case).
-    result.setdefault("five_cases", (run.get("appraisal") or {}).get("five_cases"))
-    result["_run"] = run
-    _store(slug, overrides or {}, result)
-    return result
+    with _RUN_LOCK:  # one full run at a time; re-check because another request may have finished
+        cached = _cached(slug, overrides)
+        if cached is not None:
+            return cached
+        scenario = apply_overrides(load_scenario(slug), overrides)
+        run = run_model(scenario)
+        result = assemble_result(run)
+        # CIVE70120: expose the Five Cases curriculum mapping alongside the
+        # assembled blocks (assemble_result already nests it under each case).
+        result.setdefault("five_cases", (run.get("appraisal") or {}).get("five_cases"))
+        result["_run"] = run
+        _store(slug, overrides, result)
+        return result
 
 
 def public_result(result: dict) -> dict:
@@ -462,9 +483,20 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return bool(origin) and origin != f"http://{self.headers.get('Host', '')}"
 
+    def _local_host(self) -> bool:
+        """True when the Host header names this machine (blocks DNS rebinding)."""
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            host = host[1:host.find("]")] if "]" in host else host
+        else:
+            host = host.rsplit(":", 1)[0] if ":" in host else host
+        return not host or host in _LOCAL_HOSTS
+
     # -- routing -----------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         path = urlparse(self.path).path
+        if not self._local_host():
+            return self._error(403, "Request Host is not local")
         try:
             if path in ("/", "/index.html"):
                 return self._static("index.html")
@@ -553,6 +585,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if not self._local_host():
+            self.close_connection = True
+            return self._error(403, "Request Host is not local")
         if self._cross_origin():
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
@@ -600,6 +635,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if not self._local_host():
+            self.close_connection = True
+            return self._error(403, "Request Host is not local")
         if self._cross_origin():
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
@@ -646,12 +684,13 @@ class Handler(BaseHTTPRequestHandler):
             result = evaluate(slug, {})
             run = result["_run"]
             out_dir = PROJECT_ROOT / "outputs" / slug
-            write_outputs(run, public_result(result), out_dir)
+            manifest = write_outputs(run, public_result(result), out_dir)
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-                for path in sorted(out_dir.rglob("*")):
+                for name in manifest["files"]:
+                    path = out_dir / name
                     if path.is_file():
-                        zf.write(path, arcname=f"{slug}/{path.relative_to(out_dir)}")
+                        zf.write(path, arcname=f"{slug}/{name}")
             body = buf.getvalue()
         return self._send(200, body, "application/zip",
                           {"Content-Disposition": f'attachment; filename="imperialtag-{slug}.zip"'})
@@ -661,6 +700,8 @@ def serve(host: str = "127.0.0.1", port: int = 8600, open_browser: bool = False,
           verbose: bool = False) -> None:
     server = ThreadingHTTPServer((host, port), Handler)
     server.verbose = verbose  # type: ignore[attr-defined]
+    if host not in _LOCAL_HOSTS:
+        print(f"warning: this API has no login; binding {host} exposes it beyond this machine.")
     url = f"http://{host}:{port}/"
     print(f"ImperialTAG web app running at {url}")
     print("Press Ctrl+C to stop.")

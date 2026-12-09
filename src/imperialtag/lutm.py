@@ -137,7 +137,11 @@ def run_lutm(zones: list[dict], transport_fn, years: int = 5,
     rows: list[dict] = []
     converged = False
     last_change = float("inf")
-    for year in range(1, max(int(years), 0) + 1):
+    horizon = int(years)
+    if not 0 <= horizon <= 50:
+        # cap: each year is a full O(n^2) transport pass; long horizons belong in a batch job.
+        raise ValueError("lutm years must be within [0, 50]")
+    for year in range(1, horizon + 1):
         for zone, p, e in zip(work, pop, emp):
             zone["population"], zone["employment"] = float(p), float(e)
         transport = transport_fn(work)

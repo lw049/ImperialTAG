@@ -25,13 +25,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import PROJECT_ROOT
-from .spatial import NearestIndex
+from .spatial import NearestIndex, haversine_m
 
 # United Kingdom extent (lon_min, lat_min, lon_max, lat_max), including the
 # western isles and Shetland.  Everything defaults to the UK now.
 UK_BBOX = (-8.65, 49.86, 1.77, 60.86)
 DEFAULT_BBOX = UK_BBOX
-USER_AGENT = "ImperialTAG-CIVE70120/1.0"
+USER_AGENT = "ImperialTAG/1.0"
 MANIFEST_NAME = "manifest.json"
 
 # The eight UK metros used for detailed (z11-13) tile coverage.  London keeps
@@ -159,9 +159,8 @@ def _http_get(url: str, params: dict | None = None, timeout: int = 60,
                 import urllib.parse
                 import urllib.request
 
-                if params:
-                    url = url + "?" + urllib.parse.urlencode(params)
-                req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+                req_url = url + ("?" + urllib.parse.urlencode(params) if params else "")
+                req = urllib.request.Request(req_url, headers={"User-Agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     return resp.read()
         except Exception as exc:  # noqa: BLE001 - retried then re-raised
@@ -631,12 +630,8 @@ def fallback_osm_graph(kind: str, ctx: dict):
 
 
 def haversine_km(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
-    r = 6371.0088
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = p2 - p1
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
+    """Great-circle distance in km (the one implementation lives in spatial.haversine_m)."""
+    return haversine_m(lon1, lat1, lon2, lat2) / 1000.0
 
 
 # ---------------------------------------------------------------------------
@@ -1029,28 +1024,20 @@ TILE_INK = (0, 62, 116)
 _TILE_CACHE: dict[str, Any] = {}
 
 
-def _ring_bbox(ring) -> tuple[float, float, float, float]:
-    xs = [p[0] for p in ring]
-    ys = [p[1] for p in ring]
-    return min(xs), min(ys), max(xs), max(ys)
+def mercator_y(lat: float) -> float:
+    """Web Mercator northing (radians) for a latitude in degrees."""
+    lat_r = math.radians(max(-85.05112878, min(85.05112878, lat)))
+    return math.log(math.tan(math.pi / 4.0 + lat_r / 2.0))
 
 
 def _merc(lat: float) -> float:
     """Web Mercator y fraction in [0, 1] (0 = north edge)."""
-    lat_r = math.radians(max(-85.05112878, min(85.05112878, lat)))
-    return (1.0 - math.asinh(math.tan(lat_r)) / math.pi) / 2.0
+    return (1.0 - mercator_y(lat) / math.pi) / 2.0
 
 
 def _bbox_overlaps(a: tuple[float, float, float, float],
                    b: tuple[float, float, float, float]) -> bool:
     return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
-
-
-def _tile_px(lon: float, lat: float, z: int, x: int, y: int) -> tuple[float, float]:
-    """Pixel position of lon/lat inside tile z/x/y (Web Mercator)."""
-    n = 2 ** z
-    return (lon + 180.0) / 360.0 * n * TILE_SIZE - x * TILE_SIZE, \
-        _merc(lat) * n * TILE_SIZE - y * TILE_SIZE
 
 
 def _projected_ring(ring) -> tuple:
@@ -1513,6 +1500,28 @@ def _write_dataset(name: str, path: Path, data: Any) -> int:
     raise ValueError(f"unknown format {fmt}")
 
 
+def _adopt_entry(name: str, path: Path, spec: dict) -> dict:
+    """Manifest entry for a file that exists but was not recorded (lost manifest)."""
+    try:
+        if spec["format"] == "csv":
+            with open(path, "r", encoding="utf-8", newline="") as fh:
+                records = max(sum(1 for _ in fh) - 1, 0)
+        elif spec["format"] == "geojson":
+            records = len(json.loads(path.read_text(encoding="utf-8")).get("features", []))
+        else:
+            records = 0
+    except (OSError, ValueError):
+        records = 0
+    return {
+        "name": name, "kind": spec["kind"], "format": spec["format"],
+        "path": str(path.relative_to(PROJECT_ROOT)) if path.is_relative_to(PROJECT_ROOT) else str(path),
+        "source": spec["source"], "status": "adopted", "error": None,
+        "records": records, "bytes": path.stat().st_size,
+        "sha256": sha256_file(path),
+        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
 def ensure_dataset(name: str, online: bool = False, force: bool = False,
                    ctx: dict | None = None, root: Path | None = None,
                    retries: int = 1) -> dict:
@@ -1525,6 +1534,13 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
     ctx = dict(ctx or {})
     path = dataset_path(name, root)
     manifest = load_manifest(root)
+
+    if not force and path.exists() and path.stat().st_size > 0 \
+            and name not in manifest["datasets"]:
+        # Adopt an untracked file instead of overwriting it with the fallback.
+        manifest["datasets"][name] = _adopt_entry(name, path, spec)
+        save_manifest(manifest, root)
+        return manifest["datasets"][name]
 
     if not force and is_cached(name, root):
         entry = manifest["datasets"][name]
@@ -1678,27 +1694,36 @@ def _lad_points() -> list[dict]:
     return points
 
 
+def _stop_point(row: dict) -> dict | None:
+    try:
+        stop_name = str(row.get("CommonName", ""))
+        return {"name": stop_name, "atco": str(row.get("ATCOCode", "")),
+                "lon": float(row["Longitude"]), "lat": float(row["Latitude"]),
+                "low": stop_name.lower()}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _stop_points() -> list[dict]:
     """NaPTAN stops (UK first, then London) as plain dicts for the index/search."""
     if "stops" in _SUGGEST:
         return _SUGGEST["stops"]
-    rows: list[dict] = []
-    # UK-wide stops first, then the detailed London extract; both are kept so a
-    # sparse UK fallback never hides the real London stops.
+    points: list[dict] = []
+    # Stream the CSV: materialising every row first costs hundreds of MB.  UK-wide
+    # stops come first, then the detailed London extract.
     for name in ("naptan_uk", "naptan"):
-        if is_cached(name):
-            rows.extend(load_dataset(name))
-    if not rows:
-        rows = fallback_naptan({})
-    points = []
-    for row in rows:
-        try:
-            stop_name = str(row.get("CommonName", ""))
-            points.append({"name": stop_name, "atco": str(row.get("ATCOCode", "")),
-                           "lon": float(row["Longitude"]), "lat": float(row["Latitude"]),
-                           "low": stop_name.lower()})
-        except (KeyError, TypeError, ValueError):
+        if not is_cached(name):
             continue
+        with open(dataset_path(name), "r", encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                point = _stop_point(row)
+                if point is not None:
+                    points.append(point)
+    if not points:
+        for row in fallback_naptan({}):
+            point = _stop_point(row)
+            if point is not None:
+                points.append(point)
     _SUGGEST["stops"] = points
     return points
 
@@ -1722,10 +1747,10 @@ def _nearest_stop(lon: float, lat: float) -> dict | None:
 def _place_entries() -> list[tuple]:
     """Search rows for every LAD, city and stop; built once per process."""
     if "place_entries" not in _SUGGEST:
-        entries = [(0, p["low"], p["name"], p["lon"], p["lat"], "lad") for p in _lad_points()]
-        entries += [(0, name.lower(), name, c["lon"], c["lat"], "city")
-                    for name, c in UK_CITIES.items()]
-        entries += [(1, p["low"], p["name"], p["lon"], p["lat"], "stop") for p in _stop_points()]
+        entries = [(0, p, "lad") for p in _lad_points()]
+        entries += [(0, {"low": name.lower(), "name": name, "lon": c["lon"], "lat": c["lat"]},
+                     "city") for name, c in UK_CITIES.items()]
+        entries += [(1, p, "stop") for p in _stop_points()]
         _SUGGEST["place_entries"] = entries
     return _SUGGEST["place_entries"]
 
@@ -1735,13 +1760,13 @@ def _place_matches(q: str, limit: int = 8) -> list[dict]:
     needle = q.strip().lower()
     if not needle:
         return []
-    entries = _place_entries()
     scored = []
-    for kind_rank, low, name, lon, lat, kind in entries:
+    for kind_rank, point, kind in _place_entries():
+        low, name = point["low"], point["name"]
         if low.startswith(needle):
-            scored.append((0, kind_rank, len(name), name, lon, lat, kind))
+            scored.append((0, kind_rank, len(name), name, point["lon"], point["lat"], kind))
         elif needle in low:
-            scored.append((1, kind_rank, len(name), name, lon, lat, kind))
+            scored.append((1, kind_rank, len(name), name, point["lon"], point["lat"], kind))
     scored.sort()
     out: list[dict] = []
     seen: set[tuple] = set()
