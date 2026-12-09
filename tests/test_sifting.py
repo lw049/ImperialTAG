@@ -53,9 +53,9 @@ def test_uk_packs_validate_and_declare_calibration(packs):
         assert len(sc["zones"]) >= 8 and len(sc["stations"]) >= 8 and len(sc["services"]) >= 4
 
 
-def test_legacy_londontag_schema_is_accepted():
+def test_legacy_schema_is_canonicalised():
     raw = json.loads((PACK_DIR / "cardiff_metro_tod.json").read_text(encoding="utf-8"))
-    raw["schema"] = "londontag.scenario/1"
+    raw["schema"] = "old.scenario/1"
     assert normalise_scenario(raw)["schema"] == "imperialtag.scenario/1"
 
 

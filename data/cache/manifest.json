@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-09T00:00:27+00:00",
+  "generated": "2026-12-09T09:32:44+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -139,22 +139,22 @@
       "source": "CartoDB Positron / OpenStreetMap",
       "status": "online",
       "error": null,
-      "records": 763,
-      "bytes": 21585758,
-      "sha256": "cddd15a787d2dc7623f795f2127b630fcbc2eeb9c861f56ac63e076bb3be6eae",
-      "fetched_at": "2026-12-08T23:16:32+00:00",
+      "records": 785,
+      "bytes": 21677622,
+      "sha256": "7cffd76baa44b0cc766e6c5fa2364eed1c21d513bac6d82885dc3dffcdf70805",
+      "fetched_at": "2026-12-09T09:26:36+00:00",
       "detail": {
-        "total": 763,
+        "total": 785,
         "real": 724,
-        "fallback": 39,
+        "fallback": 61,
         "providers": {
-          "fallback": 39,
+          "fallback": 61,
           "osm": 724
         },
         "by_zoom": {
           "6": 12,
-          "7": 32,
-          "8": 112,
+          "7": 40,
+          "8": 126,
           "11": 45,
           "12": 130,
           "13": 432

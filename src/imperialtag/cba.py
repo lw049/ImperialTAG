@@ -14,6 +14,7 @@ import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
+from .healthy_streets import appraisal_summary
 
 HORIZON_DEFAULT = 60
 
@@ -40,7 +41,8 @@ def rule_of_half(T0: np.ndarray, T1: np.ndarray, GC0: np.ndarray,
     T1 = np.asarray(T1, dtype=float)
     GC0 = np.asarray(GC0, dtype=float)
     GC1 = np.asarray(GC1, dtype=float)
-    delta = GC0 - GC1
+    with np.errstate(invalid="ignore"):
+        delta = GC0 - GC1
     out = 0.5 * (T0 + T1) * delta
     return np.where(np.isfinite(out), out, 0.0)
 
@@ -184,7 +186,7 @@ def _clip7(x: float) -> int:
 
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
-              equity_flags: list[dict]) -> dict:
+              equity_flags: list[dict], healthy_streets: dict | None = None) -> dict:
     """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3."""
     major = sum(1 for f in equity_flags if f["severity"] == "major")
     moderate = sum(1 for f in equity_flags if f["severity"] == "moderate")
@@ -197,6 +199,14 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
         "Physical activity": _clip7(2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0)),
         "Noise": _clip7(2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0)),
     }
+    if healthy_streets is not None:
+        hs = appraisal_summary(healthy_streets)
+        # Healthy Streets shifts the base by one step per 5-10 pp Indicator delta, capped +/-2.
+        for impact, key, divisor in (("Accessibility", "delta_pct", 5.0),
+                                     ("Severance", "easy_to_cross_delta", 5.0),
+                                     ("Accidents", "safety_delta", 10.0),
+                                     ("Physical activity", "active_travel_delta", 10.0)):
+            base[impact] += max(-2, min(2, round((hs.get(key) or 0.0) / divisor)))
     matrix = []
     for group in SDI_GROUPS:
         weights = _SDI_WEIGHTS[group]
@@ -240,7 +250,6 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     base_ob = streams["optimism_bias"]
     opex = rng.lognormal(mean=0.0, sigma=0.10, size=draws)
 
-    pv_user = np.array([_pv(streams["user"], df) for _ in range(1)])[0]
     user_g = np.array([_pv(streams["user"], df, g) for g in growth])
     rev_g = np.array([_pv(streams["revenue"], df, g) for g in growth])
     ext_g = np.array([_pv(streams["externality"], df, g) for g in growth])
@@ -554,16 +563,16 @@ _STAKEHOLDER_DEFAULTS = {"interest": 3, "influence": 3, "position": 0,
                          "five_case": "Management", "ast_area": "Social - Accessibility",
                          "objective_support": {}}
 DEFAULT_STAKEHOLDERS = [
-    {"name": "Transport for London", "interest": 5, "influence": 5, "position": 1,
-     "mitigation": "Sponsor; align with the Mayor's Transport Strategy.",
+    {"name": "Transport authority (sponsor)", "interest": 5, "influence": 5, "position": 1,
+     "mitigation": "Sponsor; align with the authority's transport strategy.",
      "five_case": "Strategic", "ast_area": "Public accounts - Exchequer"},
     {"name": "Department for Transport", "interest": 5, "influence": 5, "position": 1,
      "mitigation": "Green Book assurance gates; TEE and AMCB scrutiny.",
      "five_case": "Economic", "ast_area": "Economy - Wider impacts"},
-    {"name": "GLA / Mayor's Office", "interest": 4, "influence": 5, "position": 1,
-     "mitigation": "Align with London Plan housing and growth targets.",
+    {"name": "Mayor / Combined Authority", "interest": 4, "influence": 5, "position": 1,
+     "mitigation": "Align with the regional spatial plan and housing targets.",
      "five_case": "Strategic", "ast_area": "Economy - Regeneration"},
-    {"name": "Borough councils", "interest": 4, "influence": 4, "position": 0,
+    {"name": "Local councils", "interest": 4, "influence": 4, "position": 0,
      "mitigation": "Co-design highway works; section 278 agreements.",
      "five_case": "Commercial", "ast_area": "Social - Severance"},
     {"name": "Residents near works", "interest": 5, "influence": 2, "position": -1,
@@ -736,8 +745,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         # Allocate OD surplus to zones 50/50 for the map.
         zone_cs += 0.5 * (cs.sum(axis=1) + cs.sum(axis=0))
         # CIVE70120 welfare: exact log-sum CV against the Rule of a Half.
+        # Both take the per-mode cost stack; C0/C1 are already logsummed.
         cv_by_purpose[purpose] = rule_of_half_comparison(
-            T0, T1, arr["C0"], arr["C1"], lam, beta_ls,
+            T0, T1, arr["c0"], arr["c1"], lam, beta_ls,
             income=income_proxy, income_effect=income_effect)
         c0_samples.append(arr["C0"][np.isfinite(arr["C0"])])
         c1_samples.append(arr["C1"][np.isfinite(arr["C1"])])
@@ -855,10 +865,11 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
 
     # SDI, MC, Tornado ---------------------------------------------------------------------
     access_change_pct = scenario.get("_access_change_pct", 0.0)
+    healthy = scenario.get("_healthy_streets")
     trips_change_pct = ((demand.totals["trips_scheme_daily"] - demand.totals["trips_base_daily"])
                         / max(demand.totals["trips_base_daily"], 1e-9) * 100.0)
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
-                    trips_change_pct, equity_flags)
+                    trips_change_pct, equity_flags, healthy_streets=healthy)
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "capex": capex_stream, "opex": opex_stream,
                "optimism_bias": float(appraisal["optimism_bias_pct"]) / 100.0}
@@ -975,6 +986,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                             "rows": pa_rows, "total": pa_total},
         "amcb": amcb,
         "sdi": sdi,
+        "healthy_streets": healthy,
         "monte_carlo": mc,
         "tornado": tor,
         "annual": annual,

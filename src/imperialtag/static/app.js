@@ -787,6 +787,7 @@
     renderMapTab();
     renderDemand();
     renderAppraisal();
+    renderHealthyStreets();
     renderCurriculum();
     renderDistribution();
     renderStrategy();
@@ -801,7 +802,7 @@
   }
 
   const FOCUS_ATTRS = ['data-studio-field', 'data-compare-slug', 'data-authoring-mode',
-    'data-preset', 'data-zone-field', 'data-link-field', 'data-shock-field', 'data-station-field'];
+    'data-preset', 'data-zone-field', 'data-link-field', 'data-shock-field', 'data-station-field', 'data-hs-preset', 'data-hs-index'];
 
   function captureFocus() {
     const active = document.activeElement;
@@ -809,7 +810,7 @@
     for (const attr of FOCUS_ATTRS) {
       const value = active.getAttribute(attr);
       if (value !== null) {
-        return { attr, value, scope: active.getAttribute('data-zone-id') || active.getAttribute('data-station-id') || '' };
+        return { attr, value, scope: active.getAttribute('data-zone-id') || active.getAttribute('data-station-id') || active.getAttribute('data-hs-layout') || '' };
       }
     }
     return active.id ? { id: active.id } : null;
@@ -821,7 +822,7 @@
     if (!target && token.attr) {
       const nodes = $$(`[${token.attr}="${cssEscape(token.value)}"]`);
       target = token.scope
-        ? nodes.find((node) => (node.getAttribute('data-zone-id') || node.getAttribute('data-station-id')) === token.scope)
+        ? nodes.find((node) => (node.getAttribute('data-zone-id') || node.getAttribute('data-station-id') || node.getAttribute('data-hs-layout')) === token.scope)
         : nodes[0];
     }
     if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
@@ -1728,6 +1729,140 @@
           : stateBlock('empty', 'No AMCB data', 'The server did not return an AMCB.')}
         ${amcbRows.length ? amcbStrip : ''}
       </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Healthy Streets junction audit
+   * ---------------------------------------------------------------------- */
+  // Mirrors the TfL workbook constants in imperialtag/healthy_streets.py: with
+  // no build step the Indicator names and maxima have to live here too.
+  const HS_INDICATORS = [
+    { name: 'Pedestrians from all walks of life', max: 93 },
+    { name: 'Easy to cross', max: 27 },
+    { name: 'Shade and shelter', max: 6 },
+    { name: 'Places to stop and rest', max: 15 },
+    { name: 'Not too noisy', max: 15 },
+    { name: 'People choose to walk, cycle and use public transport', max: 93 },
+    { name: 'People feel safe', max: 57 },
+    { name: 'Things to see and do', max: 12 },
+    { name: 'People feel relaxed', max: 90 },
+    { name: 'Clean air', max: 12 },
+  ];
+  const HS_STATUS = {
+    clear: { label: 'Red flags clear', tone: 'ok' },
+    flags: { label: 'Red flags raised', tone: 'bad' },
+    incomplete: { label: 'Audit incomplete', tone: 'warn' },
+    not_assessed: { label: 'Not assessed', tone: 'neutral' },
+  };
+
+  function hsStatusBadge(status) {
+    const config = HS_STATUS[status] || { label: humanise(status || 'Not assessed'), tone: 'neutral' };
+    return `<span class="hs-badge hs-badge--${config.tone}">${esc(config.label)}</span>`;
+  }
+
+  function hsBar(pct, delta) {
+    const width = Math.max(0, Math.min(100, toNum(pct) ?? 0));
+    const change = toNum(delta);
+    const tone = change > 0 ? ' is-up' : change < 0 ? ' is-down' : '';
+    return `<div class="hs-bar" aria-hidden="true"><span class="hs-bar-fill${tone}" style="width:${width.toFixed(1)}%"></span></div>`;
+  }
+
+  function renderHealthyStreets() {
+    const element = $('#panel-healthy');
+    if (!element || gatePanel(element, 'Healthy Streets')) return;
+    const hs = state.result.healthy_streets;
+    if (!hs || typeof hs !== 'object') {
+      element.innerHTML = `<div class="stack"><section class="card">
+        ${stateBlock('empty', 'No Healthy Streets audit', 'This scenario has no healthy_streets block, so there is no junction audit to show. Add one in the Scenario Studio under “Healthy Streets & junction audit” in Step 3.')}
+      </section></div>`;
+      return;
+    }
+
+    const overall = hs.overall || {};
+    const indicators = Array.isArray(hs.indicators) ? hs.indicators : [];
+    const metrics = Array.isArray(hs.metrics) ? hs.metrics : [];
+    const flags = Array.isArray(hs.red_flags) ? hs.red_flags : [];
+    const delta = toNum(overall.delta_pct);
+    const upliftClass = delta === null ? '' : delta > 0 ? ' is-beneficial' : delta < 0 ? ' is-adverse' : '';
+
+    const indicatorRows = indicators.map((row) => {
+      const rowDelta = toNum(row.delta_pct);
+      return `<tr>
+        <th scope="row">${esc(row.name || '–')}</th>
+        <td class="num">${fmtPct(row.existing_pct)}</td>
+        <td class="num">${fmtPct(row.proposed_pct)}</td>
+        <td class="num hs-delta${rowDelta > 0 ? ' is-pos' : rowDelta < 0 ? ' is-neg' : ''}">${fmtPp(row.delta_pct)}</td>
+        <td class="hs-bar-cell">${hsBar(row.proposed_pct, row.delta_pct)}</td>
+      </tr>`;
+    }).join('');
+
+    const metricRows = metrics.map((metric) => `<tr${metric.zero_capable ? ' class="is-zero-capable"' : ''}>
+      <th scope="row"><span class="hs-metric-n">${esc(metric.metric)}</span> ${esc(metric.name || '–')}</th>
+      <td class="num">${fmtNum(metric.existing_score, 0)}</td>
+      <td class="num">${fmtNum(metric.proposed_score, 0)}</td>
+      <td>${metric.zero_capable ? '<span class="hs-tag hs-tag--zero">Zero-capable</span>' : '–'}</td>
+    </tr>`).join('');
+
+    const flagItems = flags.map((flag) => `<li class="hs-flag">
+      <p class="hs-flag-head"><strong>${flag.metric !== undefined ? `Metric ${esc(flag.metric)} · ` : ''}${esc(flag.name || 'Red flag')}</strong></p>
+      <p class="hs-flag-msg">${esc(flag.message || '')}</p>
+      ${Array.isArray(flag.layouts) && flag.layouts.length ? `<p class="hs-flag-layouts">${flag.layouts.map((layout) => `<span class="hs-tag${layout === 'proposed' ? ' hs-tag--proposed' : ''}">${esc(titleCase(layout))}</span>`).join(' ')}</p>` : ''}
+    </li>`).join('');
+
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="hs-title">
+        <div class="card-head">
+          <div>
+            <p class="eyebrow">TfL Healthy Streets</p>
+            <h2 id="hs-title">Junction audit</h2>
+            <p class="card-sub">The 10 Healthy Streets Indicators scored for the existing and proposed layouts${hs.source ? ` from ${hs.source === 'metrics' ? 'designer metric scores' : 'Indicator scores'}` : ''}.</p>
+          </div>
+          ${hsStatusBadge(hs.red_flag_status)}
+        </div>
+        <p class="hs-overall">
+          <span class="hs-score"><span class="hs-score-label">Base</span>${fmtPct(overall.existing_pct)}</span>
+          <span class="hs-arrow" aria-hidden="true">→</span>
+          <span class="hs-score hs-score--proposed"><span class="hs-score-label">Proposed</span>${fmtPct(overall.proposed_pct)}</span>
+          <span class="hs-uplift${upliftClass}">${fmtPp(delta)}</span>
+        </p>
+        ${statStrip([
+          ['Base raw', `${fmtNum(overall.existing_raw, 0)} / ${fmtNum(overall.max, 0)}`],
+          ['Proposed raw', `${fmtNum(overall.proposed_raw, 0)} / ${fmtNum(overall.max, 0)}`],
+          ['Indicators', fmtNum(indicators.length, 0)],
+          ['Metrics', fmtNum(metrics.length, 0)],
+        ])}
+        ${hs.source_note ? `<p class="hs-source">Source: ${esc(hs.source_note)}</p>` : ''}
+        ${hs.red_flag_status === 'incomplete' ? '<p class="hs-source">Some existing metrics are N/A, so the red-flag check is incomplete.</p>' : ''}
+        ${hs.red_flag_status === 'not_assessed' ? '<p class="hs-source">Indicator-level submissions do not score individual metrics, so red flags were not assessed.</p>' : ''}
+      </section>
+
+      <section class="card" aria-labelledby="hs-indicators-title">
+        ${cardHead('Indicators', 'Healthy Streets Indicators', 'hs-indicators-title', 'Base and proposed percentages with the change in percentage points.')}
+        ${indicators.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Healthy Streets Indicator scores">
+          <table class="data-table hs-table">
+            <caption>Indicator percentages; the bar shows the proposed score.</caption>
+            <thead><tr><th scope="col">Indicator</th><th scope="col" class="num">Base %</th><th scope="col" class="num">Proposed %</th><th scope="col" class="num">Delta pp</th><th scope="col">Proposed score</th></tr></thead>
+            <tbody>${indicatorRows}</tbody>
+          </table>
+        </div>` : stateBlock('empty', 'No Indicator rows', 'The server did not return Indicator scores.')}
+      </section>
+
+      ${metrics.length ? `<section class="card" aria-labelledby="hs-metrics-title">
+        ${cardHead('Metrics', 'Metric scores', 'hs-metrics-title', 'Designer-check metrics scored 0–3. Zero-capable metrics are highlighted because a zero is a road-danger red flag.')}
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Healthy Streets metric scores">
+          <table class="data-table hs-table hs-metrics-table">
+            <caption>Metric scores for each layout.</caption>
+            <thead><tr><th scope="col">Metric</th><th scope="col" class="num">Base</th><th scope="col" class="num">Proposed</th><th scope="col">Zero-capable</th></tr></thead>
+            <tbody>${metricRows}</tbody>
+          </table>
+        </div>
+      </section>` : ''}
+
+      ${flags.length ? `<section class="card" aria-labelledby="hs-flags-title">
+        ${cardHead('Safety', 'Red flags', 'hs-flags-title', 'A zero on a zero-capable metric marks a known road-danger issue that needs a design response.')}
+        <ul class="hs-flag-list">${flagItems}</ul>
+      </section>` : ''}
     </div>`;
   }
 
@@ -3307,6 +3442,42 @@
     });
   }
 
+  function healthyStreetsFormMarkup(working) {
+    const hs = working.healthy_streets || {};
+    const indicators = hs.indicators || {};
+    const existing = Array.isArray(indicators.existing) ? indicators.existing : [];
+    const proposed = Array.isArray(indicators.proposed) ? indicators.proposed : [];
+    const metricMode = Boolean(hs.metrics);
+    const rows = HS_INDICATORS.map((indicator, index) => `<tr>
+      <th scope="row">${esc(indicator.name)}</th>
+      <td class="num">${fmtNum(indicator.max, 0)}</td>
+      <td class="num"><input class="cell-input" type="number" min="0" max="${indicator.max}" step="any" value="${escAttr(existing[index] ?? 0)}" data-hs-index="${index}" data-hs-layout="existing" aria-label="${escAttr(`${indicator.name}: existing raw score, 0 to ${indicator.max}`)}"></td>
+      <td class="num"><input class="cell-input" type="number" min="0" max="${indicator.max}" step="any" value="${escAttr(proposed[index] ?? 0)}" data-hs-index="${index}" data-hs-layout="proposed" aria-label="${escAttr(`${indicator.name}: proposed raw score, 0 to ${indicator.max}`)}"></td>
+    </tr>`).join('');
+    return `<fieldset class="hs-fieldset">
+      <legend class="studio-subtitle">Healthy Streets &amp; junction audit</legend>
+      <p class="studio-note">Optional. Raw Indicator scores feed the walk/interchange coupling and the SDI. All-zero scores still count as a 0% audit - delete the block in the raw JSON drawer to remove it.</p>
+      ${metricMode ? '<p class="studio-note">This scenario is scored at metric level; edit its metrics in the raw JSON drawer. Indicator edits here are ignored while a metrics block is present.</p>' : ''}
+      <div class="hs-preset-row">
+        <label class="field" for="studio-hs-preset"><span class="field-label">Junction preset</span>
+          <select id="studio-hs-preset" data-hs-preset${metricMode ? ' disabled' : ''}>
+            <option value="none">No preset</option>
+            <option value="do-nothing">Do nothing (proposed = existing)</option>
+            <option value="junction-upgrade">Junction upgrade (existing + 1)</option>
+            <option value="exemplar">Exemplar (proposed = maximum)</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Healthy Streets Indicator inputs">
+        <table class="data-table studio-zones hs-table">
+          <caption>Raw Indicator scores for the existing and proposed layouts, each between 0 and its maximum.</caption>
+          <thead><tr><th scope="col">Indicator</th><th scope="col" class="num">Max</th><th scope="col" class="num">Existing</th><th scope="col" class="num">Proposed</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </fieldset>`;
+  }
+
   function studioFormMarkup(working) {
     const appraisal = ensurePath(working, 'assumptions.appraisal');
     const discount = ensurePath(working, 'assumptions.discount');
@@ -3375,6 +3546,7 @@
             <tbody>${zoneRows}</tbody>
           </table>
         </div>` : stateBlock('empty', 'No zones', 'This scenario has no zones yet; place a stop on the map to create one.')}
+        ${healthyStreetsFormMarkup(working)}
         <h4 class="studio-subtitle">Document sync</h4>
         ${rawDrawerMarkup(working)}
         <div class="studio-actions studio-actions--primary">
@@ -3422,6 +3594,10 @@
       ['Mode shift: bus', (k) => fmtPp(k.mode_shift_pp?.bus)],
       ['Mode shift: rail', (k) => fmtPp(k.mode_shift_pp?.rail)],
       ['SDI severance flags', (k) => `${fmtNum(k.severance_flags ?? 0, 0)} zones${k.severance_major ? ` · ${fmtNum(k.severance_major, 0)} major` : ''}`],
+      ['HS overall (base)', (k) => fmtPct(k.healthy_streets?.existing_pct)],
+      ['HS overall (proposed)', (k) => fmtPct(k.healthy_streets?.proposed_pct)],
+      ['HS uplift', (k) => fmtPp(k.healthy_streets?.delta_pct)],
+      ['HS red flags', (k) => (k.healthy_streets?.red_flag_status ? (HS_STATUS[k.healthy_streets.red_flag_status]?.label || humanise(k.healthy_streets.red_flag_status)) : '–')],
     ];
     return `<section class="card" aria-labelledby="compare-title">
       <div class="card-head"><div><p class="eyebrow">Sifting</p><h2 id="compare-title">Option comparison</h2><p class="card-sub">Select two or three scenarios to compare their appraisal outcomes side by side.</p></div></div>
@@ -3704,6 +3880,65 @@
     syncRawDrawer();
   }
 
+  function hsInputValues() {
+    const existing = HS_INDICATORS.map(() => 0);
+    const proposed = HS_INDICATORS.map(() => 0);
+    $$('[data-hs-layout][data-hs-index]').forEach((input) => {
+      const index = Number(input.dataset.hsIndex);
+      const indicator = HS_INDICATORS[index];
+      if (!indicator) return;
+      const entered = toNum(input.value) ?? 0;
+      const value = Math.min(indicator.max, Math.max(0, entered));
+      if (value !== entered) input.value = String(value);
+      if (input.dataset.hsLayout === 'proposed') proposed[index] = value;
+      else existing[index] = value;
+    });
+    return { existing, proposed };
+  }
+
+  function ensureHsIndicators(working) {
+    const hs = working.healthy_streets || (working.healthy_streets = {});
+    const indicators = hs.indicators || (hs.indicators = {});
+    // The form always edits raw scores, even if the block arrived in percent.
+    indicators.units = 'raw';
+    if (!Array.isArray(indicators.existing)) indicators.existing = HS_INDICATORS.map(() => 0);
+    if (!Array.isArray(indicators.proposed)) indicators.proposed = HS_INDICATORS.map(() => 0);
+    return indicators;
+  }
+
+  function handleHsField() {
+    const working = state.studio.working;
+    if (!working) return;
+    const indicators = ensureHsIndicators(working);
+    const values = hsInputValues();
+    indicators.existing = values.existing;
+    indicators.proposed = values.proposed;
+    syncRawDrawer();
+  }
+
+  function applyHsPreset(value) {
+    const working = state.studio.working;
+    if (!working || value === 'none') return;
+    const indicators = ensureHsIndicators(working);
+    const existing = indicators.existing.map((item) => toNum(item) ?? 0);
+    indicators.existing = existing;
+    indicators.proposed = HS_INDICATORS.map((indicator, index) => {
+      const base = Math.min(indicator.max, Math.max(0, existing[index] ?? 0));
+      if (value === 'do-nothing') return base;
+      if (value === 'junction-upgrade') return Math.min(indicator.max, base + 1);
+      if (value === 'exemplar') return indicator.max;
+      return base;
+    });
+    // Update the inputs in place so the preset select keeps its selection.
+    $$('[data-hs-layout][data-hs-index]').forEach((input) => {
+      const index = Number(input.dataset.hsIndex);
+      const source = input.dataset.hsLayout === 'proposed'
+        ? indicators.proposed : indicators.existing;
+      if (source[index] !== undefined) input.value = String(source[index]);
+    });
+    syncRawDrawer();
+  }
+
   function handleStationField(target) {
     const station = (state.studio.working?.stations || []).find((item) => String(item.id) === target.dataset.stationId);
     if (!station) return;
@@ -3941,6 +4176,7 @@
       if (!(target instanceof HTMLElement)) return;
       if (target.matches('[data-studio-field]')) handleStudioField(target);
       else if (target.matches('[data-zone-field]')) handleZoneField(target);
+      else if (target.matches('[data-hs-index]')) handleHsField();
       else if (target.matches('[data-link-field]')) handleLinkField(target);
       else if (target.matches('[data-shock-field]')) handleShockField(target);
       else if (target.id === 'studio-json') handleRawInput(target.value);
@@ -3950,6 +4186,7 @@
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (target.matches('[data-compare-slug]')) toggleCompare(target);
+      else if (target.matches('[data-hs-preset]')) applyHsPreset(target.value);
       else if (target.matches('[data-service-class]')) classifyService(target.dataset.serviceId, target.value);
       else if (target.matches('[data-station-field]')) handleStationField(target);
       else if (target.matches('[data-link-field]')) handleLinkField(target);

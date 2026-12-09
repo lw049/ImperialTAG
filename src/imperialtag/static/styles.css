@@ -2890,3 +2890,237 @@ details.chart-data .table-wrap + .table-wrap {
   overflow: auto;
   margin-top: 8px;
 }
+
+/* Healthy Streets ------------------------------------------------------- */
+.hs-overall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.hs-score {
+  display: inline-flex;
+  flex-direction: column;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--charcoal);
+  font-variant-numeric: tabular-nums;
+}
+
+.hs-score--proposed {
+  color: var(--blue);
+}
+
+.hs-score-label {
+  font-family: var(--font-text);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate-ink);
+}
+
+.hs-arrow {
+  font-size: 1.5rem;
+  color: var(--slate);
+}
+
+.hs-uplift {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-s);
+  background: var(--grey);
+  color: var(--charcoal);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hs-uplift.is-beneficial {
+  background: rgba(0, 100, 0, 0.1);
+  color: var(--green);
+}
+
+.hs-uplift.is-adverse {
+  background: rgba(220, 20, 60, 0.1);
+  color: var(--charcoal);
+}
+
+.hs-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hs-badge--ok {
+  border-color: rgba(0, 100, 0, 0.35);
+  background: rgba(0, 100, 0, 0.1);
+  color: var(--green);
+}
+
+/* Charcoal on the crimson tint keeps small badge text above 4.5:1. */
+.hs-badge--bad {
+  border-color: rgba(220, 20, 60, 0.4);
+  background: rgba(220, 20, 60, 0.1);
+  color: var(--charcoal);
+}
+
+.hs-badge--warn {
+  border-color: rgba(0, 0, 128, 0.3);
+  background: rgba(0, 0, 128, 0.06);
+  color: var(--navy);
+}
+
+.hs-badge--neutral {
+  background: var(--grey);
+  color: var(--slate-ink);
+}
+
+.hs-source {
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  color: var(--slate-ink);
+}
+
+.hs-table {
+  min-width: 620px;
+}
+
+.hs-delta.is-pos {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.hs-delta.is-neg {
+  color: var(--crimson);
+  font-weight: 600;
+}
+
+.hs-bar-cell {
+  min-width: 140px;
+  vertical-align: middle;
+}
+
+.hs-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--grey);
+  overflow: hidden;
+}
+
+.hs-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+}
+
+.hs-bar-fill.is-up { background: var(--green); }
+.hs-bar-fill.is-down { background: var(--crimson); }
+
+.hs-metrics-table tbody tr.is-zero-capable {
+  background: rgba(220, 20, 60, 0.06);
+}
+
+.hs-metrics-table tbody tr.is-zero-capable th[scope='row'] {
+  box-shadow: inset 3px 0 0 var(--crimson);
+}
+
+.hs-metric-n {
+  display: inline-block;
+  min-width: 2ch;
+  color: var(--slate-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.hs-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--white);
+  color: var(--slate-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hs-tag--zero {
+  border-color: rgba(220, 20, 60, 0.35);
+  background: rgba(220, 20, 60, 0.08);
+  color: var(--charcoal);
+}
+
+.hs-tag--proposed {
+  border-color: rgba(0, 0, 205, 0.3);
+  background: rgba(0, 0, 205, 0.06);
+  color: var(--blue);
+}
+
+.hs-flag-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hs-flag {
+  padding: 12px 14px;
+  border-left: 4px solid var(--crimson);
+  border-radius: var(--radius-s);
+  background: rgba(220, 20, 60, 0.06);
+}
+
+.hs-flag-head {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.hs-flag-msg {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  color: var(--slate-ink);
+}
+
+.hs-flag-layouts {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 0;
+}
+
+.hs-fieldset {
+  margin: 20px 0 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+
+.hs-fieldset legend {
+  padding: 0 6px;
+}
+
+.hs-fieldset legend.studio-subtitle {
+  margin: 0;
+}
+
+.hs-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.hs-preset-row .field {
+  min-width: 260px;
+}

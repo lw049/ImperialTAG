@@ -72,6 +72,16 @@ def test_sdi_matrix_shape_and_scale():
     assert res["scale"]["3"] == "Large beneficial"
 
 
+def test_cv_rule_of_half_matches_cba_user_benefits(toy_scenario):
+    from imperialtag.reporting import assemble_result
+
+    result = assemble_result(run_model(toy_scenario, use_osm=False))
+    # With beta == lambda the CV block's Rule of a Half is the CBA trapezoid.
+    assert result["cv"]["rule_of_half_m_pv"] == pytest.approx(
+        result["kpis"]["user_benefits_m"], abs=0.01)
+    assert result["cv"]["cv_m_pv"] > 0
+
+
 def test_appraisal_tables_are_internally_consistent(toy_scenario):
     run = run_model(toy_scenario, use_osm=False)
     ap = run["appraisal"]

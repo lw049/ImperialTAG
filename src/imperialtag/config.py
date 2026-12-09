@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 SCHEMA = "imperialtag.scenario/1"
-LEGACY_SCHEMAS = frozenset({"londontag.scenario/1"})
 
 # Repository / package locations -------------------------------------------------
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -110,9 +110,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def scenarios_dir(root: Path | None = None) -> Path:
-    import os
-
-    env = os.environ.get("IMPERIALTAG_SCENARIOS") or os.environ.get("LONDONTAG_SCENARIOS")
+    env = os.environ.get("IMPERIALTAG_SCENARIOS")
     if env:
         d = Path(env)
     else:
@@ -126,9 +124,26 @@ def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:
     p = Path(path)
     if p.exists():
         return p
-    candidate = scenarios_dir(root) / (p.name if p.suffix else f"{p.name}.json")
+    directory = scenarios_dir(root)
+    candidate = directory / (p.name if p.suffix else f"{p.name}.json")
     if candidate.exists():
         return candidate
+    if not p.suffix:
+        # Prefer the underscored file name before matching the slug field, so an
+        # extra copy carrying the same slug cannot take over slug resolution.
+        underscored = directory / f"{p.name.replace('-', '_')}.json"
+        if underscored.exists():
+            return underscored
+    # A scenario file need not be named after its slug (e.g. monument_junction.json
+    # holds slug "monument-junction"), so fall back to matching the slug field.
+    if not p.suffix:
+        for other in sorted(directory.glob("*.json")):
+            try:
+                raw = json.loads(other.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict) and raw.get("slug") == p.name:
+                return other
     raise ScenarioError(f"Scenario not found: {path}")
 
 
@@ -144,12 +159,11 @@ def load_scenario(path: str | Path, root: Path | None = None) -> dict:
 def normalise_scenario(raw: dict) -> dict:
     """Apply schema defaults and validate a raw scenario document.
 
-    Documents written before the ImperialTAG rename carry
-    ``londontag.scenario/1``; they are accepted and canonicalised.
+    The schema string is always set to the current ImperialTAG schema, so a
+    document written under an older name still loads and is canonicalised.
     """
-    if isinstance(raw, dict) and raw.get("schema") in LEGACY_SCHEMAS:
-        raw = dict(raw, schema=SCHEMA)
     scenario = _deep_merge({"schema": SCHEMA, "assumptions": DEFAULT_ASSUMPTIONS}, raw)
+    scenario["schema"] = SCHEMA
     errors = validate_scenario(scenario)
     if errors:
         raise ScenarioError("Invalid scenario:\n  - " + "\n  - ".join(errors))
@@ -160,9 +174,11 @@ def save_scenario(scenario: dict, path: str | Path) -> Path:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     clean = {k: v for k, v in scenario.items() if not k.startswith("_")}
-    with open(p, "w", encoding="utf-8") as fh:
+    tmp = p.with_name(p.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(clean, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
+    os.replace(tmp, p)
     return p
 
 
@@ -322,6 +338,10 @@ def validate_scenario(sc: dict) -> list[str]:
     for s in sc["stations"]:
         if "bypassed" in s and not isinstance(s["bypassed"], bool):
             errors.append(f"station {s.get('id')}: bypassed must be true or false")
+    if "healthy_streets" in sc:
+        from .healthy_streets import validate_healthy_streets
+
+        errors.extend(validate_healthy_streets(sc["healthy_streets"]))
     return errors
 
 

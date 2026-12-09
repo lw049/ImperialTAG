@@ -1,6 +1,6 @@
 # Panel defence guide - CIVE70120 Coursework 2
 
-**ImperialTAG / LondonTAG** · West London Orbital (WLO) and Superloop SL11 · panel: Thursday
+**ImperialTAG** · West London Orbital (WLO) and Superloop SL11 · panel: Thursday
 10 December 2026 · Imperial College London
 
 One rule for every answer: **concede the simplification, quote the number, name the

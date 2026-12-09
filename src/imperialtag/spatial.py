@@ -81,7 +81,7 @@ class WalkNetwork:
         if osm_graph is not None and osm_graph.number_of_nodes() > 0:
             try:
                 return cls._from_osm(coords, osm_graph)
-            except Exception:
+            except ValueError:  # no point is covered by the graph
                 pass
         adj: dict[str, list[tuple[str, float]]] = {n: [] for n in coords}
         ids = list(coords)
@@ -105,20 +105,25 @@ class WalkNetwork:
             best = min(und.nodes, key=lambda n: (float(und.nodes[n].get("x", 0)) - lon) ** 2
                        + (float(und.nodes[n].get("y", 0)) - lat) ** 2)
             bx, by = float(und.nodes[best].get("x", 0)), float(und.nodes[best].get("y", 0))
-            if haversine_m(lon, lat, bx, by) > 1500:
-                raise ValueError(f"OSM graph does not cover {name}")
-            snap[name] = str(best)
+            if haversine_m(lon, lat, bx, by) <= 1500:
+                snap[name] = str(best)
+        if not snap:
+            raise ValueError("OSM graph does not cover any zone or stop")
         # One Dijkstra per snapped point over the OSM graph, then keep only the
         # distances between our points of interest.
         dists = {}
         for name, node in snap.items():
-            lengths = nx.single_source_dijkstra_path_length(und, node, weight="length", cutoff=3000)
-            dists[name] = lengths
+            dists[name] = nx.single_source_dijkstra_path_length(und, node, weight="length", cutoff=3000)
         adj = {n: [] for n in coords}
         ids = list(coords)
         for i, a in enumerate(ids):
             for b in ids[i + 1:]:
-                d = dists[a].get(snap[b], math.inf)
+                if a in snap and b in snap:
+                    d = dists[a].get(snap[b], math.inf)
+                else:
+                    # An unsnapped point keeps a straight-line detour link.
+                    straight = haversine_m(*coords[a], *coords[b]) * DETOUR_FACTOR
+                    d = straight if straight <= 3000 else math.inf
                 if d < math.inf:
                     adj[a].append((b, d))
                     adj[b].append((a, d))
@@ -229,17 +234,6 @@ def cumulative_opportunity(origin_ids: list[str], dest_ids: list[str], costs, op
         "discontinuity_flag": flag,
         "note": note,
     }
-
-
-def composite_cost(mode_costs: dict[str, float], lam: float) -> float:
-    """Logsum composite cost over available modes (infinite modes dropped)."""
-    finite = [c for c in mode_costs.values() if math.isfinite(c)]
-    if not finite:
-        return math.inf
-    m = min(finite)
-    # numerically stable: -(1/lam) * ln(sum exp(-lam*(c-m))) + m
-    s = sum(math.exp(-lam * (c - m)) for c in finite)
-    return m - math.log(s) / lam
 
 
 def equity_severance_audit(zones: list[dict], access_base: dict[str, float],
@@ -354,21 +348,4 @@ class NearestIndex:
             if best is not None and best_d <= margin_m:
                 break
         return best, best_d
-
-    def nearest_k(self, lon: float, lat: float, k: int = 5) -> list[tuple[object, float]]:
-        """The k closest (item, distance_m) pairs, nearest first."""
-        heap: list[tuple[float, int, object]] = []
-        counter = 0
-        for ring, candidates in self._rings(lon, lat):
-            for plon, plat, item in candidates:
-                counter += 1
-                d = haversine_m(lon, lat, plon, plat)
-                heapq.heappush(heap, (-d, counter, item))
-                if len(heap) > k:
-                    heapq.heappop(heap)
-            if len(heap) == k:
-                # Same margin argument as nearest(): one extra ring is enough.
-                if -heap[0][0] <= _ring_margin_m(ring, lat):
-                    break
-        return [(item, -neg) for neg, _, item in sorted(heap, reverse=True)]
 

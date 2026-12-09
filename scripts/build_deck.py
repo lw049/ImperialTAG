@@ -423,7 +423,7 @@ def slide_title(prs, ctx: Ctx):
          "DfT Five-Case appraisal and EM-DSS synthesis · Imperial College London",
          size=13.5, color=CHARCOAL)
     text(s, MX, 3.32, 11.0, 0.24,
-         "Department of Civil and Environmental Engineering · LondonTAG / ImperialTAG",
+         "Department of Civil and Environmental Engineering · ImperialTAG",
          size=10, color=SLATE)
 
     rect(s, MX, 3.85, RIGHT - MX, 1.82, fill=WHITE, line="E2E4E8")

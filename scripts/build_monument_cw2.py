@@ -228,8 +228,8 @@ def build_pack_markdown(o1: dict, o2: dict) -> str:
     add("## 1. Scheme and options")
     add("")
     add(f"Monument Junction carries a dense mix of commuters, interchange pedestrians, "
-        f"cyclists, buses and freight through the City of London. In the 36 months "
-        f"Mar 2023 - Mar 2026 there were **{coll['total']} collisions** "
+        f"cyclists, buses and freight through the City of London. Over the STATS19 window "
+        f"({coll['window'].split(' (')[0]}) there were **{coll['total']} collisions** "
         f"({coll['cycle']} cycle, {coll['pedestrian']} pedestrian, {coll['serious']} serious) "
         f"- a safety-led case for reallocating space.")
     add("")

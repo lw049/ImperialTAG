@@ -28,7 +28,6 @@ def studio_env(tmp_path, monkeypatch):
     scenarios = tmp_path / "scenarios"
     scenarios.mkdir()
     monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
-    monkeypatch.delenv("LONDONTAG_SCENARIOS", raising=False)
     monkeypatch.setattr(web, "PROJECT_ROOT", tmp_path)
     web._CACHE.clear()
     web._SUMMARY_CACHE.clear()
@@ -36,21 +35,23 @@ def studio_env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_legacy_londontag_scenarios_env_still_resolves(tmp_path, monkeypatch):
-    """The pre-rename LONDONTAG_SCENARIOS variable keeps working."""
-    from imperialtag.config import scenarios_dir
-
-    legacy = tmp_path / "legacy-scenarios"
-    monkeypatch.delenv("IMPERIALTAG_SCENARIOS", raising=False)
-    monkeypatch.setenv("LONDONTAG_SCENARIOS", str(legacy))
-    assert scenarios_dir() == legacy
-
-
 def _payload(toy_scenario, slug, name="Studio Toy"):
     payload = {k: v for k, v in toy_scenario.items() if not k.startswith("_")}
     payload["slug"] = slug
     payload["name"] = name
     return payload
+
+
+def test_cross_origin_post_is_rejected(server, studio_env):
+    blocked = requests.post(server + "/api/scenarios", timeout=30,
+                            headers={"Origin": "http://evil.example"},
+                            json={"name": "X"})
+    assert blocked.status_code == 403
+    # A same-origin request passes the guard and reaches the schema validation.
+    allowed = requests.post(server + "/api/scenarios", timeout=30, headers={"Origin": server},
+                            json={"name": "", "slug": "Bad Slug", "zones": [],
+                                  "stations": [], "services": []})
+    assert allowed.status_code == 422
 
 
 def test_create_rejects_invalid_schema(server, studio_env):
