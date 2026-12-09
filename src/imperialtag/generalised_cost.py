@@ -19,6 +19,8 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from .spatial import haversine_m
 
 MODES = ("rail", "bus", "car")
@@ -40,16 +42,24 @@ def vot_gbp_per_hour(values: dict, purpose: str) -> float:
 
 
 def generalised_cost(leg, vot_hr: float, values: dict) -> float:
-    """c = m + v*(ivt + w_walk*walk + w_wait*wait + w_int*N_int), pounds."""
+    """c = m + v*(ict*ivt + w_walk*walk + rti*w_wait*wait + w_int*N_int), pounds.
+
+    ``ict_ivt_discount`` discounts in-vehicle time on ICT-equipped vehicles
+    (Wi-Fi/USB rail or express bus), and ``rti_wait_discount`` discounts wait
+    time where real-time passenger information is available.  Both default to
+    1.0 (no discount) when the leg carries no such equipment.
+    """
     if not isinstance(leg, dict):
         leg = leg.as_dict()
     if not leg.get("available", False):
         return INF
     v = vot_hr / 60.0  # GBP per minute
+    ict = float(values.get("ict_ivt_discount", 1.0)) if leg.get("ict_equipped") else 1.0
+    rti = float(values.get("rti_wait_discount", 1.0)) if leg.get("real_time_info") else 1.0
     return (float(leg["fare"])
-            + v * (float(leg["ivt_min"])
+            + v * (ict * float(leg["ivt_min"])
                    + float(values["walk_weight"]) * float(leg["walk_min"])
-                   + float(values["wait_weight"]) * float(leg["wait_min"])
+                   + rti * float(values["wait_weight"]) * float(leg["wait_min"])
                    + float(values["interchange_penalty_min"]) * float(leg["interchanges"])))
 
 
@@ -67,13 +77,26 @@ class Leg:
     fare: float = 0.0
     distance_km: float = 0.0
     services: tuple = field(default_factory=tuple)
+    ict_equipped: bool = False
+    real_time_info: bool = False
 
     def as_dict(self) -> dict:
         return {"mode": self.mode, "available": self.available,
                 "ivt_min": round(self.ivt_min, 4), "walk_min": round(self.walk_min, 4),
                 "wait_min": round(self.wait_min, 4), "interchanges": self.interchanges,
                 "fare": round(self.fare, 4), "distance_km": round(self.distance_km, 4),
-                "services": list(self.services)}
+                "services": list(self.services), "ict_equipped": self.ict_equipped,
+                "real_time_info": self.real_time_info}
+
+
+def service_is_ict_equipped(service: dict) -> bool:
+    """True when a service offers productive-travel amenities (Wi-Fi/USB)."""
+    return bool(service.get("ict_equipped") or service.get("wifi") or service.get("usb"))
+
+
+def service_has_real_time_info(service: dict) -> bool:
+    """True when a service publishes real-time passenger information."""
+    return bool(service.get("real_time_info"))
 
 
 def _segment_time_min(a: dict, b: dict, speed_kmh: float) -> float:
@@ -140,6 +163,7 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
     adj, at_stop, headway = _build_mode_adjacency(services, stations, mode, values, vot_hr)
     if not at_stop:
         return {}
+    svc_by_id = {s["id"]: s for s in services if s["mode"] == mode}
     walk_speed_kmh = float(values["walk_speed_kmh"])
     w_walk = float(values["walk_weight"])
     w_wait = float(values["wait_weight"])
@@ -208,15 +232,17 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                 continue
             total, state, egress_walk = best
             _, ivt, wait, inter, boarded, access_walk = labels[state]
-            fares = {b: float(next(s for s in services if s["id"] == b)["fare"])
-                     for b in boarded}
+            boarded_svcs = [svc_by_id[b] for b in boarded]
+            fares = {s["id"]: float(s["fare"]) for s in boarded_svcs}
             fare = fares[boarded[0]]
             for b in boarded[1:]:
                 fare += 0.0 if mode == "bus" else 0.5 * fares[b]
             leg = Leg(mode=mode, available=True, ivt_min=ivt,
                       walk_min=access_walk + egress_walk, wait_min=wait,
                       interchanges=inter, fare=fare,
-                      distance_km=0.0, services=tuple(boarded))
+                      distance_km=0.0, services=tuple(boarded),
+                      ict_equipped=any(service_is_ict_equipped(s) for s in boarded_svcs),
+                      real_time_info=any(service_has_real_time_info(s) for s in boarded_svcs))
             results[(oid, did)] = leg
     return results
 
@@ -251,6 +277,7 @@ class TransportModel:
     network: object
     values: dict
     legs: dict[str, dict[str, dict[tuple[str, str], Leg]]] = field(default_factory=dict)
+    _path_cache: dict = field(default_factory=dict, repr=False)
 
     def build(self) -> "TransportModel":
         for purpose in PURPOSES:
@@ -275,6 +302,67 @@ class TransportModel:
 
     def available_modes(self, purpose: str = "commute") -> list[str]:
         return [m for m in MODES if self.legs.get(purpose, {}).get(m)]
+
+    # -- path size -------------------------------------------------------
+    def path_links(self, purpose: str = "commute") -> dict[tuple[str, str], dict[str, dict]]:
+        """Per OD pair, each available mode's link->length footprint.
+
+        A link is a consecutive stop pair on a boarded service (for car, the
+        OD itself), so modes sharing a corridor share links and their Path
+        Size factors fall below one.
+        """
+        if purpose in self._path_cache:
+            return self._path_cache[purpose]
+        svc = {s["id"]: s for s in self.services}
+        coords = {sid: (float(st["lon"]), float(st["lat"]))
+                  for sid, st in self.stations.items()}
+        out: dict[tuple[str, str], dict[str, dict]] = {}
+        for mode in MODES:
+            for (o, d), leg in self.legs.get(purpose, {}).get(mode, {}).items():
+                if not leg.available:
+                    continue
+                links: dict = {}
+                if mode == "car":
+                    links[("car", o, d)] = max(float(leg.distance_km), 1e-6)
+                else:
+                    for sid in leg.services:
+                        stops = svc.get(sid, {}).get("stops", [])
+                        for a, b in zip(stops[:-1], stops[1:]):
+                            if a not in coords or b not in coords:
+                                continue
+                            key = (a, b) if a <= b else (b, a)
+                            km = haversine_m(*coords[a], *coords[b]) / 1000.0
+                            links[key] = links.get(key, 0.0) + km
+                out.setdefault((o, d), {})[mode] = links
+        self._path_cache[purpose] = out
+        return out
+
+    def path_size_extra(self, purpose: str = "commute", beta_ps: float = 1.0) -> np.ndarray:
+        """(n*n, M) utility correction beta_ps*ln(PS_k), zero where unavailable."""
+        zids = [z["id"] for z in self.zones]
+        index = {z: i for i, z in enumerate(zids)}
+        n = len(zids)
+        extra = np.zeros((n * n, len(MODES)))
+        for (o, d), paths in self.path_links(purpose).items():
+            if o not in index or d not in index:
+                continue
+            ps = path_size_factors(paths)
+            row = index[o] * n + index[d]
+            for m, mode in enumerate(MODES):
+                if mode in ps:
+                    extra[row, m] = beta_ps * math.log(max(ps[mode], 1e-12))
+        return extra
+
+    def mean_path_size(self, purpose: str = "commute") -> dict[str, float]:
+        """Average PS_k per mode over the OD pairs where the mode is available."""
+        totals = {m: 0.0 for m in MODES}
+        counts = {m: 0 for m in MODES}
+        for paths in self.path_links(purpose).values():
+            ps = path_size_factors(paths)
+            for mode, value in ps.items():
+                totals[mode] += value
+                counts[mode] += 1
+        return {m: round(totals[m] / counts[m], 4) if counts[m] else 1.0 for m in MODES}
 
 
 # ---------------------------------------------------------------------------
@@ -377,3 +465,47 @@ def composite_cost_gamma(mode_costs: dict[str, float], lam: float, beta: float,
     m = min(transformed)
     s = sum(math.exp(-lam * (t - m)) for t in transformed)
     return (lam * m - math.log(s)) / beta
+# ---------------------------------------------------------------------------
+# Path Size Logit (PSL) overlap correction
+# ---------------------------------------------------------------------------
+def path_size(link_lengths: dict, link_usage: dict) -> float:
+    """Path Size factor PS_k = sum_{a in k} (l_a / L_k) / N_a.
+
+    ``link_lengths`` maps each link on path k to its length ``l_a``;
+    ``link_usage`` maps a link to ``N_a``, the number of alternatives in the
+    choice set that use it.  A path with no shared links has PS = 1; a path
+    fully duplicated by another alternative has PS = 0.5.
+    """
+    total = sum(float(v) for v in link_lengths.values())
+    if total <= 0:
+        return 1.0
+    return sum((float(length) / total) / max(int(link_usage.get(link, 1)), 1)
+               for link, length in link_lengths.items())
+
+
+def path_size_factors(paths: dict[str, dict]) -> dict[str, float]:
+    """PS_k for every alternative, with N_a counted across the choice set."""
+    usage: dict = {}
+    for links in paths.values():
+        for link in links:
+            usage[link] = usage.get(link, 0) + 1
+    return {alt: path_size(links, usage) for alt, links in paths.items()}
+
+
+def path_size_logit(costs: dict[str, float], paths: dict[str, dict], lam: float,
+                    asc: dict[str, float] | None = None, beta_ps: float = 1.0) -> dict[str, float]:
+    """MNL with the PSL correction: U_k = -lam*c_k + ASC_k + beta_ps*ln(PS_k).
+
+    ``paths[k]`` is the link->length footprint of alternative k.  The ln(PS_k)
+    term penalises alternatives that share links with their competitors,
+    removing the IIA over-prediction for overlapping corridors.
+    """
+    asc = asc or {}
+    ps = path_size_factors(paths)
+    utilities = {}
+    for k, c in costs.items():
+        if not math.isfinite(c):
+            continue
+        utilities[k] = (-lam * c + asc.get(k, 0.0)
+                        + beta_ps * math.log(max(ps.get(k, 1.0), 1e-12)))
+    return _stable_softmax(utilities)

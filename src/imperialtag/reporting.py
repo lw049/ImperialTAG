@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import PROJECT_ROOT
+from .strategy import strategy_package
 
 # Imperial data-visualisation sequence (DESIGN_SPEC.md section 1).
 IMPERIAL_PALETTE = ["#0000CD", "#C71585", "#7B68EE", "#FF4500", "#008080",
@@ -305,6 +306,7 @@ def assemble_result(run: dict) -> dict:
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
         "map": run["map"],
+        "strategy": strategy_package(run),
         "tables": {
             "mode_share": {"base": demand.mode_share_base, "scheme": demand.mode_share_scheme},
             "demand": demand.totals,

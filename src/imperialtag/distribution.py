@@ -219,12 +219,22 @@ def logit_share_matrix(costs: np.ndarray, lam: float, asc: np.ndarray,
 
 
 def incremental_logit_matrix(p0: np.ndarray, c0: np.ndarray, c1: np.ndarray,
-                             lam: float) -> np.ndarray:
-    """M2.1 incremental logit, vectorised over rows; each row still sums to 1."""
+                             lam: float, extra0: np.ndarray | None = None,
+                             extra1: np.ndarray | None = None) -> np.ndarray:
+    """M2.1 incremental logit, vectorised over rows; each row still sums to 1.
+
+    ``extra0``/``extra1`` are optional utility corrections (for example the
+    Path Size Logit term ``beta*ln(PS_k)``) in the base and scheme cases.
+    """
     both = np.isfinite(c0) & np.isfinite(c1)
     with np.errstate(invalid="ignore"):
         delta = np.where(both, c1 - c0, 0.0)
-    terms = np.where(both, p0 * np.exp(-lam * np.clip(delta, -700, 700)), 0.0)
+    extra = 0.0
+    if extra0 is not None or extra1 is not None:
+        e0 = np.zeros_like(delta) if extra0 is None else np.asarray(extra0, dtype=float)
+        e1 = np.zeros_like(delta) if extra1 is None else np.asarray(extra1, dtype=float)
+        extra = e1 - e0
+    terms = np.where(both, p0 * np.exp(np.clip(-lam * delta + extra, -700.0, 700.0)), 0.0)
     totals = terms.sum(axis=2, keepdims=True)
     out = np.divide(terms, totals, out=np.array(p0, copy=True), where=totals > 0)
     return out
@@ -438,6 +448,7 @@ def build_demand(scenario: dict, base_model: TransportModel,
     lam = float(values["logit_lambda"])
     lam_g = float(values["gravity_lambda"])
     beta = float(values["logsum_beta"])
+    beta_ps = float(values.get("path_size_beta", 0.5))
     targets = values["mode_targets"]
     extra = _car_extra(base_zones)
     n = len(zids)
@@ -457,6 +468,11 @@ def build_demand(scenario: dict, base_model: TransportModel,
     for purpose in PURPOSES:
         c0 = _cost_stack(base_model, purpose)
         c1 = _cost_stack(scheme_model, purpose)
+        # Path Size Logit: beta*ln(PS_k) corrects the MNL IIA bias where a
+        # mode's corridor overlaps another mode's corridor.
+        ps0 = base_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
+        ps1 = scheme_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
+        extra_p = extra + ps0.reshape(-1, len(MODES))
         O0, D0 = trip_ends(base_zones, purpose, values)
         O1, D1 = trip_ends(scheme_zones, purpose, values)
         cat0 = cat1 = None
@@ -472,10 +488,10 @@ def build_demand(scenario: dict, base_model: TransportModel,
                 D1 = D1 * (O1.sum() / D1.sum())
         row_weights = np.outer(O0, D0).ravel()
         asc_p = calibrate_asc_matrix(c0.reshape(-1, len(MODES)), list(MODES), targets,
-                                     lam, extra, weights=row_weights)
+                                     lam, extra_p, weights=row_weights)
         asc[purpose] = asc_p
-        p0 = logit_share_matrix(c0.reshape(-1, len(MODES)), lam, asc_p, extra).reshape(n, n, len(MODES))
-        p1 = incremental_logit_matrix(p0, c0, c1, lam)
+        p0 = logit_share_matrix(c0.reshape(-1, len(MODES)), lam, asc_p, extra_p).reshape(n, n, len(MODES))
+        p1 = incremental_logit_matrix(p0, c0, c1, lam, extra0=ps0, extra1=ps1)
         C0 = composite_cost_matrix(c0, lam, beta)
         C1 = composite_cost_matrix(c1, lam, beta)
 

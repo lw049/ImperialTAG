@@ -97,6 +97,17 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def sha256_file_normalised(path: Path) -> str:
+    """SHA-256 with CRLF folded to LF.
+
+    Text datasets are stored in git with LF line endings and checked out with
+    native endings, so the manifest hash is compared on normalised bytes as a
+    fallback.  Any non-line-ending change still fails both hashes.
+    """
+    data = Path(path).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
+
+
 def dataset_path(name: str, root: Path | None = None) -> Path:
     if name == "tiles":
         return _tile_manifest_path(root)
@@ -1600,9 +1611,11 @@ def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
                 problems.extend(tile_problems)
             continue
         path = dataset_path(name, root)
+        expected = entry.get("sha256")
         if not path.exists():
             problems.append(f"{name}: missing file {path}")
-        elif sha256_file(path) != entry.get("sha256"):
+        elif expected and sha256_file(path) != expected \
+                and sha256_file_normalised(path) != expected:
             problems.append(f"{name}: checksum mismatch")
         elif path.stat().st_size == 0:
             problems.append(f"{name}: empty file")
