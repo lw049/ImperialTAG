@@ -41,6 +41,21 @@ def test_hansen_accessibility_formula():
     assert out["h"] == pytest.approx(150 * math.exp(-0.1))
 
 
+def test_osm_walk_network_keeps_covered_points():
+    import networkx as nx
+
+    g = nx.MultiDiGraph()
+    for i, x in enumerate((-0.10, -0.099, -0.098)):
+        g.add_node(f"n{i}", x=x, y=51.50)
+    g.add_edge("n0", "n1", length=70.0)
+    g.add_edge("n1", "n2", length=70.0)
+    coords = {"a": (-0.10, 51.50), "b": (-0.098, 51.50), "far": (2.0, 48.0)}
+    net = WalkNetwork._from_osm(coords, g)
+    assert net.source == "osm"
+    assert net.distance("a", "b") == pytest.approx(140.0)
+    assert net.adj["far"] == []
+
+
 def test_equity_audit_flags_deprived_and_car_free():
     zones = [
         {"id": "d", "name": "Deprived", "imd_decile": 2, "car_ownership": 0.6},

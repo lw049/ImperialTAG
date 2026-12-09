@@ -65,7 +65,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # ---------------------------------------------------------------------------
 def data_dir(root: Path | None = None) -> Path:
     root = root or PROJECT_ROOT
-    d = Path(os.environ.get("IMPERIALTAG_DATA") or os.environ.get("LONDONTAG_DATA", root / "data")) / "cache"
+    d = Path(os.environ.get("IMPERIALTAG_DATA", root / "data")) / "cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -74,19 +74,30 @@ def _manifest_path(root: Path | None = None) -> Path:
     return data_dir(root) / MANIFEST_NAME
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write via a temp file + replace so readers never see a half-written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
 def load_manifest(root: Path | None = None) -> dict:
     p = _manifest_path(root)
     if p.exists():
-        with open(p, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            # A damaged manifest is rebuilt on the next ensure_dataset call.
+            return {"generated": None, "datasets": {}}
     return {"generated": None, "datasets": {}}
 
 
 def save_manifest(manifest: dict, root: Path | None = None) -> None:
     manifest["generated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with open(_manifest_path(root), "w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, indent=2)
-        fh.write("\n")
+    _atomic_write_text(_manifest_path(root), json.dumps(manifest, indent=2) + "\n")
 
 
 def sha256_file(path: Path) -> str:
@@ -213,12 +224,11 @@ def _round_coords(coords: Any, decimals: int) -> Any:
 
 
 def _write_json(path: Path, obj: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, separators=(",", ":") if path.suffix == ".geojson" else None,
-                  indent=None if path.suffix == ".geojson" else 2)
-        if path.suffix != ".geojson":
-            fh.write("\n")
+    if path.suffix == ".geojson":
+        text = json.dumps(obj, separators=(",", ":"))
+    else:
+        text = json.dumps(obj, indent=2) + "\n"
+    _atomic_write_text(path, text)
 
 
 # ---------------------------------------------------------------------------
@@ -687,6 +697,28 @@ def _nomis_table(dataset: str, codes: list[str], timeout: int = 180,
     return list(csv.DictReader(io.StringIO(text)))
 
 
+def _census_car_totals(rows, keep: set[str]) -> tuple[dict[str, int], dict[str, float], dict[str, float]]:
+    """Households, car-owning households and total cars from a TS045 table.
+
+    ``C2021_CARS_5`` categories are 0, 1, 2, 3 and 4+ cars per household;
+    every non-zero category is a car-owning household.
+    """
+    households: dict[str, int] = {}
+    car_owning: dict[str, float] = {}
+    cars_total: dict[str, float] = {}
+    for row in rows:
+        code = row.get("GEOGRAPHY_CODE", "")
+        if code not in keep:
+            continue
+        cat, value = row.get("C2021_CARS_5"), float(row["OBS_VALUE"])
+        if cat == "0":
+            households[code] = int(value)
+        elif cat in ("1", "2", "3", "4"):
+            car_owning[code] = car_owning.get(code, 0.0) + value
+            cars_total[code] = cars_total.get(code, 0.0) + int(cat) * value
+    return households, car_owning, cars_total
+
+
 def fetch_census(ctx: dict) -> list[dict]:
     """Census 2021 borough table from Nomis TS001, TS045 and TS066."""
     codes = list(LONDON_LA_CODES.values())
@@ -704,29 +736,12 @@ def fetch_census(ctx: dict) -> list[dict]:
             tables[ds].extend(_nomis_table(ds, [code]))
 
     pop: dict[str, int] = {}
-    households: dict[str, int] = {}
-    car_owning: dict[str, float] = {}
-    cars_total: dict[str, float] = {}
     employed: dict[str, float] = {}
     for row in tables["NM_2021_1"]:
         code = row.get("GEOGRAPHY_CODE")
         if code in name_of and row.get("C2021_RESTYPE_3") == "0":
             pop[code] = int(float(row["OBS_VALUE"]))
-    for row in tables["NM_2063_1"]:
-        code = row.get("GEOGRAPHY_CODE")
-        if code not in name_of:
-            continue
-        cat = row.get("C2021_CARS_5")
-        value = float(row["OBS_VALUE"])
-        if cat == "0":
-            households[code] = int(value)
-        elif cat == "1":
-            car_owning.setdefault(code, 0.0)
-            cars_total.setdefault(code, 0.0)
-        elif cat in ("2", "3", "4"):
-            cars = {"2": 1, "3": 2, "4": 3}[cat]
-            car_owning[code] = car_owning.get(code, 0.0) + value
-            cars_total[code] = cars_total.get(code, 0.0) + cars * value
+    households, car_owning, cars_total = _census_car_totals(tables["NM_2063_1"], set(name_of))
     for row in tables["NM_2083_1"]:
         code = row.get("GEOGRAPHY_CODE")
         # Top-level "In employment" aggregates avoid double counting.
@@ -838,29 +853,13 @@ def fetch_census_uk(ctx: dict) -> list[dict]:
         raise RuntimeError("Nomis Census 2021 returned no UK rows")
     pop: dict[str, int] = {}
     names: dict[str, str] = {}
-    households: dict[str, int] = {}
-    car_owning: dict[str, float] = {}
-    cars_total: dict[str, float] = {}
     employed: dict[str, float] = {}
     for row in pop_table:
         code = row.get("GEOGRAPHY_CODE", "")
         if row.get("C2021_RESTYPE_3") == "0":
             pop[code] = int(float(row["OBS_VALUE"]))
             names[code] = row.get("GEOGRAPHY_NAME", "")
-    for row in cars_table:
-        code = row.get("GEOGRAPHY_CODE", "")
-        if code not in pop:
-            continue
-        cat, value = row.get("C2021_CARS_5"), float(row["OBS_VALUE"])
-        if cat == "0":
-            households[code] = int(value)
-        elif cat == "1":
-            car_owning.setdefault(code, 0.0)
-            cars_total.setdefault(code, 0.0)
-        elif cat in ("2", "3", "4"):
-            cars = {"2": 1, "3": 2, "4": 3}[cat]
-            car_owning[code] = car_owning.get(code, 0.0) + value
-            cars_total[code] = cars_total.get(code, 0.0) + cars * value
+    households, car_owning, cars_total = _census_car_totals(cars_table, set(pop))
     for row in work_table:
         code = row.get("GEOGRAPHY_CODE", "")
         if code in pop and row.get("C2021_EASTAT_20") in ("1002", "1007"):
@@ -1360,9 +1359,7 @@ def ensure_tile_cache(online: bool = False, force: bool = False,
     }
     p = _tile_manifest_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "w", encoding="utf-8") as fh:
-        json.dump(manifest, fh, indent=1)
-        fh.write("\n")
+    _atomic_write_text(p, json.dumps(manifest, indent=1) + "\n")
     return manifest
 
 
@@ -1489,10 +1486,12 @@ def _write_dataset(name: str, path: Path, data: Any) -> int:
         if not rows:
             raise RuntimeError(f"{name}: empty table")
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="") as fh:
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
             writer.writeheader()
             writer.writerows(rows)
+        os.replace(tmp, path)
         return len(rows)
     if fmt == "graphml":
         import networkx as nx
@@ -1507,7 +1506,9 @@ def _write_dataset(name: str, path: Path, data: Any) -> int:
             for akey, value in list(attrs.items()):
                 if isinstance(value, (list, dict)):
                     g.edges[u, v, key][akey] = json.dumps(value)
-        nx.write_graphml(g, path)
+        tmp = path.with_name(path.name + ".tmp")
+        nx.write_graphml(g, tmp)
+        os.replace(tmp, path)
         return g.number_of_edges()
     raise ValueError(f"unknown format {fmt}")
 
@@ -1718,15 +1719,23 @@ def _nearest_stop(lon: float, lat: float) -> dict | None:
     return None if item is None else {**item, "distance_m": round(dist, 1)}
 
 
+def _place_entries() -> list[tuple]:
+    """Search rows for every LAD, city and stop; built once per process."""
+    if "place_entries" not in _SUGGEST:
+        entries = [(0, p["low"], p["name"], p["lon"], p["lat"], "lad") for p in _lad_points()]
+        entries += [(0, name.lower(), name, c["lon"], c["lat"], "city")
+                    for name, c in UK_CITIES.items()]
+        entries += [(1, p["low"], p["name"], p["lon"], p["lat"], "stop") for p in _stop_points()]
+        _SUGGEST["place_entries"] = entries
+    return _SUGGEST["place_entries"]
+
+
 def _place_matches(q: str, limit: int = 8) -> list[dict]:
     """Case-insensitive UK place/station search: prefix matches rank first."""
     needle = q.strip().lower()
     if not needle:
         return []
-    entries = [(0, p["low"], p["name"], p["lon"], p["lat"], "lad") for p in _lad_points()]
-    entries += [(0, name.lower(), name, c["lon"], c["lat"], "city")
-                for name, c in UK_CITIES.items()]
-    entries += [(1, p["low"], p["name"], p["lon"], p["lat"], "stop") for p in _stop_points()]
+    entries = _place_entries()
     scored = []
     for kind_rank, low, name, lon, lat, kind in entries:
         if low.startswith(needle):

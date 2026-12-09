@@ -53,13 +53,14 @@ def test_monument_scenarios_validate(project_root):
         assert fish["bypassed"] is True
         coll = sc["context"]["collisions"]
         assert (coll["total"], coll["cycle"], coll["pedestrian"], coll["serious"]) == (
-            18, 12, 6, 7)
-        assert coll["window"] == "Mar 2023 - Mar 2026"
-        assert _service(sc, "bus-kw-gc-base")["speed_kmh"] == 11.5
+            31, 20, 10, 10)
+        assert coll["window"] == (
+            "Mar 2023 - Dec 2025 (latest published STATS19; 2026 not yet released)")
+        assert _service(sc, "bus-kw-gc-base")["speed_kmh"] == 10.6
 
-    # Option 1: TfL scheme with the peak bus delay and full Fish St Hill charge.
+    # Option 1: TfL scheme with the full Fish St Hill charge.
     assert _zone(one, "monument-core")["car_surcharge_gbp"] == 1.5
-    assert _service(one, "bus-kw-gc-opt1")["speed_kmh"] == 8.2
+    assert _service(one, "bus-kw-gc-opt1")["speed_kmh"] == 10.6
 
     # Option 2: mitigated clone - SCOOT/iBus, timed loading and an ETMO trial.
     assert two["variant_of"] == "monument-junction"
@@ -122,7 +123,7 @@ def test_pack_and_six_slide_deck_generate(pack_builder, runs, project_root, tmp_
 
     md = pack.read_text(encoding="utf-8")
     for needle in (
-        "18 collisions", "12 cycle, 6 pedestrian, 7 serious",
+        "31 collisions", "20 cycle, 10 pedestrian, 10 serious",
         "80% sustainable mode share by 2041",
         "Bank on Safety", "Battersea Bridge", "Fendon", "Barcelona Superblocks",
         "SCOOT / iBus priority", "Timed Fish St Hill loading",

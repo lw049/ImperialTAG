@@ -26,6 +26,30 @@ def test_fallback_content_is_london_calibrated():
     assert all(r["usual_residents"] > 0 for r in rows)
 
 
+def test_corrupt_manifest_is_tolerated(tmp_path):
+    cache = tmp_path / "data" / "cache"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json").write_text("{not json", encoding="utf-8")
+    assert load_manifest(tmp_path)["datasets"] == {}
+
+
+def test_census_car_totals_count_one_car_households():
+    from imperialtag.data_pipeline import _census_car_totals
+
+    rows = [
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "0", "OBS_VALUE": "10"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "1", "OBS_VALUE": "30"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "2", "OBS_VALUE": "20"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "4", "OBS_VALUE": "5"},
+        {"GEOGRAPHY_CODE": "E2", "C2021_CARS_5": "1", "OBS_VALUE": "7"},
+        {"GEOGRAPHY_CODE": "E9", "C2021_CARS_5": "1", "OBS_VALUE": "100"},
+    ]
+    households, car_owning, cars_total = _census_car_totals(rows, {"E1", "E2"})
+    assert households == {"E1": 10}
+    assert car_owning == {"E1": 55.0, "E2": 7.0}
+    assert cars_total == {"E1": 30 + 40 + 20, "E2": 7.0}
+
+
 def test_ensure_dataset_offline_writes_manifest_and_verifies(tmp_path):
     entry = ensure_dataset("boroughs", online=False, root=tmp_path)
     assert entry["status"] == "fallback"
@@ -126,13 +150,13 @@ def test_missing_tile_is_repaired(tmp_path):
 
 
 def test_tile_cache_covers_required_uk_extent(project_root):
-    from imperialtag.data_pipeline import UK_METROS, load_tile_manifest, tile_path
+    from imperialtag.data_pipeline import UK_BBOX, UK_METROS, load_tile_manifest, tile_path
 
     manifest = load_tile_manifest(project_root)
     if not manifest:
         pytest.skip("no tile cache yet")
     assert manifest["schema"] == "imperialtag.tiles/1"
-    assert manifest["bbox"] == [-8.2, 49.9, 1.8, 60.9]
+    assert manifest["bbox"] == list(UK_BBOX)
     assert manifest["zooms"] == [6, 7, 8, 11, 12, 13]
     assert manifest["tile_size"] == 256
     assert len(manifest["metros"]) == 8

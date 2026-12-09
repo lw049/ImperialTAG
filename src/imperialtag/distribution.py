@@ -533,7 +533,7 @@ def build_demand(scenario: dict, base_model: TransportModel,
             "deterrence": {"kind": det_kind, "beta": lam_g,
                            "alpha": det_alpha, "gamma": det_gamma},
             "arrays": {"T0": T0.matrix, "T1": T1.matrix, "p0": p0, "p1": p1,
-                       "C0": C0, "C1": C1, "cs_ij": cs_ij},
+                       "C0": C0, "C1": C1, "cs_ij": cs_ij, "c0": c0, "c1": c1},
         }
 
     # Weight each purpose by its trip total when aggregating mode shares.

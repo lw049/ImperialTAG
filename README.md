@@ -51,14 +51,14 @@ Built for CIVE70120 at Imperial College London.
 │   ├── model.py                # orchestration
 │   ├── web.py                  # stdlib HTTP server + JSON API
 │   └── static/                 # offline HTML/CSS/JS workspace, Imperial fonts and wordmark
-├── src/londontag/              # backwards-compatibility shim re-exporting imperialtag
 └── tests/                      # pytest suite across maths, data, CLI, web, studio API and design
 ```
 
 ## Install
 
-Python 3.10+ with `numpy`, `pandas`, `matplotlib`, `networkx` and `shapely` (declared in
-`pyproject.toml`), plus `pytest` for the test suite.
+Python 3.10+ with `numpy`, `matplotlib`, `networkx` and `pillow` (declared in
+`pyproject.toml`), plus `pytest` for the test suite. `python-pptx` is only needed for the
+presentation builder (`pip install -e ".[deck]"`).
 
 ```powershell
 python -m pip install -e .
@@ -83,9 +83,6 @@ python -m imperialtag data --online
 # Check the cache and run every scenario
 python -m imperialtag verify --scenarios
 ```
-
-The legacy entry points `python -m londontag` and `import londontag` keep working through the
-compatibility shim in `src/londontag/`.
 
 ## UK policy packs and Stage 1 sifting
 
@@ -178,8 +175,6 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
 
 - `in_base` / `in_scheme` select the do-minimum and do-something networks.
 - `policy_target: true` marks services scaled by the web/CLI levers.
-- The legacy schema string `londontag.scenario/1` is accepted and canonicalised to
-  `imperialtag.scenario/1`.
 - `python -m imperialtag init` writes a complete minimal example.
 
 ## Method notes

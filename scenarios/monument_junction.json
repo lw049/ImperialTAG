@@ -136,9 +136,9 @@
         "st-gracechurch",
         "st-bank"
       ],
-      "headway_min": 5,
-      "speed_kmh": 11.5,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": true,
       "in_scheme": false
@@ -152,9 +152,9 @@
         "st-fish-st-hill",
         "st-london-bridge"
       ],
-      "headway_min": 8,
-      "speed_kmh": 10.5,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": true,
       "in_scheme": false
@@ -168,9 +168,9 @@
         "st-cannon-st",
         "st-tower-hill"
       ],
-      "headway_min": 6,
-      "speed_kmh": 12.5,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": true,
       "in_scheme": false
@@ -184,10 +184,10 @@
         "st-monument",
         "st-cannon-st"
       ],
-      "headway_min": 6,
-      "speed_kmh": 28,
-      "fare": 2.8,
-      "capacity": 900,
+      "headway_min": 2.0,
+      "speed_kmh": 23.73,
+      "fare": 3.1,
+      "capacity": 1200,
       "in_base": true,
       "in_scheme": true,
       "real_time_info": true
@@ -200,10 +200,10 @@
         "st-bank",
         "st-london-bridge"
       ],
-      "headway_min": 4,
-      "speed_kmh": 30,
-      "fare": 2.8,
-      "capacity": 1000,
+      "headway_min": 2.3077,
+      "speed_kmh": 33.28,
+      "fare": 3.1,
+      "capacity": 670,
       "in_base": true,
       "in_scheme": true,
       "real_time_info": true
@@ -218,9 +218,9 @@
         "st-gracechurch",
         "st-bank"
       ],
-      "headway_min": 5,
-      "speed_kmh": 8.2,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": false,
       "in_scheme": true,
@@ -235,9 +235,9 @@
         "st-fish-st-hill",
         "st-london-bridge"
       ],
-      "headway_min": 8,
-      "speed_kmh": 11.5,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": false,
       "in_scheme": true
@@ -251,9 +251,9 @@
         "st-cannon-st",
         "st-tower-hill"
       ],
-      "headway_min": 6,
-      "speed_kmh": 13,
-      "fare": 1.75,
+      "headway_min": 2.0,
+      "speed_kmh": 10.6,
+      "fare": 1.85,
       "capacity": 90,
       "in_base": false,
       "in_scheme": true
@@ -274,12 +274,14 @@
       "Xuan"
     ],
     "collisions": {
-      "total": 18,
-      "cycle": 12,
-      "pedestrian": 6,
-      "serious": 7,
-      "window": "Mar 2023 - Mar 2026",
-      "source": "STATS19"
+      "total": 31,
+      "cycle": 20,
+      "pedestrian": 10,
+      "serious": 10,
+      "window": "Mar 2023 - Dec 2025 (latest published STATS19; 2026 not yet released)",
+      "source": "STATS19 (DfT open data), collisions within 100 m of 51.5106,-0.0860",
+      "radius_m": 100,
+      "note": "Counts are collisions, not casualties. 3 of the 31 collisions involved both a pedal cycle and a pedestrian, so 20 + 10 - 3 = 27 cycle/pedestrian collisions plus 4 other collisions = 31. Window ends Dec 2025 because 2026 STATS19 is not yet published."
     },
     "fish_street_hill": {
       "pedestrianised": true,
@@ -288,8 +290,8 @@
     },
     "bus_corridor": {
       "name": "King William St / Gracechurch St",
-      "base_speed_kmh": 11.5,
-      "scheme_speed_kmh": 8.2,
+      "base_speed_kmh": 10.6,
+      "scheme_speed_kmh": 10.6,
       "issue": "Peak bus delay from the straight-across crossing stages"
     },
     "measures": [
@@ -311,8 +313,8 @@
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 35.0,
-      "vot_commute_hr": 7.0,
-      "vot_leisure_hr": 7.0,
+      "vot_commute_hr": 15.51,
+      "vot_leisure_hr": 7.08,
       "walk_weight": 2.0,
       "wait_weight": 2.0,
       "interchange_penalty_min": 8.0,
@@ -333,9 +335,9 @@
         "leisure": 0.38
       },
       "mode_targets": {
-        "rail": 0.3,
-        "bus": 0.4,
-        "car": 0.3
+        "rail": 0.83,
+        "bus": 0.13,
+        "car": 0.04
       },
       "max_fare_cap": 8.0
     },
@@ -350,11 +352,11 @@
         "employment_pct": 4.0
       },
       "externality_gbp_per_vkm": {
-        "ghg": 0.045,
-        "air_quality": 0.048,
-        "noise": 0.014,
-        "congestion": 0.3,
-        "accidents": 0.06
+        "ghg": 0.0603,
+        "air_quality": 0.0128,
+        "noise": 0.0033,
+        "congestion": 0.604,
+        "accidents": 0.0497
       },
       "price_base": 2026,
       "ramp_up": [

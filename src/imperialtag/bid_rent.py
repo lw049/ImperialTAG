@@ -20,6 +20,8 @@ from typing import Sequence
 
 import numpy as np
 
+from .distribution import _logsumexp
+
 
 @dataclass(frozen=True)
 class Zone:
@@ -67,11 +69,6 @@ def _softmax_rows(utility: np.ndarray) -> np.ndarray:
     exps = np.exp(utility - mx)
     totals = exps.sum(axis=1, keepdims=True)
     return np.divide(exps, totals, out=np.zeros_like(exps), where=totals > 0)
-
-
-def _logsumexp(a: np.ndarray, axis: int) -> np.ndarray:
-    mx = np.max(a, axis=axis, keepdims=True)
-    return np.squeeze(mx, axis=axis) + np.log(np.sum(np.exp(a - mx), axis=axis))
 
 
 @dataclass(frozen=True)
