@@ -1,0 +1,86 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Edinburgh South Suburban rail reopening",
+  "slug": "edinburgh-rail-reopening",
+  "description": "Reopening of the Edinburgh South Suburban rail line (Waverley - Haymarket - Slateford - Morningside - Newington) with park-and-ride feeder buses from Straiton and Curriehill. The appraisal uses a high business/commute value-of-time split reflecting a commuter-dominated Scottish rail market, and tests rail frequency against existing bus and west-Edinburgh rail services.",
+  "pack": {
+    "region": "Edinburgh and the Lothians",
+    "country": "United Kingdom",
+    "policy_family": "Rail reopening and park-and-ride",
+    "benchmark": "Edinburgh South Suburban line reopening with P&R feeder links",
+    "calibration": "2026 price base; Edinburgh mode targets (rail/bus strong), ScotRail fares, 15-minute suburban rail headway. Values of time follow the DfT business/commute split with a high business share (42 GBP/h business, 12 GBP/h commute) and purpose shares weighted to commuting. Zones use Census 2021-scale population and employment with Scottish IMD deciles."
+  },
+  "study_area": {
+    "centre": [-3.2200, 55.9400],
+    "bbox": [-3.36, 55.86, -3.13, 56.00]
+  },
+  "zones": [
+    {"id": "waverley", "name": "Edinburgh Waverley", "lon": -3.1883, "lat": 55.9533, "population": 30000, "employment": 120000, "car_ownership": 0.25, "imd_decile": 4, "borough": "City of Edinburgh"},
+    {"id": "haymarket", "name": "Haymarket", "lon": -3.2200, "lat": 55.9450, "population": 25000, "employment": 60000, "car_ownership": 0.28, "imd_decile": 4, "borough": "City of Edinburgh"},
+    {"id": "morningside", "name": "Morningside", "lon": -3.2050, "lat": 55.9250, "population": 35000, "employment": 20000, "car_ownership": 0.45, "imd_decile": 7, "borough": "City of Edinburgh"},
+    {"id": "slateford", "name": "Slateford", "lon": -3.2600, "lat": 55.9300, "population": 40000, "employment": 12000, "car_ownership": 0.38, "imd_decile": 5, "borough": "City of Edinburgh"},
+    {"id": "wester-hailes", "name": "Wester Hailes", "lon": -3.2850, "lat": 55.9100, "population": 50000, "employment": 10000, "car_ownership": 0.30, "imd_decile": 2, "borough": "City of Edinburgh"},
+    {"id": "curriehill", "name": "Curriehill", "lon": -3.3100, "lat": 55.9000, "population": 30000, "employment": 8000, "car_ownership": 0.36, "imd_decile": 4, "borough": "City of Edinburgh"},
+    {"id": "edinburgh-park", "name": "Edinburgh Park", "lon": -3.3050, "lat": 55.9400, "population": 20000, "employment": 45000, "car_ownership": 0.42, "imd_decile": 6, "borough": "City of Edinburgh"},
+    {"id": "leith", "name": "Leith", "lon": -3.1700, "lat": 55.9700, "population": 45000, "employment": 18000, "car_ownership": 0.27, "imd_decile": 2, "borough": "City of Edinburgh"},
+    {"id": "newington", "name": "Newington", "lon": -3.1800, "lat": 55.9330, "population": 30000, "employment": 22000, "car_ownership": 0.36, "imd_decile": 5, "borough": "City of Edinburgh"},
+    {"id": "straiton", "name": "Straiton Park and Ride", "lon": -3.1600, "lat": 55.8800, "population": 15000, "employment": 12000, "car_ownership": 0.55, "imd_decile": 7, "borough": "Midlothian"}
+  ],
+  "stations": [
+    {"id": "st-waverley", "name": "Edinburgh Waverley", "lon": -3.1883, "lat": 55.9533, "zone": "waverley"},
+    {"id": "st-haymarket", "name": "Haymarket", "lon": -3.2200, "lat": 55.9450, "zone": "haymarket"},
+    {"id": "st-morningside", "name": "Morningside", "lon": -3.2050, "lat": 55.9250, "zone": "morningside"},
+    {"id": "st-slateford", "name": "Slateford", "lon": -3.2600, "lat": 55.9300, "zone": "slateford"},
+    {"id": "st-wester-hailes", "name": "Wester Hailes", "lon": -3.2850, "lat": 55.9100, "zone": "wester-hailes"},
+    {"id": "st-curriehill", "name": "Curriehill", "lon": -3.3100, "lat": 55.9000, "zone": "curriehill"},
+    {"id": "st-edinburgh-park", "name": "Edinburgh Park", "lon": -3.3050, "lat": 55.9400, "zone": "edinburgh-park"},
+    {"id": "st-leith", "name": "Leith Walk", "lon": -3.1700, "lat": 55.9700, "zone": "leith"},
+    {"id": "st-newington", "name": "Newington", "lon": -3.1800, "lat": 55.9330, "zone": "newington"},
+    {"id": "st-straiton", "name": "Straiton Park and Ride", "lon": -3.1600, "lat": 55.8800, "zone": "straiton"}
+  ],
+  "services": [
+    {"id": "rail-west", "name": "Rail Waverley - Haymarket - Edinburgh Park - Curriehill", "mode": "rail", "stops": ["st-waverley", "st-haymarket", "st-edinburgh-park", "st-curriehill"], "headway_min": 10, "speed_kmh": 45, "fare": 2.6, "in_base": true, "in_scheme": true},
+    {"id": "bus-leith", "name": "Bus Waverley - Leith - Newington", "mode": "bus", "stops": ["st-waverley", "st-leith", "st-newington"], "headway_min": 8, "speed_kmh": 16, "fare": 2.0, "in_base": true, "in_scheme": true},
+    {"id": "bus-south", "name": "Bus Haymarket - Morningside - Straiton", "mode": "bus", "stops": ["st-haymarket", "st-morningside", "st-straiton"], "headway_min": 12, "speed_kmh": 16, "fare": 2.0, "in_base": true, "in_scheme": true},
+    {"id": "suburban-rail", "name": "South Suburban rail reopening", "mode": "rail", "stops": ["st-waverley", "st-haymarket", "st-slateford", "st-morningside", "st-newington"], "headway_min": 15, "speed_kmh": 38, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "park-ride-south", "name": "Park-and-ride feeder Straiton - Newington", "mode": "bus", "stops": ["st-straiton", "st-newington"], "headway_min": 10, "speed_kmh": 24, "fare": 1.5, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "park-ride-west", "name": "Park-and-ride feeder Curriehill - Edinburgh Park", "mode": "bus", "stops": ["st-curriehill", "st-edinburgh-park"], "headway_min": 12, "speed_kmh": 22, "fare": 1.5, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 42.0,
+      "vot_commute_hr": 12.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 7.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.36,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 20.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.55, "business": 0.20, "leisure": 0.25},
+      "mode_targets": {"rail": 0.15, "bus": 0.32, "car": 0.53},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 500.0,
+      "construction_years": 3,
+      "opex_m_per_year": 12.0,
+      "optimism_bias_pct": 35.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {"population_pct": 5.0, "employment_pct": 6.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

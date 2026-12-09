@@ -1,0 +1,2 @@
+# Cached evidence files are checksum-verified byte-for-byte: never smudge them.
+data/cache/*.graphml -text

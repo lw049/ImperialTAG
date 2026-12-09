@@ -1,0 +1,89 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Bristol BRT Express - Temple Meads to North Fringe",
+  "slug": "bristol-brt-express",
+  "description": "An express bus rapid transit link from Bristol Temple Meads to the North Fringe (Horfield, Filton, Aztec West and Cribbs Causeway) that skips three deprived local stops (Southmead, Easton and Lawrence Hill) served by the existing stopping services. The benchmark is designed to exercise the Social and Distributional Impacts severance audit: express journey-time gains are traded against access losses in low-income, low-car-ownership zones.",
+  "pack": {
+    "region": "West of England",
+    "country": "United Kingdom",
+    "policy_family": "Bus rapid transit and stop-skipping",
+    "benchmark": "Bristol Temple Meads - North Fringe express BRT against local stopping services",
+    "calibration": "2026 price base; West of England mode targets (car-dominant), First West of England fares, MetroBus express speeds and 8-minute BRT headway. Three stations in IMD decile 1-2, low-car-ownership zones are flagged bypassed to test the severance audit. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-2.5810, 51.4490],
+    "bbox": [-2.67, 51.41, -2.50, 51.56]
+  },
+  "zones": [
+    {"id": "temple-meads", "name": "Temple Meads", "lon": -2.5810, "lat": 51.4490, "population": 30000, "employment": 45000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Bristol"},
+    {"id": "broadmead", "name": "Broadmead", "lon": -2.5870, "lat": 51.4560, "population": 35000, "employment": 90000, "car_ownership": 0.22, "imd_decile": 3, "borough": "Bristol"},
+    {"id": "bedminster", "name": "Bedminster", "lon": -2.6100, "lat": 51.4400, "population": 50000, "employment": 18000, "car_ownership": 0.32, "imd_decile": 3, "borough": "Bristol"},
+    {"id": "southmead", "name": "Southmead", "lon": -2.5950, "lat": 51.4900, "population": 55000, "employment": 22000, "car_ownership": 0.28, "imd_decile": 1, "borough": "Bristol"},
+    {"id": "horfield", "name": "Horfield", "lon": -2.5850, "lat": 51.4800, "population": 45000, "employment": 15000, "car_ownership": 0.42, "imd_decile": 5, "borough": "Bristol"},
+    {"id": "filton", "name": "Filton", "lon": -2.5750, "lat": 51.5100, "population": 40000, "employment": 35000, "car_ownership": 0.48, "imd_decile": 6, "borough": "South Gloucestershire"},
+    {"id": "aztec-west", "name": "Aztec West", "lon": -2.5600, "lat": 51.5250, "population": 25000, "employment": 40000, "car_ownership": 0.55, "imd_decile": 8, "borough": "South Gloucestershire"},
+    {"id": "cribbs-causeway", "name": "Cribbs Causeway", "lon": -2.6000, "lat": 51.5250, "population": 30000, "employment": 25000, "car_ownership": 0.52, "imd_decile": 7, "borough": "South Gloucestershire"},
+    {"id": "easton", "name": "Easton", "lon": -2.5600, "lat": 51.4600, "population": 40000, "employment": 10000, "car_ownership": 0.26, "imd_decile": 2, "borough": "Bristol"},
+    {"id": "lawrence-hill", "name": "Lawrence Hill", "lon": -2.5550, "lat": 51.4500, "population": 35000, "employment": 8000, "car_ownership": 0.24, "imd_decile": 1, "borough": "Bristol"}
+  ],
+  "stations": [
+    {"id": "st-temple-meads", "name": "Bristol Temple Meads", "lon": -2.5810, "lat": 51.4490, "zone": "temple-meads"},
+    {"id": "st-broadmead", "name": "Broadmead", "lon": -2.5870, "lat": 51.4560, "zone": "broadmead"},
+    {"id": "st-bedminster", "name": "Bedminster", "lon": -2.6100, "lat": 51.4400, "zone": "bedminster"},
+    {"id": "st-southmead", "name": "Southmead Hospital", "lon": -2.5950, "lat": 51.4900, "zone": "southmead", "bypassed": true},
+    {"id": "st-horfield", "name": "Horfield Common", "lon": -2.5850, "lat": 51.4800, "zone": "horfield"},
+    {"id": "st-filton", "name": "Filton Abbey Wood", "lon": -2.5750, "lat": 51.5100, "zone": "filton"},
+    {"id": "st-aztec-west", "name": "Aztec West", "lon": -2.5600, "lat": 51.5250, "zone": "aztec-west"},
+    {"id": "st-cribbs", "name": "Cribbs Causeway", "lon": -2.6000, "lat": 51.5250, "zone": "cribbs-causeway"},
+    {"id": "st-easton", "name": "Easton Road", "lon": -2.5600, "lat": 51.4600, "zone": "easton", "bypassed": true},
+    {"id": "st-lawrence-hill", "name": "Lawrence Hill", "lon": -2.5550, "lat": 51.4500, "zone": "lawrence-hill", "bypassed": true},
+    {"id": "st-southmead-park", "name": "Southmead Park (replacement stop)", "lon": -2.6000, "lat": 51.4870, "zone": "southmead"},
+    {"id": "st-easton-park", "name": "Easton Park (replacement stop)", "lon": -2.5650, "lat": 51.4570, "zone": "easton"},
+    {"id": "st-lawrence-hill-park", "name": "Lawrence Hill Park (replacement stop)", "lon": -2.5580, "lat": 51.4470, "zone": "lawrence-hill"}
+  ],
+  "services": [
+    {"id": "local-73", "name": "Local stopping 73 Temple Meads - Cribbs Causeway", "mode": "bus", "stops": ["st-temple-meads", "st-broadmead", "st-horfield", "st-southmead", "st-filton", "st-aztec-west"], "headway_min": 11, "speed_kmh": 16, "fare": 2.2, "in_base": true, "in_scheme": true},
+    {"id": "local-5", "name": "Local stopping 5 Centre - Easton", "mode": "bus", "stops": ["st-temple-meads", "st-lawrence-hill", "st-easton", "st-horfield"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": true, "in_scheme": true},
+    {"id": "rail-filton", "name": "Rail Temple Meads - Filton", "mode": "rail", "stops": ["st-temple-meads", "st-filton"], "headway_min": 15, "speed_kmh": 35, "fare": 2.5, "in_base": true, "in_scheme": true},
+    {"id": "brt-express", "name": "BRT Express Temple Meads - North Fringe", "mode": "bus", "stops": ["st-temple-meads", "st-horfield", "st-filton", "st-aztec-west", "st-cribbs"], "headway_min": 8, "speed_kmh": 32, "fare": 2.8, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "brt-feeder", "name": "BRT feeder Broadmead - Temple Meads", "mode": "bus", "stops": ["st-broadmead", "st-temple-meads"], "headway_min": 6, "speed_kmh": 14, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "brt-local-link", "name": "Replacement local link to relocated stops", "mode": "bus", "stops": ["st-temple-meads", "st-lawrence-hill-park", "st-easton-park", "st-southmead-park", "st-horfield"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 21.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.08, "bus": 0.30, "car": 0.62},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 300.0,
+      "construction_years": 2,
+      "opex_m_per_year": 16.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {"population_pct": 4.0, "employment_pct": 5.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

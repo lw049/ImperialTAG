@@ -27,6 +27,7 @@ from typing import Any
 from .config import PROJECT_ROOT
 
 DEFAULT_BBOX = (-0.55, 51.25, 0.25, 51.75)  # Greater London
+UK_BBOX = (-8.2, 49.9, 1.8, 60.9)  # United Kingdom extent
 USER_AGENT = "ImperialTAG-CIVE70120/1.0"
 MANIFEST_NAME = "manifest.json"
 
@@ -1077,6 +1078,29 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
 
         return nx.read_graphml(path)
     raise ValueError(fmt)
+
+
+def suggest_location(lon: float | None = None, lat: float | None = None,
+                     q: str | None = None) -> dict:
+    """Nearest NaPTAN stop and name matches used by the scenario authoring map."""
+    out: dict = {"lon": lon, "lat": lat, "naptan": None, "matches": []}
+    try:
+        stops = load_dataset("naptan")
+    except Exception:  # the authoring map must still work without the cache
+        return out
+    if q:
+        needle = q.strip().lower()
+        out["matches"] = [{"id": s.get("ATCOCode", ""), "name": s.get("CommonName", ""),
+                           "lon": float(s["Longitude"]), "lat": float(s["Latitude"])}
+                          for s in stops if needle in str(s.get("CommonName", "")).lower()][:10]
+    if lon is not None and lat is not None and stops:
+        best = min(stops, key=lambda s: haversine_km(lon, lat, float(s["Longitude"]),
+                                                    float(s["Latitude"])))
+        out["naptan"] = {"id": best.get("ATCOCode", ""), "name": best.get("CommonName", ""),
+                         "lon": float(best["Longitude"]), "lat": float(best["Latitude"]),
+                         "distance_m": round(haversine_km(lon, lat, float(best["Longitude"]),
+                                                         float(best["Latitude"])) * 1000.0, 1)}
+    return out
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
