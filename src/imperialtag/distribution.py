@@ -108,13 +108,92 @@ def doubly_constrained_gravity(O: np.ndarray, D: np.ndarray, cost: np.ndarray,
                                lam: float, tol: float = 1e-10,
                                max_iter: int = 2000) -> BalanceResult:
     """T_ij = A'_i O_i B'_j D_j exp(-lambda C_ij) via IPF on the logsum seed."""
+    return doubly_constrained_gravity_deterrence(O, D, cost, kind="exponential",
+                                                beta=lam, tol=tol, max_iter=max_iter)
+
+
+def deterrence(cost, kind: str = "exponential", beta: float = 0.1,
+               alpha: float = 1.0, gamma: float = 1.0) -> np.ndarray:
+    """Deterrence f(c): exp(-beta*c) | c**-alpha | c**gamma * exp(-beta*c) (Tanner)."""
+    c = np.asarray(cost, dtype=float)
+    out = np.zeros_like(c)
+    finite = np.isfinite(c)
+    if kind == "exponential":
+        out[finite] = np.exp(-beta * c[finite])
+    elif kind == "power":
+        # shortcut: non-positive costs are floored at 1e-6 so c**-alpha is finite.
+        out[finite] = np.maximum(c[finite], 1e-6) ** (-alpha)
+    elif kind == "tanner":
+        # shortcut: non-positive costs are floored at 1e-6 (Tanner is defined
+        # for a positive cost); revisit if negative logsum impedances matter.
+        cc = np.maximum(c[finite], 1e-6)
+        out[finite] = cc ** gamma * np.exp(-beta * cc)
+    else:
+        raise ValueError(f"unknown deterrence kind: {kind!r}")
+    return out
+
+
+def doubly_constrained_gravity_deterrence(O, D, cost, kind="exponential",
+                                          beta=0.1, alpha=1.0, gamma=1.0,
+                                          tol: float = 1e-10,
+                                          max_iter: int = 2000) -> BalanceResult:
+    """Doubly-constrained gravity with a selectable deterrence function.
+
+    ``beta`` is the destination-deterrence parameter of the distribution model,
+    deliberately SEPARATE from the mode-split logit ``lambda`` (different
+    behavioural margins): pass ``gravity_lambda`` here, not ``logit_lambda``.
+    """
     cost = np.asarray(cost, dtype=float)
-    seed = np.zeros_like(cost)
-    finite = np.isfinite(cost)
-    seed[finite] = np.exp(-lam * cost[finite])
-    res = furness(seed, np.asarray(O, dtype=float), np.asarray(D, dtype=float),
-                  tol=tol, max_iter=max_iter)
-    return res
+    seed = deterrence(cost, kind=kind, beta=beta, alpha=alpha, gamma=gamma)
+    return furness(seed, np.asarray(O, dtype=float), np.asarray(D, dtype=float),
+                   tol=tol, max_iter=max_iter)
+
+
+def estimate_od_matrix(link_counts, path_incidence, prior, weights=None,
+                       max_iter: int = 100, tol: float = 1e-6) -> dict:
+    """Constrained GLS/IPF inverse-OD estimation matching V_obs_a = sum_ij T_ij p_ij^a.
+
+    Entropy-prior GLS solved by weighted IPF (sequential link scaling)
+    T_ij <- T_ij * prod_a (V_obs_a / V_hat_a)^{w_a p_ij^a}, which keeps
+    T_ij >= 0.  ``path_incidence`` is (n_links, n_od_pairs); returns
+    {"matrix", "link_counts", "max_error", "iterations", "converged"}.
+    """
+    P = np.asarray(path_incidence, dtype=float)
+    V = np.asarray(link_counts, dtype=float).ravel()
+    if P.ndim != 2 or P.shape[0] != V.size:
+        raise ValueError("path_incidence must be (n_links, n_od_pairs) matching link_counts")
+    prior_arr = np.asarray(prior, dtype=float).ravel()
+    if prior_arr.size != P.shape[1]:
+        raise ValueError("prior must have one entry per OD pair")
+    if np.any(prior_arr < 0) or np.any(V < 0):
+        raise ValueError("counts and prior must be non-negative")
+    w = np.ones_like(V) if weights is None else np.asarray(weights, dtype=float).ravel()
+    if w.size != V.size:
+        raise ValueError("weights must have one entry per link")
+    T = prior_arr.copy()
+    vhat = P @ T
+    scale = max(1.0, float(V.max()) if V.size else 1.0)
+    err = math.inf
+    it = 0
+    for it in range(1, max_iter + 1):
+        for a in range(V.size):
+            if V[a] <= 0 or w[a] <= 0:
+                continue
+            vhat_a = float(P[a] @ T)
+            if vhat_a <= 0:
+                continue
+            with np.errstate(divide="ignore"):
+                log_factor = w[a] * math.log(V[a] / vhat_a)
+            # shortcut: per-link step clipped to exp(+/-5) for numerical
+            # stability on very inconsistent counts.
+            factor = math.exp(min(5.0, max(-5.0, log_factor)))
+            T = T * np.where(P[a] > 0, factor ** P[a], 1.0)
+        vhat = P @ T
+        err = float(np.abs(vhat - V).max()) if V.size else 0.0
+        if err <= tol * scale:
+            break
+    return {"matrix": T, "link_counts": vhat, "max_error": err,
+            "iterations": it, "converged": bool(err <= tol * scale)}
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +278,93 @@ def calibrate_asc_matrix(costs: np.ndarray, modes: list[str], targets: dict,
 
 
 # ---------------------------------------------------------------------------
+# CIVE70120 category analysis (trip generation by household stratum)
+# ---------------------------------------------------------------------------
+CAR_OWNERSHIP_BANDS = ("0", "1", "2+")
+INCOME_STRATA = ("low", "mid", "high")
+
+# Average persons per household (ONS-style), used to turn population into households.
+PERSONS_PER_HOUSEHOLD = 2.4
+# Share of car-owning households with two or more cars.
+TWO_PLUS_CAR_SHARE = 0.30
+# Income elasticity of trip making and the stratum income index (-0.5 .. +0.5).
+INCOME_TRIP_ELASTICITY = 0.15
+INCOME_INDEX = {"low": -0.5, "mid": 0.0, "high": 0.5}
+# Car-ownership multiplier on the household trip rate.
+CAR_TRIP_FACTOR = {"0": 0.8, "1": 1.0, "2+": 1.2}
+
+
+def household_strata(zones: list[dict]) -> dict[str, dict[tuple[str, str], float]]:
+    """N_{i,h}: households in zone i by (car-ownership band, income stratum).
+
+    Split documented: households = population / 2.4; ``car_ownership`` c is the
+    share of households with at least one car, so the bands are
+    (1-c, (1-0.30)c, 0.30c); income strata are a tent kernel on the
+    IMD-scaled income position (decile 10 = richest).
+    """
+    out: dict[str, dict[tuple[str, str], float]] = {}
+    positions = {"low": 0.0, "mid": 0.5, "high": 1.0}
+    for z in zones:
+        hh = float(z.get("population", 0.0)) / PERSONS_PER_HOUSEHOLD
+        c = min(1.0, max(0.0, float(z.get("car_ownership", 0.0))))
+        band = {"0": 1.0 - c, "1": (1.0 - TWO_PLUS_CAR_SHARE) * c,
+                "2+": TWO_PLUS_CAR_SHARE * c}
+        d = (float(z.get("imd_decile", 5)) - 1.0) / 9.0
+        inc = {s: max(1e-9, 1.0 - abs(d - q) / 0.5) for s, q in positions.items()}
+        inc_total = sum(inc.values())
+        out[z["id"]] = {(b, s): hh * band[b] * inc[s] / inc_total
+                       for b in CAR_OWNERSHIP_BANDS for s in INCOME_STRATA}
+    return out
+
+
+def category_analysis(zones: list[dict], values: dict, purpose: str = "commute",
+                      telework_share: float = 0.0) -> dict:
+    """Category analysis T_i^p = sum_h N_{i,h} * R_h^p (CIVE70120 trip generation).
+
+    R_h^p = 2.4 * trips_per_person_day * purpose_share
+    * (1 + income elasticity * income index) * car factor; for the commute
+    purpose a share of the trips becomes virtual activity (tele-working) and is
+    returned separately as ``virtual_trips``.
+    """
+    n = len(zones)
+    strata = household_strata(zones)
+    base = (PERSONS_PER_HOUSEHOLD * float(values.get("trips_per_person_day", 1.8))
+            * float(values.get("purpose_shares", {}).get(purpose, 0.0)))
+    rates = {f"{b}|{s}": base * (1.0 + INCOME_TRIP_ELASTICITY * INCOME_INDEX[s])
+             * CAR_TRIP_FACTOR[b]
+             for b in CAR_OWNERSHIP_BANDS for s in INCOME_STRATA}
+    tele = min(1.0, max(0.0, float(telework_share))) if purpose == "commute" else 0.0
+    by_stratum: dict[str, np.ndarray] = {}
+    origins = np.zeros(n)
+    for key, rate in rates.items():
+        b, s = key.split("|")
+        contrib = np.array([strata[z["id"]][(b, s)] for z in zones]) * rate
+        by_stratum[key] = contrib
+        origins = origins + contrib
+    virtual = float(origins.sum() * tele)
+    origins = origins * (1.0 - tele)
+    return {"origin_totals": origins, "by_stratum": by_stratum,
+            "trip_rates": rates, "telework_share": tele,
+            "virtual_trips": virtual, "purpose": purpose}
+
+
+def _category_diagnostic(cat0: dict | None, cat1: dict | None) -> dict:
+    """JSON-safe summary of a category-analysis run for DemandResult.purposes."""
+    if cat0 is None:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "purpose": cat0["purpose"],
+        "telework_share": cat0["telework_share"],
+        "virtual_trips": round(float(cat0["virtual_trips"]), 3),
+        "origin_totals": np.round(cat0["origin_totals"], 3).tolist(),
+        "origin_totals_scheme": np.round(cat1["origin_totals"], 3).tolist(),
+        "by_stratum": {k: np.round(v, 3).tolist() for k, v in cat0["by_stratum"].items()},
+        "trip_rates": {k: round(float(v), 6) for k, v in cat0["trip_rates"].items()},
+    }
+
+
+# ---------------------------------------------------------------------------
 # Demand model
 # ---------------------------------------------------------------------------
 def trip_ends(zones: list[dict], purpose: str, values: dict) -> tuple[np.ndarray, np.ndarray]:
@@ -275,6 +441,12 @@ def build_demand(scenario: dict, base_model: TransportModel,
     targets = values["mode_targets"]
     extra = _car_extra(base_zones)
     n = len(zids)
+    curriculum = scenario["assumptions"].get("curriculum", {}) or {}
+    use_category = bool(curriculum.get("category_analysis", False))
+    telework = float(curriculum.get("telework_share", 0.0))
+    det_kind = str(curriculum.get("deterrence", "exponential"))
+    det_alpha = float(curriculum.get("deterrence_alpha", 1.0))
+    det_gamma = float(curriculum.get("deterrence_gamma", 1.0))
 
     asc: dict[str, np.ndarray] = {}
     purposes: dict = {}
@@ -287,6 +459,17 @@ def build_demand(scenario: dict, base_model: TransportModel,
         c1 = _cost_stack(scheme_model, purpose)
         O0, D0 = trip_ends(base_zones, purpose, values)
         O1, D1 = trip_ends(scheme_zones, purpose, values)
+        cat0 = cat1 = None
+        if use_category:
+            cat0 = category_analysis(base_zones, values, purpose, telework)
+            cat1 = category_analysis(scheme_zones, values, purpose, telework)
+            O0, O1 = cat0["origin_totals"], cat1["origin_totals"]
+            # Keep the doubly-constrained problem consistent: rescale the
+            # destination attractions to the category-analysis origin total.
+            if D0.sum() > 0:
+                D0 = D0 * (O0.sum() / D0.sum())
+            if D1.sum() > 0:
+                D1 = D1 * (O1.sum() / D1.sum())
         row_weights = np.outer(O0, D0).ravel()
         asc_p = calibrate_asc_matrix(c0.reshape(-1, len(MODES)), list(MODES), targets,
                                      lam, extra, weights=row_weights)
@@ -296,8 +479,12 @@ def build_demand(scenario: dict, base_model: TransportModel,
         C0 = composite_cost_matrix(c0, lam, beta)
         C1 = composite_cost_matrix(c1, lam, beta)
 
-        T0 = doubly_constrained_gravity(O0, D0, C0, lam_g)
-        T1 = doubly_constrained_gravity(O1, D1, C1, lam_g)
+        T0 = doubly_constrained_gravity_deterrence(O0, D0, C0, kind=det_kind,
+                                                   beta=lam_g, alpha=det_alpha,
+                                                   gamma=det_gamma)
+        T1 = doubly_constrained_gravity_deterrence(O1, D1, C1, kind=det_kind,
+                                                   beta=lam_g, alpha=det_alpha,
+                                                   gamma=det_gamma)
         T0m = T0.matrix[:, :, None] * p0
         T1m = T1.matrix[:, :, None] * p1
         with np.errstate(invalid="ignore"):
@@ -326,6 +513,9 @@ def build_demand(scenario: dict, base_model: TransportModel,
             "consumer_surplus_gbp_day": round(float(np.nansum(cs_ij)), 2),
             "furness_iterations": {"base": T0.iterations, "scheme": T1.iterations},
             "furness_error": {"base": T0.max_error, "scheme": T1.max_error},
+            "category": _category_diagnostic(cat0, cat1),
+            "deterrence": {"kind": det_kind, "beta": lam_g,
+                           "alpha": det_alpha, "gamma": det_gamma},
             "arrays": {"T0": T0.matrix, "T1": T1.matrix, "p0": p0, "p1": p1,
                        "C0": C0, "C1": C1, "cs_ij": cs_ij},
         }

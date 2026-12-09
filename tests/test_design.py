@@ -50,10 +50,20 @@ def test_imperial_blue_is_the_primary_blue():
 
 
 def test_no_external_network_references():
-    for path in _files():
+    # Third-party vendor bundles are not loaded by the SPA (index.html only
+    # references app.js, styles.css and local assets), so the offline guarantee
+    # is checked on the first-party assets the app actually ships.
+    served = [p for p in _files() if "vendor" not in p.parts]
+    assert served
+    for path in served:
         text = _strip_comments(_text(path))
         for url in re.findall(r"https?://[^\s\"'<>)]+", text):
             assert url.startswith("http://www.w3.org"), f"external URL {url} in {path.name}"
+    html = _text(STATIC / "index.html")
+    refs = re.findall(r"(?:src|href)=\"([^\"]*)\"", html)
+    assert refs
+    for ref in refs:
+        assert ref.startswith("/static/") or ref.startswith("#"), f"non-local reference {ref}"
 
 
 def test_fonts_are_local():

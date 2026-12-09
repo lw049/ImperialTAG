@@ -221,12 +221,21 @@
   function defaultOverrides(scenario) {
     const appraisal = scenario?.assumptions?.appraisal || {};
     const growth = appraisal.land_use_growth || {};
+    const curriculum = scenario?.assumptions?.curriculum || {};
     return {
       headway_factor: 1,
       fare_factor: 1,
       vot_factor: 1,
       capex_m: toNum(appraisal.capex_m) ?? 0,
       land_use_growth_pct: toNum(growth.population_pct) ?? 0,
+      curriculum: {
+        lutm_enabled: Boolean(curriculum.lutm_enabled),
+        lutm_years: toNum(curriculum.lutm_years) ?? 5,
+        deterrence: curriculum.deterrence || 'exponential',
+        accessibility: curriculum.accessibility || 'log_sum',
+        access_threshold_min: toNum(curriculum.access_threshold_min) ?? 30,
+        mcda_mode: curriculum.mcda_mode || 'basic',
+      },
     };
   }
 
@@ -369,6 +378,20 @@
       });
     });
 
+    // CIVE70120 curriculum levers: every control rides along as
+    // {"curriculum": {...}} inside the evaluate overrides.
+    $$('[data-curriculum]').forEach((input) => {
+      input.addEventListener(input.type === 'range' ? 'input' : 'change', () => {
+        const key = input.dataset.curriculum;
+        const value = input.type === 'checkbox' ? input.checked
+          : input.type === 'range' ? Number(input.value)
+            : input.value;
+        state.overrides.curriculum = { ...(state.overrides.curriculum || {}), [key]: value };
+        syncCurriculumControls();
+        scheduleEvaluate();
+      });
+    });
+
     const reset = $('#reset-overrides');
     if (reset) {
       reset.addEventListener('click', () => {
@@ -484,6 +507,7 @@
     });
     const reset = $('#reset-overrides');
     if (reset) reset.disabled = !ready;
+    syncCurriculumControls();
   }
 
   function updateSliderFill(input) {
@@ -503,6 +527,35 @@
     const value = Number(input.value);
     output.textContent = config.format(value);
     input.setAttribute('aria-valuetext', config.format(value));
+  }
+
+  const CURRICULUM_FORMAT = {
+    lutm_years: (value) => `${fmtNum(value, 0)} yr`,
+    access_threshold_min: (value) => `${fmtNum(value, 0)} min`,
+  };
+
+  function syncCurriculumControls() {
+    const ready = Boolean(state.scenario);
+    const curriculum = state.overrides.curriculum || {};
+    $$('[data-curriculum]').forEach((input) => {
+      const key = input.dataset.curriculum;
+      const value = curriculum[key];
+      if (input.type === 'checkbox') input.checked = Boolean(value);
+      else if (value !== undefined && value !== null && input.value !== String(value)) input.value = String(value);
+      let disabled = !ready;
+      if (key === 'lutm_years') disabled = disabled || !curriculum.lutm_enabled;
+      if (key === 'access_threshold_min') disabled = disabled || curriculum.accessibility !== 'cumulative';
+      input.disabled = disabled;
+      if (input.type === 'range') {
+        updateSliderFill(input);
+        const output = document.getElementById(input.dataset.output || '');
+        if (output) {
+          const format = CURRICULUM_FORMAT[key] || ((v) => fmtNum(v, 2));
+          output.textContent = format(Number(input.value));
+          input.setAttribute('aria-valuetext', output.textContent);
+        }
+      }
+    });
   }
 
   /* ---------------------------------------------------------------------- *
@@ -694,6 +747,7 @@
     renderMapTab();
     renderDemand();
     renderAppraisal();
+    renderCurriculum();
     renderDistribution();
     renderSensitivity();
     renderReport();
@@ -1632,6 +1686,324 @@
           : stateBlock('empty', 'No AMCB data', 'The server did not return an AMCB.')}
         ${amcbRows.length ? amcbStrip : ''}
       </section>
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * CIVE70120 curriculum
+   * ---------------------------------------------------------------------- */
+  const ACCESS_METHOD_LABELS = { log_sum: 'Log-sum', cumulative: 'Cumulative opportunity', hansen: 'Hansen (headline)' };
+
+  function tagMarkup(text, tone = '') {
+    return `<span class="tag${tone ? ` tag--${tone}` : ''}">${esc(text)}</span>`;
+  }
+
+  function statStrip(items) {
+    const rows = (items || []).filter(([, value]) => value !== null && value !== undefined && value !== '');
+    if (!rows.length) return '';
+    return `<dl class="stat-strip">${rows.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
+  }
+
+  function cardHead(eyebrow, title, id, sub = '') {
+    return `<div class="card-head"><div><p class="eyebrow">${esc(eyebrow)}</p><h2 id="${escAttr(id)}">${esc(title)}</h2>${sub ? `<p class="card-sub">${esc(sub)}</p>` : ''}</div></div>`;
+  }
+
+  function curriculumAccessibility(curriculum) {
+    const access = curriculum.accessibility || {};
+    const deterrence = curriculum.deterrence || {};
+    const method = curriculum.accessibility_method || 'hansen';
+    const settingsRows = [
+      ['Gravity deterrence', humanise(deterrence.kind || 'exponential')],
+      ['Destination beta', fmtNum(deterrence.beta, 3)],
+    ];
+    let body;
+    if (access.error) {
+      body = stateBlock('error', 'Method unavailable', access.error);
+    } else if (access.base_mean === undefined) {
+      body = `<p class="card-sub">Hansen accessibility is the headline measure. Choose log-sum or cumulative opportunity in the assumptions rail to compare methods.</p>
+        ${simpleMetricTable('Accessibility and gravity settings.', settingsRows, 'Accessibility settings')}`;
+    } else {
+      body = simpleMetricTable('Accessibility under the selected method, with the Hansen headline kept for comparison.', [
+        ['Method', ACCESS_METHOD_LABELS[method] || humanise(method)],
+        ['Base mean', fmtNum(access.base_mean, 3)],
+        ['Scheme mean', fmtNum(access.scheme_mean, 3)],
+        ['Change', fmtSignedPct(access.change_pct)],
+        ...settingsRows,
+      ], 'Accessibility method results');
+    }
+    return `<section class="card" aria-labelledby="cur-access-title">
+      ${cardHead('CIVE70120', 'Accessibility and deterrence', 'cur-access-title', 'Hansen, log-sum and cumulative-opportunity measures side by side with the gravity deterrence function.')}
+      ${body}
+    </section>`;
+  }
+
+  function curriculumLutm(curriculum) {
+    const settings = curriculum.settings || {};
+    const lutm = curriculum.lutm || {};
+    let body;
+    if (!settings.lutm_enabled) {
+      body = '<p class="card-sub">The LUTM feedback loop is off. Enable “Manheim / LUTM land-use model” in the assumptions rail to run it.</p>';
+    } else if (lutm.error) {
+      body = stateBlock('error', 'LUTM unavailable', lutm.error);
+    } else {
+      const summary = lutm.summary || {};
+      const sumOrMean = (values, mean = false) => {
+        if (!Array.isArray(values)) return toNum(values);
+        if (!values.length) return null;
+        const total = values.reduce((acc, value) => acc + (toNum(value) ?? 0), 0);
+        return mean ? total / values.length : total;
+      };
+      const rows = (Array.isArray(lutm.years) ? lutm.years : []).map((row) => [
+        fmtNum(row.year, 0),
+        fmtNum(sumOrMean(row.population), 0),
+        fmtNum(sumOrMean(row.employment), 0),
+        fmtNum(sumOrMean(row.accessibility, true), 1),
+        fmtNum(row.spillovers?.U, 1),
+      ]);
+      body = `${statStrip([
+        ['Years', fmtNum(summary.years, 0)],
+        ['Population', fmtNum(summary.population_total, 0)],
+        ['Employment', fmtNum(summary.employment_total, 0)],
+        ['Mean accessibility', fmtNum(summary.accessibility_mean, 1)],
+        ['Converged', summary.converged ? 'Yes' : 'No'],
+        ['Last change', fmtNum(summary.last_change, 4)],
+      ])}
+      ${rows.length ? arrayTable('LUTM feedback by year: zonal control totals, mean accessibility and the aggregate spillover term.', ['Year', 'Population', 'Employment', 'Mean accessibility', 'Spillover U'], rows) : ''}
+      <p class="card-sub">Population and employment totals are held fixed; their distribution reacts to accessibility over the simulated years.</p>`;
+    }
+    return `<section class="card" aria-labelledby="cur-lutm-title">
+      ${cardHead('CIVE70120', 'Manheim land-use / transport model', 'cur-lutm-title', 'Multi-year land-use/transport interaction with the Manheim feedback loop.')}
+      ${body}
+    </section>`;
+  }
+
+  function curriculumAssignment(assignment) {
+    const title = 'WP1 / WP2 assignment';
+    const head = cardHead('CIVE70120', title, 'cur-assignment-title', 'User equilibrium against system optimal on the commute OD network, with the Price of Anarchy.');
+    if (!assignment || !Object.keys(assignment).length) {
+      return `<section class="card" aria-labelledby="cur-assignment-title">${head}${stateBlock('empty', 'No assignment results', 'The server did not return an assignment block.')}</section>`;
+    }
+    if (assignment.error) {
+      return `<section class="card" aria-labelledby="cur-assignment-title">${head}${stateBlock('error', 'Assignment unavailable', assignment.error)}</section>`;
+    }
+    if (assignment.enabled === false) {
+      return `<section class="card" aria-labelledby="cur-assignment-title">${head}<p class="card-sub">Assignment is switched off for this run (${esc(assignment.requested || 'off')}).</p></section>`;
+    }
+    const ue = assignment.ue || {};
+    const so = assignment.so || {};
+    const poa = assignment.price_of_anarchy || {};
+    const rows = [
+      ['WP1 · User equilibrium', fmtNum(ue.total_time, 1), fmtNum(ue.gap, 6), fmtNum(ue.iterations, 0), ue.converged ? 'Yes' : 'No'],
+      ['WP2 · System optimal', fmtNum(so.total_time, 1), fmtNum(so.gap, 6), fmtNum(so.iterations, 0), so.converged ? 'Yes' : 'No'],
+    ];
+    return `<section class="card" aria-labelledby="cur-assignment-title">
+      ${head}
+      ${arrayTable('Assignment totals in vehicle-minutes; the gap is the relative equilibrium gap.', ['Objective', 'Total time (veh-min)', 'Gap', 'Iterations', 'Converged'], rows)}
+      ${statStrip([
+        ['Price of Anarchy', fmtNum(poa.poa, 4)],
+        ['Efficiency loss', fmtPct(poa.efficiency_loss_pct, 2)],
+        ['UE total time', fmtNum(poa.ue_total_time, 0)],
+        ['SO total time', fmtNum(poa.so_total_time, 0)],
+      ])}
+      <p class="card-sub">${esc(`${fmtNum(assignment.links, 0)} links, ${fmtNum(assignment.paths, 0)} paths and ${fmtNum(assignment.od_pairs, 0)} OD pairs are assigned.`)}</p>
+    </section>`;
+  }
+
+  function curriculumWelfare(cv) {
+    const title = 'Welfare: exact log-sum CV vs Rule of a Half';
+    const head = cardHead('CIVE70120', title, 'cur-cv-title', 'Log-sum compensating variation against the linear-demand trapezoid.');
+    if (!cv || !Object.keys(cv).length) {
+      return `<section class="card" aria-labelledby="cur-cv-title">${head}${stateBlock('empty', 'No welfare results', 'The server did not return a CV block.')}</section>`;
+    }
+    const byPurpose = cv.by_purpose || {};
+    const rows = Object.entries(byPurpose).map(([purpose, row]) => [
+      titleCase(purpose), fmtNum(row.cv, 0), fmtNum(row.rule_of_half, 0),
+      fmtSignedPct(row.divergence_pct), row.flag ? 'Flagged' : 'Within threshold',
+    ]);
+    const flagged = [...new Set(Object.values(byPurpose).filter((row) => row.flag && row.reason).map((row) => row.reason))];
+    const declining = cv.declining_elasticity || {};
+    return `<section class="card" aria-labelledby="cur-cv-title">
+      ${head}
+      ${statStrip([
+        ['Exact CV', fmtMoney(cv.cv_m_pv)],
+        ['Rule of Half', fmtMoney(cv.rule_of_half_m_pv)],
+        ['Divergence', fmtSignedPct(cv.divergence_pct)],
+        ['Status', cv.flag ? 'Flagged' : 'Within threshold'],
+      ])}
+      ${rows.length ? arrayTable('Compensating variation by purpose in daily GBP; divergence beyond the threshold is flagged.', ['Purpose', 'Exact CV', 'Rule of Half', 'Divergence', 'Status'], rows) : ''}
+      ${flagged.length ? `<ul class="note-list">${flagged.map((reason) => `<li>${esc(reason)}</li>`).join('')}</ul>` : ''}
+      ${declining.enabled ? `<p class="card-sub">Declining elasticity is on: ${esc(declining.note || 'demand response weakens as costs rise')}.</p>` : ''}
+    </section>`;
+  }
+
+  function curriculumEmdss(emdss) {
+    const title = 'EM-DSS decision support';
+    const head = cardHead('CIVE70120', title, 'cur-emdss-title', 'CBA, FRA Monte Carlo and MCDA combined: Basic SMARTER with multiplicative AHP, Expert eigenvector AHP.');
+    if (!emdss || !Object.keys(emdss).length) {
+      return `<section class="card" aria-labelledby="cur-emdss-title">${head}${stateBlock('empty', 'No EM-DSS results', 'The server did not return an EM-DSS block.')}</section>`;
+    }
+    const cbaBlock = emdss.cba || {};
+    const fra = emdss.fra || {};
+    const mcdaBlock = emdss.mcda || {};
+    const basic = mcdaBlock.basic || {};
+    const expert = mcdaBlock.expert || {};
+    const pairwise = basic.pairwise_ahp || {};
+    const consistency = expert.consistency || {};
+    const mode = mcdaBlock.mode || 'basic';
+    const criteria = Array.isArray(mcdaBlock.criteria) && mcdaBlock.criteria.length
+      ? mcdaBlock.criteria : Object.keys(basic.weights || expert.weights || {});
+    const recommendationTone = /proceed/i.test(String(emdss.recommendation || '')) ? 'support' : 'oppose';
+
+    const weightRows = criteria.map((criterion) => [
+      criterion,
+      fmtNum((basic.weights || {})[criterion], 4),
+      fmtNum((pairwise.weights || {})[criterion], 4),
+      fmtNum((expert.weights || {})[criterion], 4),
+    ]);
+    const alternatives = [...new Set([...Object.keys(basic.scores || {}), ...Object.keys(expert.scores || {})])];
+    const scoreRows = alternatives.map((alternative) => [
+      alternative,
+      fmtNum((basic.scores || {})[alternative], 4),
+      fmtNum((basic.pairwise_mcda || {}).scores?.[alternative], 4),
+      fmtNum((expert.scores || {})[alternative], 4),
+    ]);
+    const ranking = (mcdaBlock.ranking || []).join(' › ') || '–';
+    return `<section class="card" aria-labelledby="cur-emdss-title">
+      ${head}
+      <p class="emdss-verdict">${tagMarkup(`Selected mode: ${humanise(mode)}`, 'method')} ${tagMarkup(emdss.recommendation || 'No recommendation', recommendationTone)}</p>
+      ${statStrip([
+        ['BCR', fmtNum(cbaBlock.bcr, 2)],
+        ['NPV', fmtMoney(cbaBlock.npv_m)],
+        ['P(BCR > 1)', fmtPct(asPercent(fra.prob_bcr_gt_1), 0)],
+        ['P(BCR > 2)', fmtPct(asPercent(fra.prob_bcr_gt_2), 0)],
+        ['P5 / P50 / P95', `${fmtNum(fra.p5, 2)} / ${fmtNum(fra.p50, 2)} / ${fmtNum(fra.p95, 2)}`],
+      ])}
+      <p class="card-sub">MCDA ranking: <strong>${esc(ranking)}</strong>${consistency.consistency_ratio !== undefined ? ` · AHP consistency ratio ${fmtNum(consistency.consistency_ratio, 4)} (${consistency.consistent ? 'acceptable' : 'inconsistent'})` : ''}</p>
+      ${weightRows.length ? arrayTable('Criteria weights under SMARTER rank-order centroid, multiplicative AHP pairwise and Expert eigenvector AHP.', ['Criterion', 'SMARTER', 'AHP pairwise', 'AHP expert'], weightRows) : ''}
+      ${scoreRows.length ? arrayTable('Alternative scores under each aggregation method.', ['Alternative', 'SMARTER', 'Multiplicative AHP', 'Expert AHP'], scoreRows) : ''}
+      <details class="chart-data">
+        <summary>Mode detail</summary>
+        <p class="card-sub">Basic mode: ${esc(basic.weight_method || 'SMARTER (rank-order centroid)')} with pairwise ${esc(pairwise.method || 'geometric')} AHP. Expert mode: ${esc(expert.weight_method || 'AHP eigenvector')}${consistency.lambda_max !== undefined ? `, λmax ${fmtNum(consistency.lambda_max, 4)}` : ''}.</p>
+      </details>
+    </section>`;
+  }
+
+  function curriculumFuture(future) {
+    const title = 'Future mobility matrix';
+    const head = cardHead('CIVE70120', title, 'cur-future-title', 'Multi-future scenarios under the Predict & Provide perspective.');
+    if (!future || !future.matrix) {
+      return `<section class="card" aria-labelledby="cur-future-title">${head}${stateBlock('empty', 'No future-mobility matrix', 'The server did not return a futures block.')}</section>`;
+    }
+    const futures = Array.isArray(future.futures) ? future.futures : Object.keys(future.matrix);
+    const dimensions = Array.isArray(future.dimensions) ? future.dimensions : [];
+    const matrixRows = futures.map((name) => [name, ...dimensions.map((dimension) => future.matrix[name]?.[dimension] ?? '–')]);
+    const factorRows = futures.map((name) => {
+      const factor = (future.factors || {})[name] || {};
+      return [name, fmtNum(factor.demand_factor, 2), fmtNum(factor.vtts_factor, 2),
+        fmtNum(factor.capacity_factor, 2), fmtNum(factor.sprawl_index, 2)];
+    });
+    return `<section class="card" aria-labelledby="cur-future-title">
+      ${head}
+      <p class="card-sub">${esc(future.perspective_note || '')}</p>
+      ${arrayTable('Mobility futures against their appraisal dimensions.', ['Future', ...dimensions], matrixRows)}
+      <p class="card-sub">Selected future for this appraisal: <strong>${esc(future.selected || '–')}</strong>.</p>
+      <details class="chart-data">
+        <summary>Quantitative factors</summary>
+        ${arrayTable('Demand, value-of-time, capacity and sprawl factors by future.', ['Future', 'Demand factor', 'VTTS factor', 'Capacity factor', 'Sprawl index'], factorRows)}
+      </details>
+    </section>`;
+  }
+
+  function curriculumStakeholders(stakeholders) {
+    const title = 'Stakeholder alignment and mitigation';
+    const head = cardHead('CIVE70120', title, 'cur-stake-title', 'Madrid-Plan-A style alignment matrix mapped into the DfT Five Cases and the AST.');
+    const rows = Array.isArray(stakeholders.rows) ? stakeholders.rows : [];
+    if (!rows.length) {
+      return `<section class="card" aria-labelledby="cur-stake-title">${head}${stateBlock('empty', 'No stakeholder matrix', 'The server did not return stakeholder rows.')}</section>`;
+    }
+    const summary = stakeholders.summary || {};
+    const body = rows.map((row) => {
+      const position = toNum(row.position) ?? 0;
+      const tone = position > 0 ? 'support' : position < 0 ? 'oppose' : 'neutral';
+      const alignment = toNum(row.alignment);
+      return `<tr>
+        <th scope="row">${esc(row.stakeholder)}</th>
+        <td class="num">${esc(row.interest ?? '–')}</td>
+        <td class="num">${esc(row.influence ?? '–')}</td>
+        <td>${tagMarkup(row.position_label || 'Neutral', tone)}</td>
+        <td class="num">${alignment === null ? '–' : `${alignment > 0 ? '+' : ''}${esc(alignment)}`}</td>
+        <td>${esc(row.mitigation || '–')}</td>
+        <td>${esc(row.five_case || '–')}</td>
+        <td>${esc(row.ast_area || '–')}</td>
+      </tr>`;
+    }).join('');
+    return `<section class="card" aria-labelledby="cur-stake-title">
+      ${head}
+      ${statStrip([
+        ['Support', fmtNum(summary.support, 0)],
+        ['Neutral', fmtNum(summary.neutral, 0)],
+        ['Oppose', fmtNum(summary.oppose, 0)],
+        ['Alignment score', summary.alignment_score === undefined ? null : `${summary.alignment_score > 0 ? '+' : ''}${fmtNum(summary.alignment_score, 0)}`],
+        ['Priority', (summary.priority || []).join(', ') || 'None'],
+      ])}
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Stakeholder alignment matrix">
+        <table class="data-table">
+          <caption>Stakeholders by interest, influence, position, weighted alignment, mitigation and reporting route.</caption>
+          <thead><tr><th scope="col">Stakeholder</th><th scope="col" class="num">Interest</th><th scope="col" class="num">Influence</th><th scope="col">Position</th><th scope="col" class="num">Alignment</th><th scope="col">Mitigation</th><th scope="col">Five case</th><th scope="col">AST area</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    </section>`;
+  }
+
+  function curriculumFiveCases(fiveCases, cases) {
+    let entries = fiveCases && Object.keys(fiveCases).length ? fiveCases : null;
+    if (!entries) {
+      entries = {};
+      CASE_ORDER.forEach((key) => {
+        const items = cases?.[key]?.curriculum;
+        if (Array.isArray(items) && items.length) entries[key] = items;
+      });
+    }
+    const rows = Object.entries(entries).flatMap(([caseName, items]) => (Array.isArray(items) ? items : []).map((item) => [
+      CASE_TITLES[caseName] || titleCase(caseName), item.assessment || '', item.evidence || '',
+    ]));
+    const head = cardHead('CIVE70120', 'DfT Five Cases mapping', 'cur-cases-title', 'Where the curriculum assessments land in the Five Case Model.');
+    return `<section class="card" aria-labelledby="cur-cases-title">
+      ${head}
+      ${rows.length ? arrayTable('Curriculum assessments by Five Case.', ['Case', 'Assessment', 'Evidence'], rows) : stateBlock('empty', 'No Five Cases mapping', 'The appraisal did not return a curriculum mapping.')}
+    </section>`;
+  }
+
+  function renderCurriculum() {
+    const element = $('#panel-curriculum');
+    if (!element || gatePanel(element, 'curriculum')) return;
+    const result = state.result;
+    const curriculum = result.curriculum || {};
+    const settings = curriculum.settings || {};
+    const emdss = result.emdss || {};
+    const assignment = result.assignment || {};
+    const chips = [
+      ['Deterrence', humanise(settings.deterrence || 'exponential')],
+      ['Accessibility', ACCESS_METHOD_LABELS[curriculum.accessibility_method] || humanise(curriculum.accessibility_method || 'hansen')],
+      ['LUTM', settings.lutm_enabled ? `On · ${fmtNum(settings.lutm_years, 0)} years` : 'Off'],
+      ['Assignment', humanise(String(assignment.requested || settings.assignment || 'both'))],
+      ['MCDA', humanise((emdss.mcda || {}).mode || settings.mcda_mode || 'basic')],
+      ['Future', (result.future_mobility || {}).selected || '–'],
+    ];
+    element.innerHTML = `<div class="stack">
+      <section class="card" aria-labelledby="curriculum-title">
+        ${cardHead('CIVE70120', 'Curriculum methods', 'curriculum-title', 'The levers in the assumptions rail configure these methods; the values below come from the current appraisal run.')}
+        <div class="chip-row">${chips.map(([label, value]) => `<span class="metric-chip"><strong>${esc(label)}</strong> ${esc(value)}</span>`).join('')}</div>
+      </section>
+      ${curriculumAccessibility(curriculum)}
+      ${curriculumLutm(curriculum)}
+      ${curriculumAssignment(assignment)}
+      ${curriculumWelfare(result.cv)}
+      ${curriculumEmdss(emdss)}
+      ${curriculumFuture(result.future_mobility)}
+      ${curriculumStakeholders(result.stakeholders || {})}
+      ${curriculumFiveCases(result.five_cases, result.cases)}
     </div>`;
   }
 

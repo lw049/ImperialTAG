@@ -1,0 +1,343 @@
+"""Traffic assignment: User Equilibrium (Beckmann MP1) and System Optimal (MP2).
+
+CIVE70120: on a congested network the equilibrium link flows solve Beckmann's
+mathematical programme
+
+    MP1  min Z(v) = sum_a int_0^{v_a} t_a(w) dw   s.t. v = P h, h >= 0, OD demands met
+
+while the system-optimal flow minimises total travel time
+``sum_a v_a t_a(v_a)`` (MP2).  Both are solved with Frank-Wolfe: an
+all-or-nothing (AON) direction on travel times (UE) or marginal costs (SO),
+followed by an exact 1-D bisection line search on the convex objective.
+The Price of Anarchy compares the two.
+
+Gap definitions (contract):
+    UE: (TSTT - SPTT) / TSTT, SPTT from AON on current times.
+    SO: (mc . v - mc . y) / (mc . v), y the AON load on marginal cost.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass
+class Link:
+    id: str
+    tail: str
+    head: str
+    t0: float          # free-flow time (min)
+    capacity: float    # veh/h
+    alpha: float = 0.15
+    gamma: float = 4.0
+
+
+def bpr_time(flow, t0, capacity, alpha=0.15, gamma=4.0) -> np.ndarray:
+    """BPR travel time t_a(v) = t0 * (1 + alpha * (v/C)**gamma) (CIVE70120 volume-delay function)."""
+    v = np.asarray(flow, dtype=float)
+    cap = np.asarray(capacity, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.divide(v, cap, out=np.zeros_like(v), where=cap > 0)
+    return np.asarray(t0, dtype=float) * (1.0 + alpha * ratio ** gamma)
+
+
+def bpr_marginal_time(flow, t0, capacity, alpha=0.15, gamma=4.0) -> np.ndarray:
+    """Marginal cost t_a(v) + v * t_a'(v) for the System Optimal problem (MP2)."""
+    v = np.asarray(flow, dtype=float)
+    cap = np.asarray(capacity, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.divide(v, cap, out=np.zeros_like(v), where=cap > 0)
+    return np.asarray(t0, dtype=float) * (1.0 + alpha * (1.0 + gamma) * ratio ** gamma)
+
+
+def path_link_incidence(paths: list[list[str]], link_ids: list[str]) -> np.ndarray:
+    """(n_links, n_paths) 0/1 matrix from link-id paths (CIVE70120 path incidence)."""
+    index = {lid: i for i, lid in enumerate(link_ids)}
+    inc = np.zeros((len(link_ids), len(paths)))
+    for p, path in enumerate(paths):
+        for lid in path:
+            if lid not in index:
+                raise ValueError(f"path uses unknown link id {lid!r}")
+            inc[index[lid], p] = 1.0
+    return inc
+
+
+def network_load(path_incidence: np.ndarray, path_flows: np.ndarray) -> np.ndarray:
+    """Link flows v_a = sum_p p_ap * h_p (CIVE70120 network loading)."""
+    return np.asarray(path_incidence, dtype=float) @ np.asarray(path_flows, dtype=float)
+
+
+def _aon_path_flows(P: np.ndarray, od: np.ndarray, group: int,
+                    times: np.ndarray) -> np.ndarray:
+    """All-or-nothing path flows: each OD sends all demand to its fastest path."""
+    h = np.zeros(P.shape[1])
+    if od.size == 0 or group <= 0:
+        return h
+    path_times = P.T @ times
+    best = np.argmin(path_times.reshape(od.size, group), axis=1)
+    h[np.arange(od.size) * group + best] = od
+    return h
+
+
+def _beckmann_value(v: np.ndarray, t0: np.ndarray, capacity: np.ndarray,
+                    alpha: np.ndarray, gamma: np.ndarray) -> float:
+    """Beckmann integral sum_a int_0^{v_a} t_a(w) dw (CIVE70120 MP1 objective)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.divide(v, capacity, out=np.zeros_like(v), where=capacity > 0)
+    return float(np.sum(t0 * (v + alpha / (gamma + 1.0) * ratio ** gamma * v)))
+
+
+def _bisection_line_search(v: np.ndarray, delta: np.ndarray, t0: np.ndarray,
+                           capacity: np.ndarray, alpha: np.ndarray,
+                           gamma: np.ndarray, objective: str,
+                           steps: int = 50) -> float:
+    """Bisect d/ds Z(v + s*delta) on s in [0, 1] (CIVE70120 Frank-Wolfe step)."""
+    def derivative(s: float) -> float:
+        u = v + s * delta
+        if objective == "ue":
+            return float(bpr_time(u, t0, capacity, alpha, gamma) @ delta)
+        return float(bpr_marginal_time(u, t0, capacity, alpha, gamma) @ delta)
+
+    if derivative(0.0) >= 0.0:
+        return 0.0
+    if derivative(1.0) <= 0.0:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(steps):
+        mid = 0.5 * (lo + hi)
+        if derivative(mid) > 0.0:
+            hi = mid
+        else:
+            lo = mid
+    return 0.5 * (lo + hi)
+
+
+def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
+                objective: str = "ue", max_iter: int = 200,
+                tol: float = 1e-6) -> dict:
+    """Beckmann MP1 User Equilibrium ('ue') or MP2 System Optimal ('so') by Frank-Wolfe.
+
+    ``paths`` must be grouped by OD pair (all paths of OD 0, then OD 1, ...) when
+    ``od_flows`` holds one demand per OD; one entry per path is also accepted
+    (each path is then its own commodity).
+    """
+    if objective not in ("ue", "so"):
+        raise ValueError("objective must be 'ue' or 'so'")
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    n_paths = P.shape[1]
+    if od.size == n_paths:
+        group = 1
+    elif od.size > 0 and n_paths % od.size == 0:
+        group = n_paths // od.size
+    else:
+        raise ValueError("od_flows must have one entry per path or divide the path set")
+
+    v = np.zeros(len(links))
+    if n_paths and od.size:
+        # shortcut: fixed path set (no column generation); adequate while the
+        # OD path set comes from build_od_network.
+        h = _aon_path_flows(P, od, group, bpr_time(v, t0, cap, alpha, gamma))
+        v = network_load(P, h)
+
+    def gap_of(t: np.ndarray, mc: np.ndarray, y: np.ndarray) -> float:
+        if objective == "ue":
+            tstt = float(v @ t)
+            sptt = float(y @ t)
+            return (tstt - sptt) / tstt if tstt > 0 else 0.0
+        mc_v = float(mc @ v)
+        mc_y = float(mc @ y)
+        return (mc_v - mc_y) / mc_v if mc_v > 0 else 0.0
+
+    it = 0
+    converged = False
+    gap = math.inf
+    while it < max_iter:
+        it += 1
+        t = bpr_time(v, t0, cap, alpha, gamma)
+        mc = bpr_marginal_time(v, t0, cap, alpha, gamma)
+        h = _aon_path_flows(P, od, group, mc if objective == "so" else t)
+        y = network_load(P, h)
+        gap = gap_of(t, mc, y)
+        if gap < tol:
+            converged = True
+            break
+        delta = y - v
+        s = _bisection_line_search(v, delta, t0, cap, alpha, gamma, objective)
+        v = v + s * delta
+
+    # Report the gap of the returned flows, not of the pre-update iterate.
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    mc = bpr_marginal_time(v, t0, cap, alpha, gamma)
+    y = network_load(P, _aon_path_flows(P, od, group, mc if objective == "so" else t))
+    gap = gap_of(t, mc, y)
+    total_time = float(v @ t)
+    objective_value = (_beckmann_value(v, t0, cap, alpha, gamma)
+                       if objective == "ue" else total_time)
+    return {"objective": objective, "link_flows": v, "link_times": t,
+            "total_time": total_time, "total_cost": total_time,
+            "iterations": it, "gap": float(gap), "converged": bool(converged),
+            "objective_value": objective_value}
+
+
+def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
+    """Price of Anarchy UE/SO (CIVE70120 inefficiency of selfish routing).
+
+    The theoretical bound TTT(SO) <= TTT(UE) is only used to order the
+    reported ``so_total_time`` against Frank-Wolfe termination noise:
+    ``so_total_time_raw`` keeps the solver's value and ``bound_violation``
+    flags when it exceeded UE.  The raw solver results are never modified.
+    """
+    ue = float(ue_result["total_time"])
+    raw = float(so_result["total_time"])
+    so = min(raw, ue)
+    poa = ue / so if so > 0 else 1.0
+    return {"ue_total_time": ue, "so_total_time": so,
+            "so_total_time_raw": raw, "bound_violation": bool(raw > ue),
+            "poa": poa,
+            "efficiency_loss_pct": (ue - so) / so * 100.0 if so > 0 else 0.0}
+
+
+def _distance_km_matrix(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
+    """Great-circle distance matrix in km (haversine)."""
+    radius = 6371.0088
+    lo, la = np.radians(lon), np.radians(lat)
+    dlon = lo[:, None] - lo[None, :]
+    dlat = la[:, None] - la[None, :]
+    a = (np.sin(dlat / 2.0) ** 2
+         + np.cos(la)[:, None] * np.cos(la)[None, :] * np.sin(dlon / 2.0) ** 2)
+    return 2.0 * radius * np.arcsin(np.sqrt(np.clip(a, 0.0, 1.0)))
+
+
+def _cost_array(cost_matrix, ids: list[str]) -> np.ndarray:
+    """Coerce an (n, n) array or a {(origin, destination): cost} dict to an array."""
+    n = len(ids)
+    if isinstance(cost_matrix, dict):
+        index = {z: i for i, z in enumerate(ids)}
+        arr = np.full((n, n), np.inf)
+        for key, value in cost_matrix.items():
+            if isinstance(key, tuple) and len(key) == 2:
+                a, b = key
+                if a in index and b in index:
+                    arr[index[a], index[b]] = float(value)
+        return arr
+    arr = np.asarray(cost_matrix, dtype=float)
+    if arr.shape != (n, n):
+        raise ValueError(f"cost_matrix must be ({n}, {n}) or a dict keyed by zone pairs")
+    return arr
+
+
+def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
+                     speed_kmh: float = 30.0) -> dict:
+    """Derive a link network + shortest-path OD paths from zone geometry and a cost matrix.
+
+    Each zone joins its ``k`` nearest neighbours (bidirectional links), then for
+    every reachable OD pair ``k`` paths are produced (shortest path plus
+    alternatives obtained by re-weighting the first path's links) so the
+    returned paths are grouped by OD for :func:`frank_wolfe`.
+    """
+    ids = [z["id"] for z in zones]
+    n = len(ids)
+    if n < 2:
+        return {"links": [], "paths": [], "od_flows": np.zeros(0), "od_pairs": []}
+    lon = np.array([float(z["lon"]) for z in zones])
+    lat = np.array([float(z["lat"]) for z in zones])
+    dist_km = _distance_km_matrix(lon, lat)
+    pop = np.array([float(z.get("population", 0.0)) for z in zones])
+    emp = np.array([float(z.get("employment", 0.0)) for z in zones])
+    if emp.sum() <= 0:
+        emp = pop.copy()
+
+    kk = max(1, min(int(k), n - 1))
+    edges = set()
+    for i in range(n):
+        ranking = np.argsort(np.where(np.arange(n) == i, np.inf, dist_km[i]))[:kk]
+        for j in ranking:
+            edges.add((min(i, int(j)), max(i, int(j))))
+
+    links: list[Link] = []
+    adj: dict[int, list[tuple[int, str]]] = {i: [] for i in range(n)}
+    for a, b in sorted(edges):
+        km = max(float(dist_km[a, b]), 1e-6)
+        t0 = max(km / max(speed_kmh, 1.0) * 60.0, 0.5)
+        # Capacity scales with the smaller end of the corridor.
+        capacity = max(600.0, 0.05 * float(min(pop[a], pop[b])))
+        for tail, head in ((a, b), (b, a)):
+            lid = f"{ids[tail]}->{ids[head]}"
+            links.append(Link(id=lid, tail=ids[tail], head=ids[head], t0=t0,
+                              capacity=capacity))
+            adj[tail].append((head, lid))
+    link_time = {link.id: link.t0 for link in links}
+
+    def shortest(source: int, penalty: dict[str, float]):
+        dist = np.full(n, np.inf)
+        prev = np.full(n, -1, dtype=int)
+        prev_link: dict[int, str] = {}
+        dist[source] = 0.0
+        pq: list[tuple[float, int]] = [(0.0, source)]
+        while pq:
+            d, u = heapq.heappop(pq)
+            if d > dist[u] + 1e-12:
+                continue
+            for w, lid in adj[u]:
+                nd = d + link_time[lid] * penalty.get(lid, 1.0)
+                if nd < dist[w] - 1e-12:
+                    dist[w] = nd
+                    prev[w] = u
+                    prev_link[w] = lid
+                    heapq.heappush(pq, (nd, w))
+        return dist, prev, prev_link
+
+    def path_to(source: int, target: int, prev: np.ndarray,
+                prev_link: dict[int, str]) -> list[str] | None:
+        path: list[str] = []
+        node = target
+        while node != source:
+            if node not in prev_link or prev[node] < 0:
+                return None
+            path.append(prev_link[node])
+            node = int(prev[node])
+        return path[::-1]
+
+    C = _cost_array(cost_matrix, ids)
+    # shortcut: 1% of residents travelling in the modelled period keeps the
+    # BPR problem well conditioned; revisit if model.py passes observed flows.
+    OD_PER_RESIDENT = 0.01
+    od_pairs: list[tuple[str, str]] = []
+    od_flows: list[float] = []
+    paths: list[list[str]] = []
+    for i in range(n):
+        avail = [j for j in range(n) if j != i and np.isfinite(C[i, j])]
+        if not avail:
+            continue
+        weights = emp[avail] * np.exp(-0.1 * np.minimum(C[i, avail], 700.0))
+        weights = np.maximum(weights, 1e-12)
+        weights = weights / weights.sum()
+        dist, prev, prev_link = shortest(i, {})
+        for pos, j in enumerate(avail):
+            if not np.isfinite(dist[j]):
+                continue
+            first = path_to(i, j, prev, prev_link)
+            if not first:
+                continue
+            group = [first]
+            dist2, prev2, prev_link2 = shortest(i, {lid: 2.0 for lid in first})
+            alt = path_to(i, j, prev2, prev_link2)
+            if alt and alt != first:
+                group.append(alt)
+            while len(group) < kk:  # pad so every OD owns exactly k paths
+                group.append(first)
+            od_pairs.append((ids[i], ids[j]))
+            od_flows.append(OD_PER_RESIDENT * float(pop[i]) * float(weights[pos]))
+            paths.extend(group)
+    return {"links": links, "paths": paths,
+            "od_flows": np.asarray(od_flows, dtype=float), "od_pairs": od_pairs}

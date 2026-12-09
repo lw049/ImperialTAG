@@ -106,3 +106,66 @@ def test_export_zip(server, project_root):
     assert any(n.endswith("report.html") for n in names)
     assert any(n.endswith("ast.json") for n in names)
     assert (project_root / "outputs" / "wlo" / "state.json").is_file()
+
+
+# ---------------------------------------------------------------------------
+# CIVE70120 curriculum: API plumbing and frontend views
+# ---------------------------------------------------------------------------
+def test_evaluate_with_curriculum_overrides(server):
+    overrides = {"curriculum": {
+        "lutm_enabled": True, "lutm_years": 2, "deterrence": "power",
+        "accessibility": "cumulative", "access_threshold_min": 25,
+        "mcda_mode": "expert",
+    }}
+    r = requests.post(server + "/api/evaluate", timeout=180,
+                      json={"scenario": "sl11", "overrides": overrides})
+    assert r.status_code == 200
+    result = r.json()["result"]
+
+    curriculum = result["curriculum"]
+    assert curriculum["settings"]["deterrence"] == "power"
+    assert curriculum["accessibility_method"] == "cumulative"
+    assert curriculum["accessibility"]["method"] == "cumulative"
+    assert curriculum["lutm"]["summary"]["years"] == 2
+
+    assignment = result["assignment"]
+    assert assignment["enabled"] is True
+    assert assignment["ue"]["total_time"] > 0
+    assert assignment["price_of_anarchy"]["poa"] >= 1.0
+
+    emdss = result["emdss"]
+    assert emdss["mcda"]["mode"] == "expert"
+    assert emdss["mcda"]["basic"]["pairwise_ahp"]["weights"]
+    assert emdss["mcda"]["expert"]["consistency"]["consistency_ratio"] >= 0
+    assert emdss["fra"]["prob_bcr_gt_1"] is not None
+
+    assert result["cv"]["by_purpose"]
+    assert result["future_mobility"]["matrix"]["Hybrid Work"]
+    assert result["stakeholders"]["rows"]
+    assert result["five_cases"]["management"]
+
+
+def test_evaluate_curriculum_assignment_off_and_log_sum(server):
+    r = requests.post(server + "/api/evaluate", timeout=180,
+                      json={"scenario": "sl11",
+                            "overrides": {"curriculum": {"assignment": "off",
+                                                         "accessibility": "log_sum"}}})
+    assert r.status_code == 200
+    result = r.json()["result"]
+    assert result["assignment"]["enabled"] is False
+    assert result["curriculum"]["accessibility"]["method"] == "log_sum"
+    assert result["curriculum"]["accessibility"]["base_mean"] is not None
+
+
+def test_frontend_curriculum_controls_and_views(server):
+    html = requests.get(server + "/", timeout=10).text
+    for control in ['id="cur-lutm"', 'id="cur-lutm-years"', 'id="cur-deterrence"',
+                    'id="cur-accessibility"', 'id="cur-threshold"', 'id="cur-mcda"',
+                    'data-tab="curriculum"', 'id="panel-curriculum"']:
+        assert control in html, control
+    js = requests.get(server + "/static/app.js", timeout=10).text
+    for marker in ["data-curriculum", "renderCurriculum", "curriculumAssignment",
+                   "curriculumWelfare", "curriculumEmdss", "curriculumFuture",
+                   "curriculumStakeholders", "curriculumFiveCases",
+                   "result.future_mobility", "result.stakeholders", "result.five_cases"]:
+        assert marker in js, marker

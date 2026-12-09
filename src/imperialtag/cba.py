@@ -45,6 +45,92 @@ def rule_of_half(T0: np.ndarray, T1: np.ndarray, GC0: np.ndarray,
     return np.where(np.isfinite(out), out, 0.0)
 
 
+def _row_logsum(cost: np.ndarray, lam: float) -> np.ndarray:
+    """ln sum_a exp(-lam * c_a) per row, numerically stable (log-sum-exp)."""
+    cost = np.asarray(cost, dtype=float)
+    masked = np.where(np.isfinite(cost), cost, np.inf)
+    m = np.min(masked, axis=-1, keepdims=True)
+    m = np.where(np.isfinite(m), m, 0.0)
+    terms = np.where(np.isfinite(masked), np.exp(-lam * np.clip(masked - m, -700, 700)), 0.0)
+    s = terms.sum(axis=-1, keepdims=True)
+    with np.errstate(divide="ignore"):
+        out = np.where(s > 0, -lam * m + np.log(s), -np.inf)
+    return out[..., 0]
+
+
+def log_sum_cv(cost0, cost1, lam: float, beta: float | None = None,
+               income=None, income_effect: float = 0.0) -> np.ndarray:
+    """CIVE70120 welfare: exact log-sum Compensating Variation,
+    CV = (1/beta) [ln sum exp(-lam c1) - ln sum exp(-lam c0)] per row.
+
+    Rows are OD pairs (or any choice situation) and the last axis holds the
+    alternatives.  ``income_effect`` scales the marginal utility of income by
+    (1 + income_effect * income / mean(income)) - the welfare loss from a
+    diminishing marginal utility of income.
+    """
+    lam = float(lam)
+    beta_eff = lam if beta is None else float(beta)
+    cost0 = np.asarray(cost0, dtype=float)
+    cost1 = np.asarray(cost1, dtype=float)
+    ls0, ls1 = _row_logsum(cost0, lam), _row_logsum(cost1, lam)
+    if income is not None and income_effect:
+        inc = np.asarray(income, dtype=float)
+        reference = float(np.mean(np.abs(inc))) or 1.0
+        beta_eff = beta_eff * (1.0 + income_effect * inc / reference)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cv = np.where(np.isfinite(ls0) & np.isfinite(ls1), (ls1 - ls0) / beta_eff, 0.0)
+    return np.asarray(cv, dtype=float)
+
+
+def rule_of_half_comparison(T0, T1, cost0, cost1, lam: float, beta: float | None = None,
+                            income=None, income_effect: float = 0.0,
+                            divergence_threshold: float = 0.10) -> dict:
+    """CIVE70120 welfare: exact log-sum CV against the Rule of a Half
+    0.5*(T0+T1)*(GC0-GC1), flagging divergence under high pricing / income effects.
+
+    The exact CV is the per-traveller log-sum CV weighted by scheme demand; the
+    Rule of a Half is the linear-demand trapezoid on the same composite costs.
+    """
+    T0 = np.asarray(T0, dtype=float)
+    T1 = np.asarray(T1, dtype=float)
+    lam = float(lam)
+    cv_rows = log_sum_cv(cost0, cost1, lam, beta, income, income_effect)
+    # Composite log-sum cost so both rules see the same alternatives.
+    c0 = -_row_logsum(cost0, lam) / lam
+    c1 = -_row_logsum(cost1, lam) / lam
+    roh = float(np.sum(rule_of_half(T0, T1, c0, c1)))
+    # shortcut: scheme-demand weighting (rectangular rule) for the exact CV, not
+    # the full integral of the demand curve; upgrade if T(C) is available.
+    cv = float(np.sum(T1 * cv_rows))
+    divergence_pct = (cv - roh) / abs(roh) * 100.0 if abs(roh) > 1e-12 else 0.0
+    flag = bool(abs(divergence_pct) >= divergence_threshold * 100.0)
+    if flag and income_effect:
+        reason = ("Rule of a Half assumes linear demand and a constant marginal utility of "
+                  f"income; the exact log-sum CV diverges by {divergence_pct:+.1f}% under the "
+                  "large cost change and the income effect.")
+    elif flag:
+        reason = ("Rule of a Half assumes linear demand between the two equilibria; the exact "
+                  f"log-sum CV diverges by {divergence_pct:+.1f}% under the large cost change "
+                  "(high pricing effect).")
+    else:
+        reason = "Rule of a Half approximates the exact log-sum CV within the divergence threshold."
+    return {"cv": round(cv, 4), "rule_of_half": round(roh, 4),
+            "divergence_pct": round(divergence_pct, 3), "flag": flag, "reason": reason}
+
+
+def declining_elasticity(cost, base_elasticity: float = -0.30, decay: float = 0.5,
+                         floor: float = -0.05, reference: float = 1.0) -> np.ndarray:
+    """CIVE70120 pricing: Fouquet-style declining cost elasticity,
+    eps(c) = floor + (base - floor) * exp(-decay * (c / reference - 1)).
+
+    Elasticities are negative and shrink towards ``floor`` as cost grows, so
+    demand is price-sensitive at low costs and saturates at high costs.
+    """
+    c = np.asarray(cost, dtype=float)
+    ref = max(float(reference), 1e-12)
+    return floor + (base_elasticity - floor) * np.exp(-decay * (c / ref - 1.0))
+
+
 def vfm_rating(bcr: float) -> str:
     """DfT Value for Money categories."""
     if bcr is None or not math.isfinite(bcr):
@@ -166,6 +252,8 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     bcr = np.divide(benefits, costs, out=np.full_like(benefits, np.inf), where=costs > 0)
     finite = bcr[np.isfinite(bcr)]
     hist_counts, hist_bins = np.histogram(finite, bins=30)
+    probs = np.linspace(0.0, 1.0, 21)
+    cdf_bcr = np.quantile(finite, probs) if finite.size else np.zeros_like(probs)
     return {
         "draws": int(draws),
         "mean_bcr": round(float(np.mean(finite)), 4),
@@ -173,6 +261,10 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
         "p50": round(float(np.percentile(finite, 50)), 4),
         "p95": round(float(np.percentile(finite, 95)), 4),
         "prob_bcr_gt_1": round(float(np.mean(finite > 1.0)), 4),
+        "prob_bcr_gt_2": round(float(np.mean(finite > 2.0)), 4),
+        # FRA: empirical CDF as a quantile grid, ready for a fan/cdf chart.
+        "cdf": {"probabilities": [round(float(p), 4) for p in probs],
+                "bcr": [round(float(v), 4) for v in cdf_bcr]},
         "histogram": {"bins": [round(float(b), 4) for b in hist_bins],
                       "counts": [int(c) for c in hist_counts]},
         "parameters": {
@@ -219,6 +311,349 @@ def tornado(streams: dict, df: np.ndarray, base_bcr: float) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# CIVE70120: welfare, EM-DSS multi-criteria appraisal, futures and stakeholders
+# ---------------------------------------------------------------------------
+def _ahp_ri(n: int) -> float:
+    """Saaty random consistency index for n criteria."""
+    return {1: 0.0, 2: 0.0, 3: 0.58, 4: 0.90, 5: 1.12, 6: 1.24, 7: 1.32,
+            8: 1.41, 9: 1.45, 10: 1.49, 11: 1.51, 12: 1.48}.get(int(n), 1.49)
+
+
+EMDSS_CRITERIA = ("Economic efficiency", "Distributional equity", "Accessibility",
+                  "Risk", "Stakeholder support")
+# Saaty pairwise judgements for the five EM-DSS criteria (Expert Mode matrix).
+EMDSS_PAIRWISE = np.array([
+    [1.0, 3.0, 2.0, 4.0, 2.0],
+    [1 / 3, 1.0, 1 / 2, 2.0, 1.0],
+    [1 / 2, 2.0, 1.0, 3.0, 2.0],
+    [1 / 4, 1 / 2, 1 / 3, 1.0, 1 / 2],
+    [1 / 2, 1.0, 1 / 2, 2.0, 1.0],
+])
+
+
+def smarter_weights(criteria: list[str], ranking: list[str] | list[int] | None = None) -> dict[str, float]:
+    """CIVE70120 MCDA: SMARTER rank-order centroid weights w_r = (1/n) sum_{k=r..n} 1/k.
+
+    ``ranking`` is either criteria names best-first or 1-based ranks aligned
+    with ``criteria``; without it the given criteria order is the rank order.
+    """
+    criteria = list(criteria)
+    n = len(criteria)
+    if n == 0:
+        return {}
+    if ranking is None:
+        order = list(criteria)
+    elif ranking and all(isinstance(r, str) for r in ranking):
+        order = [c for c in ranking if c in criteria] + [c for c in criteria if c not in ranking]
+    else:
+        ranks = {c: int(r) for c, r in zip(criteria, ranking)}
+        order = sorted(criteria, key=lambda c: ranks.get(c, n))
+    centroid = [sum(1.0 / k for k in range(r, n + 1)) / n for r in range(1, n + 1)]
+    weights = {c: 0.0 for c in criteria}
+    for c, w in zip(order, centroid):
+        weights[c] = float(w)
+    return weights
+
+
+def ahp_weights(pairwise: np.ndarray, criteria: list[str] | None = None,
+                method: str = "eigenvector") -> dict:
+    """CIVE70120 MCDA: AHP weights with Saaty's consistency ratio.
+
+    ``eigenvector`` is Expert Mode (principal eigenvector of the full pairwise
+    matrix, CR < 0.1 acceptable); ``geometric`` is Basic Mode (multiplicative
+    AHP row geometric means).
+    """
+    A = np.asarray(pairwise, dtype=float)
+    n = A.shape[0]
+    criteria = list(criteria) if criteria else [f"C{i + 1}" for i in range(n)]
+    if method == "geometric":
+        g = np.exp(np.mean(np.log(np.clip(A, 1e-12, None)), axis=1))
+        w = g / g.sum()
+    else:
+        method = "eigenvector"
+        vals, vecs = np.linalg.eig(A)
+        w = np.abs(vecs[:, int(np.argmax(vals.real))].real)
+        w = w / w.sum()
+    lambda_max = float(np.mean((A @ w) / np.clip(w, 1e-12, None)))
+    ci = (lambda_max - n) / (n - 1) if n > 2 else 0.0
+    ri = _ahp_ri(n)
+    cr = float(ci / ri) if ri > 0 else 0.0
+    return {"weights": {c: round(float(x), 8) for c, x in zip(criteria, w)},
+            "consistency_ratio": round(cr, 6), "consistent": bool(cr < 0.1),
+            "lambda_max": round(lambda_max, 6), "method": method, "n": int(n)}
+
+
+def mcda(criteria: list[str], scores: dict[str, dict[str, float]],
+         weights: dict[str, float], method: str = "additive") -> dict:
+    """CIVE70120 MCDA: normalise alternative scores per criterion and aggregate
+    with the criteria weights; returns scores and a deterministic ranking."""
+    criteria = list(criteria)
+    alts = list(scores)
+    if not alts or not criteria:
+        return {"weights": {}, "normalised_scores": {}, "scores": {},
+                "ranking": [], "method": method}
+    norm: dict[str, dict[str, float]] = {a: {} for a in alts}
+    for c in criteria:
+        vals = np.array([float(scores[a].get(c, 0.0)) for a in alts], dtype=float)
+        lo, hi = float(vals.min()), float(vals.max())
+        for a, v in zip(alts, vals):
+            norm[a][c] = 0.5 if hi - lo < 1e-12 else float((v - lo) / (hi - lo))
+    w = {c: float(weights.get(c, 0.0)) for c in criteria}
+    total_w = sum(w.values()) or 1.0
+    w = {c: v / total_w for c, v in w.items()}
+    if method == "multiplicative":
+        agg = {a: float(np.exp(sum(w[c] * np.log(max(norm[a][c], 1e-6)) for c in criteria)))
+               for a in alts}
+    else:
+        method = "additive"
+        agg = {a: float(sum(w[c] * norm[a][c] for c in criteria)) for a in alts}
+    ranking = sorted(alts, key=lambda a: (-agg[a], a))
+    return {"weights": {c: round(v, 6) for c, v in w.items()},
+            "normalised_scores": {a: {c: round(v, 6) for c, v in row.items()}
+                                  for a, row in norm.items()},
+            "scores": {a: round(v, 6) for a, v in agg.items()},
+            "ranking": ranking, "method": method}
+
+
+def emdss_appraisal(npv: dict, monte_carlo: dict, mcda_inputs: dict | None = None) -> dict:
+    """CIVE70120 EM-DSS: combine CBA (NPV/BCR), FRA Monte Carlo CDF
+    (P(BCR>1), P(BCR>2)) and MCDA - Basic (SMARTER + multiplicative AHP) and
+    Expert (full AHP weight matrix) - into one decision-support record."""
+    inputs = dict(mcda_inputs or {})
+    npv, monte_carlo = dict(npv or {}), dict(monte_carlo or {})
+    mode = str(inputs.get("mode", "basic")).lower()
+    criteria = list(inputs.get("criteria") or EMDSS_CRITERIA)
+    scores = inputs.get("scores") or {}
+    pairwise = inputs.get("pairwise")
+    A = np.asarray(pairwise, dtype=float) if pairwise is not None else EMDSS_PAIRWISE
+    if A.shape != (len(criteria), len(criteria)):
+        A = np.ones((len(criteria), len(criteria)))
+    basic: dict = {}
+    expert: dict = {}
+    if scores:
+        smarter = smarter_weights(criteria, inputs.get("ranking"))
+        basic = mcda(criteria, scores, smarter, method="additive")
+        basic["weight_method"] = "SMARTER (rank-order centroid)"
+        geo = ahp_weights(A, criteria, method="geometric")
+        basic["pairwise_ahp"] = geo
+        basic["pairwise_mcda"] = mcda(criteria, scores, geo["weights"], method="multiplicative")
+        eig = ahp_weights(A, criteria, method="eigenvector")
+        expert = mcda(criteria, scores, eig["weights"], method="additive")
+        expert["weight_method"] = "AHP eigenvector"
+        expert["consistency"] = eig
+    selected = expert if mode == "expert" and expert else basic
+    bcr = float(npv.get("bcr") or 0.0)
+    p1 = float(monte_carlo.get("prob_bcr_gt_1", 0.0))
+    p2 = float(monte_carlo.get("prob_bcr_gt_2", 0.0))
+    if bcr >= 1.0 and p1 >= 0.5:
+        recommendation = "Proceed"
+    elif bcr >= 1.0:
+        recommendation = "Proceed with risk mitigation"
+    else:
+        recommendation = "Rework or reject"
+    return {
+        "cba": {"bcr": bcr, "npv_m": npv.get("net_m"), "benefits_m": npv.get("benefits_m"),
+                "costs_m": npv.get("costs_m")},
+        "fra": {"prob_bcr_gt_1": p1, "prob_bcr_gt_2": p2,
+                "p5": monte_carlo.get("p5"), "p50": monte_carlo.get("p50"),
+                "p95": monte_carlo.get("p95"), "cdf": monte_carlo.get("cdf")},
+        "mcda": {"mode": mode, "criteria": criteria, "basic": basic, "expert": expert,
+                 "ranking": selected.get("ranking", []) if selected else []},
+        "recommendation": recommendation,
+    }
+
+
+FUTURE_MOBILITY_FUTURES = ("Hybrid Work", "Shared/MaaS", "CAVs", "Micro-mobility")
+FUTURE_MOBILITY_DIMENSIONS = ("Travel demand", "Value of time", "Network capacity",
+                             "Land use", "Equity", "Appraisal lever")
+
+
+def _future_label(key) -> str:
+    norm = str(key).lower().replace(" ", "_").replace("/", "_")
+    return {"hybrid_work": "Hybrid Work", "shared_maas": "Shared/MaaS",
+            "shared_maas_deadheading": "Shared/MaaS", "cavs": "CAVs",
+            "micro_mobility": "Micro-mobility"}.get(norm, "Hybrid Work")
+
+
+def future_mobility_matrix(assumptions: dict | None = None) -> dict:
+    """CIVE70120 futures: multi-future mobility matrix (Hybrid Work,
+    Shared/MaaS deadheading, CAVs, Micro-mobility) under the 'Predict & Provide'
+    perspective, with appraisal levers for each future."""
+    assumptions = dict(assumptions or {})
+    if isinstance(assumptions.get("curriculum"), dict):
+        assumptions = {**assumptions, **assumptions["curriculum"]}
+    perspective = str(assumptions.get("stakeholder_perspective", "predict_provide"))
+    perspective_label = {"predict_provide": "Predict & Provide",
+                         "decide_provide": "Decide & Provide"}.get(
+                             perspective, perspective.replace("_", " ").title())
+    matrix = {
+        "Hybrid Work": {
+            "Travel demand": "Commute peaks down, dispersed off-peak trips up",
+            "Value of time": "Neutral - saved time reallocated to discretionary travel",
+            "Network capacity": "Peak capacity released; midday crowding",
+            "Land use": "Residential decentralisation to cheaper, greener locations",
+            "Equity": "Mixed - telework concentrated in white-collar jobs",
+            "Appraisal lever": "category_analysis telework_share",
+        },
+        "Shared/MaaS": {
+            "Travel demand": "Car trips replaced by shared modes; deadheading drives vehicle-km",
+            "Value of time": "Lower - no parking search, door-to-door service",
+            "Network capacity": "Fewer parked cars but extra empty vehicle-km",
+            "Land use": "Parking land released for housing",
+            "Equity": "Beneficial for car-free and young households",
+            "Appraisal lever": "car_vkm deadhead factor",
+        },
+        "CAVs": {
+            "Travel demand": "Up - longer trips become tolerable",
+            "Value of time": "Down - in-vehicle time becomes productive or relaxing",
+            "Network capacity": "Up - platooning and shorter headways",
+            "Land use": "Adverse - sprawl as distance matters less",
+            "Equity": "Mixed - depends on ownership or fleet coverage",
+            "Appraisal lever": "value-of-time factor",
+        },
+        "Micro-mobility": {
+            "Travel demand": "Short car and bus trips shift to active modes",
+            "Value of time": "Neutral - slow but predictable",
+            "Network capacity": "Road capacity released; kerb space reallocated",
+            "Land use": "Neutral - enables denser mixed-use neighbourhoods",
+            "Equity": "Beneficial where pricing is low and parking is safe",
+            "Appraisal lever": "active-travel share",
+        },
+    }
+    factors = {
+        "Hybrid Work": {"demand_factor": 0.85, "vtts_factor": 1.0,
+                        "capacity_factor": 1.10, "sprawl_index": 0.3},
+        "Shared/MaaS": {"demand_factor": 0.95, "vtts_factor": 0.95,
+                        "capacity_factor": 0.95, "sprawl_index": 0.1},
+        "CAVs": {"demand_factor": 1.15, "vtts_factor": 0.70,
+                 "capacity_factor": 1.25, "sprawl_index": 0.7},
+        "Micro-mobility": {"demand_factor": 1.0, "vtts_factor": 1.0,
+                           "capacity_factor": 1.05, "sprawl_index": -0.1},
+    }
+    selected = _future_label(assumptions.get("future_mobility", "hybrid_work"))
+    return {
+        "perspective": perspective_label, "perspective_key": perspective,
+        "perspective_note": ("Predict the future, then provide capacity and services for it "
+                             "- the strategic-planning stance of the CIVE70120 futures."),
+        "futures": list(FUTURE_MOBILITY_FUTURES),
+        "dimensions": list(FUTURE_MOBILITY_DIMENSIONS),
+        "matrix": matrix, "factors": factors, "selected": selected,
+        "summary": {f: matrix[f]["Travel demand"] for f in FUTURE_MOBILITY_FUTURES},
+    }
+
+
+DEFAULT_OBJECTIVES = (
+    "Improve public transport accessibility",
+    "Support housing and employment growth",
+    "Shift trips from car to public transport",
+    "Improve access for deprived and car-free households",
+    "Deliver value for money",
+)
+_STAKEHOLDER_DEFAULTS = {"interest": 3, "influence": 3, "position": 0,
+                         "mitigation": "Monitor and report through the assurance gates.",
+                         "five_case": "Management", "ast_area": "Social - Accessibility",
+                         "objective_support": {}}
+DEFAULT_STAKEHOLDERS = [
+    {"name": "Transport for London", "interest": 5, "influence": 5, "position": 1,
+     "mitigation": "Sponsor; align with the Mayor's Transport Strategy.",
+     "five_case": "Strategic", "ast_area": "Public accounts - Exchequer"},
+    {"name": "Department for Transport", "interest": 5, "influence": 5, "position": 1,
+     "mitigation": "Green Book assurance gates; TEE and AMCB scrutiny.",
+     "five_case": "Economic", "ast_area": "Economy - Wider impacts"},
+    {"name": "GLA / Mayor's Office", "interest": 4, "influence": 5, "position": 1,
+     "mitigation": "Align with London Plan housing and growth targets.",
+     "five_case": "Strategic", "ast_area": "Economy - Regeneration"},
+    {"name": "Borough councils", "interest": 4, "influence": 4, "position": 0,
+     "mitigation": "Co-design highway works; section 278 agreements.",
+     "five_case": "Commercial", "ast_area": "Social - Severance"},
+    {"name": "Residents near works", "interest": 5, "influence": 2, "position": -1,
+     "mitigation": "Construction liaison, noise mitigation and compensation.",
+     "five_case": "Management", "ast_area": "Environment - Noise"},
+    {"name": "Car-free and low-income households", "interest": 5, "influence": 2, "position": 1,
+     "mitigation": "Keep fares affordable; protect feeder bus access.",
+     "five_case": "Economic", "ast_area": "Social - Affordability"},
+    {"name": "Disabled and accessibility groups", "interest": 4, "influence": 3, "position": 0,
+     "mitigation": "Step-free access audit; co-design with the access panel.",
+     "five_case": "Economic", "ast_area": "Social - Accessibility"},
+    {"name": "Businesses and developers", "interest": 3, "influence": 3, "position": 1,
+     "mitigation": "Opportunity-area growth case; developer contributions.",
+     "five_case": "Financial", "ast_area": "Economy - Regeneration"},
+    {"name": "Unions and workforce", "interest": 3, "influence": 3, "position": 0,
+     "mitigation": "Workforce transition plan; pay and conditions.",
+     "five_case": "Management", "ast_area": "Social - Journey quality and security"},
+    {"name": "Emergency services", "interest": 2, "influence": 2, "position": 0,
+     "mitigation": "Maintain blue-light access during construction.",
+     "five_case": "Commercial", "ast_area": "Environment - Accidents"},
+]
+_POSITION_LABEL = {1: "Support", 0: "Neutral", -1: "Oppose"}
+
+
+def stakeholder_alignment(stakeholders: list[dict] | None = None,
+                          objectives: list[str] | None = None) -> dict:
+    """CIVE70120 governance: Madrid-Plan-A style Stakeholder Alignment &
+    Mitigation matrix mapped into the DfT Five Cases and the AST.
+
+    Each stakeholder row carries interest, influence, position (-1/0/+1), an
+    influence-weighted alignment score, a mitigation and the Five Case / AST
+    impact area it reports through.
+    """
+    objectives = list(objectives or DEFAULT_OBJECTIVES)
+    if stakeholders is None:
+        records = [dict(r) for r in DEFAULT_STAKEHOLDERS]
+    else:
+        by_name = {r["name"]: r for r in DEFAULT_STAKEHOLDERS}
+        records = [{**_STAKEHOLDER_DEFAULTS, **by_name.get(s.get("name"), {}), **s}
+                   for s in stakeholders]
+    columns = ["Stakeholder", "Interest", "Influence", "Position", "Alignment",
+               "Mitigation", "Five case", "AST area"]
+    rows, matrix, objective_matrix = [], [], []
+    for r in records:
+        row = {**_STAKEHOLDER_DEFAULTS, **r}
+        raw = row["position"]
+        if isinstance(raw, str):
+            position = {"support": 1, "aligned": 1, "neutral": 0,
+                        "oppose": -1, "misaligned": -1}.get(raw.strip().lower(), 0)
+        else:
+            position = int(raw)
+        alignment = int(row["influence"]) * position
+        support = row.get("objective_support") or {}
+        objective_matrix.append([int(support.get(o, position)) for o in objectives])
+        entry = {"stakeholder": row["name"], "interest": int(row["interest"]),
+                 "influence": int(row["influence"]), "position": position,
+                 "position_label": _POSITION_LABEL.get(position, "Neutral"),
+                 "alignment": alignment, "mitigation": row["mitigation"],
+                 "five_case": row["five_case"], "ast_area": row["ast_area"]}
+        rows.append(entry)
+        matrix.append([entry["stakeholder"], entry["interest"], entry["influence"],
+                       entry["position_label"], alignment, entry["mitigation"],
+                       entry["five_case"], entry["ast_area"]])
+    summary = {
+        "support": sum(1 for r in rows if r["position"] > 0),
+        "neutral": sum(1 for r in rows if r["position"] == 0),
+        "oppose": sum(1 for r in rows if r["position"] < 0),
+        "alignment_score": sum(r["alignment"] for r in rows),
+        "priority": [r["stakeholder"] for r in rows
+                     if r["position"] < 0 and r["influence"] >= 3] or
+                    [r["stakeholder"] for r in rows if r["position"] < 0],
+    }
+    five_cases: dict[str, list[str]] = {}
+    for r in rows:
+        five_cases.setdefault(r["five_case"], []).append(r["stakeholder"])
+    return {
+        "perspective": "Stakeholder Alignment & Mitigation (Madrid Plan A)",
+        "objectives": objectives, "columns": columns, "matrix": matrix, "rows": rows,
+        "objective_matrix": objective_matrix,
+        "five_cases": five_cases,
+        "ast": [{"area": r["ast_area"],
+                 "assessment": f"Stakeholder alignment: {r['stakeholder']} ({r['position_label']}).",
+                 "direction": "Beneficial" if r["alignment"] > 0 else (
+                     "Adverse" if r["alignment"] < 0 else "Neutral")}
+                for r in rows],
+        "summary": summary,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Main appraisal
 # ---------------------------------------------------------------------------
 def _leg_matrix(model, attr: str, fill: float, purpose: str = "commute") -> np.ndarray:
@@ -241,6 +676,17 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     disc = assumptions["discount"]
     days = float(assumptions["days_per_year"])
     horizon = int(disc["horizon_years"])
+    curriculum = assumptions.get("curriculum", {}) or {}
+    lam = float(values["logit_lambda"])
+    beta_ls = float(values.get("logsum_beta", lam))
+    income_effect = float(curriculum.get("income_effect", 0.0))
+    # shortcut: income proxy is the reversed IMD decile; upgrade when household
+    # income is part of the scenario evidence.
+    imd = np.array([float(z.get("imd_decile", 5)) for z in base_model.zones])
+    income_proxy = 0.5 * ((11.0 - imd)[:, None] + (11.0 - imd)[None, :])
+    cv_by_purpose: dict[str, dict] = {}
+    c0_samples: list[np.ndarray] = []
+    c1_samples: list[np.ndarray] = []
     growth = float(appraisal["demand_growth_pct_per_year"]) / 100.0
     ramp = ramp_profile(horizon, appraisal.get("ramp_up", [1.0]))
     df = discount_factors(disc["rate_1"], disc["rate_2"], disc["switch_year"], horizon)
@@ -289,6 +735,12 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                                         * car_dist[:, :, car_col]).sum()) / occupancy
         # Allocate OD surplus to zones 50/50 for the map.
         zone_cs += 0.5 * (cs.sum(axis=1) + cs.sum(axis=0))
+        # CIVE70120 welfare: exact log-sum CV against the Rule of a Half.
+        cv_by_purpose[purpose] = rule_of_half_comparison(
+            T0, T1, arr["C0"], arr["C1"], lam, beta_ls,
+            income=income_proxy, income_effect=income_effect)
+        c0_samples.append(arr["C0"][np.isfinite(arr["C0"])])
+        c1_samples.append(arr["C1"][np.isfinite(arr["C1"])])
 
     user_total_daily = sum(user_by_purpose_daily.values())
     revenue_delta_daily = revenue_scheme_daily - revenue_base_daily
@@ -413,9 +865,97 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     mc = monte_carlo(streams, df)
     tor = tornado(streams, df, bcr)
 
+    # CIVE70120: welfare comparison, EM-DSS, future mobility and stakeholders -----
+    cv_daily = sum(v["cv"] for v in cv_by_purpose.values())
+    roh_daily = sum(v["rule_of_half"] for v in cv_by_purpose.values())
+    cv_pv = _pv(np.full(horizon, cv_daily * days) * demand_factor, df)
+    roh_pv = _pv(np.full(horizon, roh_daily * days) * demand_factor, df)
+    divergence = ((cv_daily - roh_daily) / abs(roh_daily) * 100.0) if abs(roh_daily) > 1e-9 else 0.0
+    cv_block = {
+        "by_purpose": cv_by_purpose,
+        "cv_gbp_day": round(cv_daily, 2), "rule_of_half_gbp_day": round(roh_daily, 2),
+        "cv_m_pv": round(cv_pv / 1e6, 4), "rule_of_half_m_pv": round(roh_pv / 1e6, 4),
+        "divergence_pct": round(divergence, 3),
+        "flag": bool(abs(divergence) >= 10.0 or any(v["flag"] for v in cv_by_purpose.values())),
+        "lambda": lam, "beta": beta_ls, "income_effect": income_effect,
+        "income_proxy": "IMD decile reversed, mean-normalised",
+        "declining_elasticity": {"enabled": bool(curriculum.get("declining_elasticity"))},
+    }
+    if curriculum.get("declining_elasticity") and sum(a.size for a in c0_samples) > 0 \
+            and sum(a.size for a in c1_samples) > 0:
+        c0_mean = float(np.mean(np.concatenate(c0_samples)))
+        c1_mean = float(np.mean(np.concatenate(c1_samples)))
+        eps0 = float(declining_elasticity(c0_mean))
+        eps1 = float(declining_elasticity(c1_mean))
+        cv_block["declining_elasticity"].update({
+            "eps_base": round(eps0, 4), "eps_scheme": round(eps1, 4),
+            "ratio": round(eps1 / eps0, 4) if eps0 else None,
+            "note": "Fouquet declining elasticity: demand response weakens as costs rise."})
+
+    npv_block = {"benefits_m": round(pv_benefits / 1e6, 4), "costs_m": round(pv_costs / 1e6, 4),
+                 "net_m": round((pv_benefits - pv_costs) / 1e6, 4), "bcr": round(bcr, 4)}
+    future_mobility = future_mobility_matrix(curriculum)
+    stakeholders = stakeholder_alignment()
+    stakeholder_summary = stakeholders["summary"]
+    sdi_scores = [s for row in sdi["matrix"] for s in row]
+    mcda_scores = {
+        "Scheme": {
+            "Economic efficiency": float(max(0.0, min(5.0, bcr))),
+            "Distributional equity": float(max(0.0, min(5.0, 3.0 + (np.mean(sdi_scores) if sdi_scores else 0.0)))),
+            "Accessibility": float(max(0.0, min(5.0, 3.0 + access_change_pct))),
+            "Risk": float(max(0.0, min(5.0, mc["prob_bcr_gt_1"] * 5.0))),
+            "Stakeholder support": float(max(0.0, min(
+                5.0, 2.5 + stakeholder_summary["alignment_score"] / 2.0))),
+        },
+        "Do minimum": {"Economic efficiency": 1.0, "Distributional equity": 3.0,
+                       "Accessibility": 3.0, "Risk": 2.5, "Stakeholder support": 2.5},
+    }
+    emdss = emdss_appraisal(npv_block, mc, {
+        "mode": curriculum.get("mcda_mode", "basic"),
+        "criteria": list(EMDSS_CRITERIA), "scores": mcda_scores,
+        "pairwise": EMDSS_PAIRWISE, "ranking": list(EMDSS_CRITERIA),
+    })
+    five_cases = {
+        "strategic": [
+            {"assessment": "Future mobility",
+             "evidence": f"{future_mobility['perspective']}; selected future: "
+                         f"{future_mobility['selected']}."},
+            {"assessment": "Stakeholder alignment",
+             "evidence": f"{stakeholder_summary['support']} support, "
+                         f"{stakeholder_summary['neutral']} neutral, "
+                         f"{stakeholder_summary['oppose']} oppose; weighted alignment "
+                         f"{stakeholder_summary['alignment_score']:+d}."},
+        ],
+        "economic": [
+            {"assessment": "Exact log-sum CV vs Rule of Half",
+             "evidence": f"CV {cv_pv / 1e6:,.1f} GBP m PV vs Rule of Half "
+                         f"{roh_pv / 1e6:,.1f} GBP m PV ({divergence:+.1f}%)."},
+            {"assessment": "FRA Monte Carlo",
+             "evidence": f"P(BCR>1) = {mc['prob_bcr_gt_1']:.1%}, "
+                         f"P(BCR>2) = {mc['prob_bcr_gt_2']:.1%}, P50 BCR {mc['p50']:.2f}."},
+        ],
+        "commercial": [
+            {"assessment": "Delivery stakeholders",
+             "evidence": ", ".join(stakeholders["five_cases"].get("Commercial", [])) or "None."},
+        ],
+        "financial": [
+            {"assessment": "Funding stakeholders",
+             "evidence": ", ".join(stakeholders["five_cases"].get("Financial", [])) or "None."},
+        ],
+        "management": [
+            {"assessment": "EM-DSS MCDA",
+             "evidence": f"{emdss['mcda']['mode']} mode ranking: "
+                         f"{' > '.join(emdss['mcda']['ranking'])}; recommendation "
+                         f"{emdss['recommendation']}."},
+            {"assessment": "Stakeholder mitigation",
+             "evidence": "; ".join(f"{r['stakeholder']}: {r['mitigation']}"
+                                   for r in stakeholders["rows"] if r["position"] < 0)
+                         or "None."},
+        ],
+    }
+
     return {
-        "npv": {"benefits_m": round(pv_benefits / 1e6, 4), "costs_m": round(pv_costs / 1e6, 4),
-                "net_m": round((pv_benefits - pv_costs) / 1e6, 4), "bcr": round(bcr, 4)},
+        "npv": npv_block,
         "user_benefits_m": {p: round(purpose_pv[p] / 1e6, 4) for p in PURPOSES}
                            | {"total": round(sum(purpose_pv.values()) / 1e6, 4)},
         "revenue_m": round(pv_rev / 1e6, 4),
@@ -452,4 +992,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "horizon_years": horizon,
         "discount": {"rate_1": disc["rate_1"], "rate_2": disc["rate_2"],
                      "switch_year": disc["switch_year"]},
+        "cv": cv_block,
+        "emdss": emdss,
+        "future_mobility": future_mobility,
+        "stakeholders": stakeholders,
+        "five_cases": five_cases,
     }
