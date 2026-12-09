@@ -25,6 +25,8 @@ from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario
 from .data_pipeline import fallback_tile_png, load_dataset, tile_path
 from .model import run_model
 from .reporting import assemble_result, write_outputs
+from .research_web import (api_abm, api_bid_rent, api_governance,
+                           meta as research_meta)
 from .spatial import haversine_m
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -360,6 +362,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 return self._static("index.html")
+            if path in ("/research", "/research/"):
+                return self._static("research/index.html")
+            if path == "/api/research/meta":
+                return self._json(200, research_meta())
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             tile_match = TILE_ROUTE.match(path)
@@ -420,6 +426,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            research_route = {
+                "/api/research/abm": api_abm,
+                "/api/research/bid-rent": api_bid_rent,
+                "/api/research/governance": api_governance,
+            }.get(path)
+            if research_route is not None:
+                payload = self._read_json()
+                if not isinstance(payload, dict):
+                    return self._error(400, "Request body must be an object")
+                try:
+                    return self._json(200, research_route(payload))
+                except ValueError as exc:
+                    return self._error(400, str(exc))
             if path == "/api/evaluate":
                 payload = self._read_json()
                 if not isinstance(payload, dict):

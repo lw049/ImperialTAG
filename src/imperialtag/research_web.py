@@ -1,0 +1,265 @@
+"""Standalone research web UI for the CIVE70120 modules.
+
+Serves an Imperial-branded page from ``static/research`` and a small JSON API:
+
+* ``GET  /api/health``
+* ``GET  /api/research/meta``
+* ``POST /api/research/abm``          -- six-dimension matrix + tour emissions
+* ``POST /api/research/bid-rent``     -- endogenous land-market clearing
+* ``POST /api/research/governance``   -- Flyvbjerg profile + Five Case matrix
+
+The main ImperialTAG web app is untouched: this server only adds new files.
+Run it with ``python -m imperialtag.research_cli serve`` or
+``python -m imperialtag.research_web``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .bid_rent import Bidder, Zone, clear_market
+from .flyvbjerg_audit import (FAILURE_MODES_BY_MODE, FIVE_CASES,
+                             GOVERNANCE_ITEMS, STAGES, governance_gaps,
+                             governance_matrix, profile_forecast)
+from .tour_abm import (DIMENSION_INDICATORS, FOUR_STAGE_BASELINE, POLLUTANTS,
+                       SIX_DIMENSIONS, TourLeg, compare_tour_vs_trips,
+                       evaluate_policy)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+RESEARCH_DIR = STATIC_DIR / "research"
+
+
+# ---------------------------------------------------------------------------
+# API implementations (plain functions, imported directly by the tests)
+# ---------------------------------------------------------------------------
+def meta() -> dict:
+    return {
+        "dimensions": [
+            {
+                "key": dim,
+                "four_stage_baseline": FOUR_STAGE_BASELINE[dim],
+                "indicators": [{"key": k, "label": v}
+                               for k, v in DIMENSION_INDICATORS[dim].items()],
+            }
+            for dim in SIX_DIMENSIONS
+        ],
+        "pollutants": list(POLLUTANTS),
+        "failure_modes": {
+            mode: [
+                {"key": m.key, "label": m.label, "rank": m.rank,
+                 "direction": m.direction, "evidence": m.evidence,
+                 "validation_controls": list(m.validation_controls)}
+                for m in sorted(modes, key=lambda m: m.rank)
+            ]
+            for mode, modes in FAILURE_MODES_BY_MODE.items()
+        },
+        "five_cases": list(FIVE_CASES),
+        "stages": list(STAGES),
+        "governance_items": [
+            {"key": i.key, "label": i.label, "stage": i.stage,
+             "cases": list(i.cases), "owner": i.owner, "note": i.note}
+            for i in GOVERNANCE_ITEMS
+        ],
+    }
+
+
+def _legs(payload: list[dict]) -> list[TourLeg]:
+    return [
+        TourLeg(purpose=str(leg["purpose"]),
+                start_min=float(leg["start_min"]),
+                end_min=float(leg["end_min"]),
+                distance_km=float(leg["distance_km"]))
+        for leg in payload
+    ]
+
+
+def api_abm(payload: dict) -> dict:
+    matrix = evaluate_policy(payload.get("policy") or {},
+                             payload.get("weights"))
+    legs_payload = payload.get("legs") or []
+    if not legs_payload:
+        return {"matrix": matrix.summary(), "tour": None, "legs": []}
+    cmp = compare_tour_vs_trips(_legs(legs_payload))
+    return {
+        "matrix": matrix.summary(),
+        "tour": {
+            "chained": cmp["chained"].summary(),
+            "independent": cmp["independent"].summary(),
+            "saved_g": cmp["saved_g"],
+            "saved_pct": cmp["saved_pct"],
+        },
+        "legs": list(cmp["chained"].per_leg),
+    }
+
+
+def api_bid_rent(payload: dict) -> dict:
+    zones_payload = payload.get("zones") or []
+    bidders_payload = payload.get("bidders") or []
+    if not zones_payload or not bidders_payload:
+        raise ValueError("zones and bidders must both be non-empty")
+    zones = [
+        Zone(id=str(z.get("id", f"zone-{i}")),
+             accessibility=float(z["accessibility"]),
+             supply=float(z["supply"]),
+             cost=float(z.get("cost", 0.0)),
+             base_rent=float(z.get("base_rent", 0.0)))
+        for i, z in enumerate(zones_payload)
+    ]
+    bidders = [
+        Bidder(id=str(b.get("id", f"bidder-{i}")),
+               wtp_base=float(b["wtp_base"]),
+               wtp_access=float(b["wtp_access"]),
+               demand=float(b["demand"]))
+        for i, b in enumerate(bidders_payload)
+    ]
+    result = clear_market(
+        zones, bidders,
+        beta=float(payload.get("beta", 0.6)),
+        reserve_rent=float(payload.get("reserve_rent", 0.0)),
+        outside_utility=float(payload.get("outside_utility", 0.0)),
+        step=float(payload.get("step", 1.0)),
+        max_iter=int(payload.get("max_iter", 1000)),
+    )
+    summary = result.summary()
+    summary["allocation"] = result.allocation
+    summary["bids"] = result.bids
+    return summary
+
+
+def api_governance(payload: dict) -> dict:
+    mode = str(payload.get("transport_mode", "rail"))
+    exposure = payload.get("exposure") or None
+    profile = profile_forecast(mode, exposure)
+    available = payload.get("available")
+    return {
+        "profile": profile.summary(),
+        "matrix": governance_matrix(),
+        "gaps": governance_gaps(available) if available is not None else None,
+    }
+
+
+POST_ROUTES = {
+    "/api/research/abm": api_abm,
+    "/api/research/bid-rent": api_bid_rent,
+    "/api/research/governance": api_governance,
+}
+
+
+# ---------------------------------------------------------------------------
+# HTTP handler
+# ---------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "ImperialTAGResearch/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
+        if getattr(self.server, "verbose", False):
+            super().log_message(fmt, *args)
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control",
+                         "no-store" if content_type.startswith("application/json")
+                         else "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, code: int, payload: dict) -> None:
+        self._send(code, json.dumps(payload).encode("utf-8"),
+                   "application/json; charset=utf-8")
+
+    def _error(self, code: int, message: str) -> None:
+        self._json(code, {"error": message})
+
+    def _static(self, rel: str) -> None:
+        target = (STATIC_DIR / rel).resolve()
+        if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
+            return self._error(404, f"Static file not found: {rel}")
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript",
+                                                 "application/json"):
+            ctype += "; charset=utf-8"
+        self._send(200, target.read_bytes(), ctype)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        if not raw:
+            return {}
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"invalid JSON body: {exc.msg}") from None
+        if not isinstance(payload, dict):
+            raise ValueError("JSON body must be an object")
+        return payload
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib naming
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/health":
+                return self._json(200, {"status": "ok"})
+            if path == "/api/research/meta":
+                return self._json(200, meta())
+            if path in ("/", "/index.html"):
+                return self._static("research/index.html")
+            if path.startswith("/static/"):
+                return self._static(path[len("/static/"):])
+            return self._error(404, f"Not found: {path}")
+        except Exception as exc:  # noqa: BLE001
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib naming
+        path = urlparse(self.path).path
+        route = POST_ROUTES.get(path)
+        if route is None:
+            return self._error(404, f"Not found: {path}")
+        try:
+            payload = self._read_json()
+            return self._json(200, route(payload))
+        except ValueError as exc:
+            return self._error(400, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return self._error(500, f"{type(exc).__name__}: {exc}")
+
+
+def serve(host: str = "127.0.0.1", port: int = 8601,
+          open_browser: bool = False, verbose: bool = False) -> None:
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.verbose = verbose  # type: ignore[attr-defined]
+    url = f"http://{host}:{port}/"
+    print(f"ImperialTAG research UI running at {url}")
+    print("Press Ctrl+C to stop.")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping research UI server.")
+    finally:
+        server.server_close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="imperialtag.research_web",
+                                     description="Serve the CIVE70120 research UI.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8601)
+    parser.add_argument("--open", action="store_true", help="open the browser")
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args(argv)
+    serve(host=args.host, port=args.port, open_browser=args.open,
+          verbose=args.verbose)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

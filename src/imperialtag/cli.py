@@ -99,6 +99,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_research(args: argparse.Namespace) -> int:
+    from .research_cli import main as research_main
+
+    try:
+        return research_main(args.research_args)
+    except SystemExit as exc:  # nested argparse --help / usage errors
+        return int(exc.code or 0)
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     ok, problems = verify_cache()
     manifest = load_manifest()
@@ -168,6 +177,12 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("verify", help="verify the offline cache (and optionally run scenarios)")
     v.add_argument("--scenarios", action="store_true", help="also run every scenario end-to-end")
     v.set_defaults(func=cmd_verify)
+
+    r = sub.add_parser("research",
+                       help="CIVE70120 research modules (ABM, bid-rent, governance)")
+    r.add_argument("research_args", nargs=argparse.REMAINDER,
+                   help="subcommand and options, e.g. 'abm --json' or 'serve --open'")
+    r.set_defaults(func=cmd_research)
     return p
 
 
