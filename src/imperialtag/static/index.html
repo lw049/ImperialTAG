@@ -87,6 +87,59 @@
           <div class="slider-scale" aria-hidden="true"><span>−20%</span><span>+30%</span></div>
         </div>
 
+        <div class="rail-section" aria-labelledby="curriculum-levers-title">
+          <h3 class="rail-subtitle" id="curriculum-levers-title">CIVE70120 curriculum</h3>
+
+          <label class="toggle rail-toggle" for="cur-lutm">
+            <input type="checkbox" id="cur-lutm" data-curriculum="lutm_enabled" disabled>
+            Manheim / LUTM land-use model
+          </label>
+
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="cur-lutm-years">LUTM horizon</label>
+              <output class="slider-value" id="out-lutm-years" for="cur-lutm-years">5 yr</output>
+            </div>
+            <input id="cur-lutm-years" type="range" min="1" max="10" step="1" value="5" data-curriculum="lutm_years" data-output="out-lutm-years" disabled>
+            <div class="slider-scale" aria-hidden="true"><span>1 yr</span><span>10 yr</span></div>
+          </div>
+
+          <div class="rail-field">
+            <label class="field-label" for="cur-deterrence">Gravity deterrence</label>
+            <select id="cur-deterrence" data-curriculum="deterrence" disabled>
+              <option value="exponential">Exponential</option>
+              <option value="power">Power</option>
+              <option value="tanner">Tanner</option>
+            </select>
+          </div>
+
+          <div class="rail-field">
+            <label class="field-label" for="cur-accessibility">Accessibility measure</label>
+            <select id="cur-accessibility" data-curriculum="accessibility" disabled>
+              <option value="log_sum">Log-sum</option>
+              <option value="cumulative">Cumulative opportunity</option>
+              <option value="hansen">Hansen (headline)</option>
+            </select>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-head">
+              <label for="cur-threshold">Cumulative threshold</label>
+              <output class="slider-value" id="out-threshold" for="cur-threshold">30 min</output>
+            </div>
+            <input id="cur-threshold" type="range" min="5" max="60" step="5" value="30" data-curriculum="access_threshold_min" data-output="out-threshold" disabled>
+            <div class="slider-scale" aria-hidden="true"><span>5 min</span><span>60 min</span></div>
+          </div>
+
+          <div class="rail-field">
+            <label class="field-label" for="cur-mcda">EM-DSS MCDA mode</label>
+            <select id="cur-mcda" data-curriculum="mcda_mode" disabled>
+              <option value="basic">Basic · SMARTER + multiplicative AHP</option>
+              <option value="expert">Expert · full AHP matrix</option>
+            </select>
+          </div>
+        </div>
+
         <div class="rail-actions">
           <button class="btn btn-secondary btn-block" id="reset-overrides" type="button" disabled>Reset to scenario defaults</button>
         </div>
@@ -106,6 +159,7 @@
         <button class="tab" id="tab-map" role="tab" aria-selected="false" aria-controls="panel-map" data-tab="map" tabindex="-1" type="button">Map</button>
         <button class="tab" id="tab-demand" role="tab" aria-selected="false" aria-controls="panel-demand" data-tab="demand" tabindex="-1" type="button">Demand</button>
         <button class="tab" id="tab-appraisal" role="tab" aria-selected="false" aria-controls="panel-appraisal" data-tab="appraisal" tabindex="-1" type="button">Appraisal</button>
+        <button class="tab" id="tab-curriculum" role="tab" aria-selected="false" aria-controls="panel-curriculum" data-tab="curriculum" tabindex="-1" type="button">CIVE70120</button>
         <button class="tab" id="tab-distribution" role="tab" aria-selected="false" aria-controls="panel-distribution" data-tab="distribution" tabindex="-1" type="button">Distribution</button>
         <button class="tab" id="tab-sensitivity" role="tab" aria-selected="false" aria-controls="panel-sensitivity" data-tab="sensitivity" tabindex="-1" type="button">Sensitivity</button>
         <button class="tab" id="tab-report" role="tab" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1" type="button">Report</button>
@@ -116,6 +170,7 @@
       <section class="tab-panel" id="panel-map" role="tabpanel" aria-labelledby="tab-map" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-demand" role="tabpanel" aria-labelledby="tab-demand" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-appraisal" role="tabpanel" aria-labelledby="tab-appraisal" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-curriculum" role="tabpanel" aria-labelledby="tab-curriculum" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-distribution" role="tabpanel" aria-labelledby="tab-distribution" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-sensitivity" role="tabpanel" aria-labelledby="tab-sensitivity" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden></section>

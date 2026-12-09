@@ -308,6 +308,9 @@ def evaluate(slug: str, overrides: dict | None = None) -> dict:
     scenario = apply_overrides(load_scenario(slug), overrides or {})
     run = run_model(scenario)
     result = assemble_result(run)
+    # CIVE70120: expose the Five Cases curriculum mapping alongside the
+    # assembled blocks (assemble_result already nests it under each case).
+    result.setdefault("five_cases", (run.get("appraisal") or {}).get("five_cases"))
     result["_run"] = run
     _store(slug, overrides or {}, result)
     return result

@@ -14,6 +14,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Iterable
 
+import numpy as np
+
 WALK_THRESHOLDS_M = (400, 800)
 DETOUR_FACTOR = 1.3
 
@@ -155,6 +157,70 @@ def hansen_accessibility(origin_ids: list[str], dest_ids: list[str], costs: dict
                 total += float(employment.get(j, 0.0)) * math.exp(-beta * c)
         out[i] = total
     return out
+
+
+def _od_values(origin_ids: list[str], dest_ids: list[str], values, default: float = math.inf) -> np.ndarray:
+    """(n_origins, n_dests) matrix from a {(i, j): value} mapping or a 2-D array."""
+    arr = np.full((len(origin_ids), len(dest_ids)), default, dtype=float)
+    if isinstance(values, dict):
+        row = {i: a for a, i in enumerate(origin_ids)}
+        col = {j: b for b, j in enumerate(dest_ids)}
+        for (i, j), v in values.items():
+            a, b = row.get(i), col.get(j)
+            if a is not None and b is not None:
+                arr[a, b] = float(v)
+        return arr
+    src = np.asarray(values, dtype=float)
+    if src.shape != arr.shape:
+        raise ValueError(f"expected a ({len(origin_ids)}, {len(dest_ids)}) matrix, got {src.shape}")
+    return src.copy()
+
+
+def log_sum_accessibility(origin_ids: list[str], dest_ids: list[str], utility, theta: float,
+                          beta: float | None = None) -> dict[str, float]:
+    """Log-sum accessibility A_i = (1/beta) * ln(sum_j exp(theta * U_ij)) (15-minute-city style)."""
+    beta = theta if beta is None else beta
+    if beta == 0:
+        raise ValueError("beta must be non-zero")
+    u = _od_values(origin_ids, dest_ids, utility, default=-math.inf)
+    usable = np.isfinite(u)
+    scaled = np.where(usable, u, 0.0) * theta
+    scaled[~usable] = -np.inf
+    peak = scaled.max(axis=1) if scaled.size else np.full(len(origin_ids), -np.inf)
+    safe_peak = np.where(np.isfinite(peak), peak, 0.0)
+    mass = np.exp(scaled - safe_peak[:, None]).sum(axis=1)
+    with np.errstate(divide="ignore"):
+        value = (safe_peak + np.log(mass)) / beta
+    value[~np.isfinite(peak)] = -math.inf
+    return {i: float(value[a]) for a, i in enumerate(origin_ids)}
+
+
+def cumulative_opportunity(origin_ids: list[str], dest_ids: list[str], costs, opportunities,
+                           threshold_min: float = 30.0,
+                           boundary_epsilon: float = 0.5) -> dict:
+    """Cumulative-opportunity accessibility within a threshold, flagging its discontinuity."""
+    cost = _od_values(origin_ids, dest_ids, costs)
+    if isinstance(opportunities, dict):
+        opp = np.array([float(opportunities.get(j, 0.0)) for j in dest_ids], dtype=float)
+    else:
+        opp = np.asarray(opportunities, dtype=float).reshape(-1)
+        if opp.size != len(dest_ids):
+            raise ValueError("opportunities must have one value per destination")
+    reachable = np.isfinite(cost) & (cost <= threshold_min)
+    access = (reachable * opp[None, :]).sum(axis=1)
+    boundary = int(np.sum(np.isfinite(cost) & (np.abs(cost - threshold_min) <= boundary_epsilon)))
+    flag = boundary > 0
+    note = (f"{boundary} OD pair(s) within +/-{boundary_epsilon:g} min of the "
+            f"{threshold_min:g}-min threshold: opportunity counts jump discontinuously "
+            f"at the boundary." if flag else
+            f"No OD pairs within +/-{boundary_epsilon:g} min of the {threshold_min:g}-min threshold.")
+    return {
+        "access": {i: float(access[a]) for a, i in enumerate(origin_ids)},
+        "threshold_min": threshold_min,
+        "boundary_pairs": boundary,
+        "discontinuity_flag": flag,
+        "note": note,
+    }
 
 
 def composite_cost(mode_costs: dict[str, float], lam: float) -> float:

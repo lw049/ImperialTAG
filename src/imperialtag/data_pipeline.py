@@ -27,6 +27,7 @@ from typing import Any
 from .config import PROJECT_ROOT
 
 DEFAULT_BBOX = (-0.55, 51.25, 0.25, 51.75)  # Greater London
+UK_BBOX = (-8.65, 49.90, 1.77, 60.86)  # Great Britain extent, used by web.py tile checks
 USER_AGENT = "ImperialTAG-CIVE70120/1.0"
 MANIFEST_NAME = "manifest.json"
 
@@ -1079,6 +1080,53 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     raise ValueError(fmt)
 
 
+def suggest_location(lon: float | None = None, lat: float | None = None, q: str | None = None) -> dict:
+    """Nearest NaPTAN stop (cached dataset, fallback when absent) for a point or text query."""
+    try:
+        stops = load_dataset("naptan")
+    except Exception:
+        stops = fallback_naptan({})
+    points = []
+    for row in stops or []:
+        try:
+            points.append({
+                "code": str(row.get("ATCOCode", "")),
+                "name": str(row.get("CommonName", "")),
+                "lon": float(row["Longitude"]),
+                "lat": float(row["Latitude"]),
+                "stop_type": str(row.get("StopType", "")),
+            })
+        except (KeyError, TypeError, ValueError):
+            continue
+    has_point = lon is not None and lat is not None
+    query = q.strip() if isinstance(q, str) and q.strip() else None
+    candidates = points
+    if query:
+        matches = [p for p in points if query.lower() in p["name"].lower()]
+        if matches:
+            candidates = matches
+        elif not has_point:
+            # shortcut: substring match only, no fuzzy or geocoded place search
+            candidates = []
+    best = None
+    if candidates:
+        if has_point:
+            best = min(candidates, key=lambda p: haversine_km(lon, lat, p["lon"], p["lat"]))
+        else:
+            best = candidates[0]
+    naptan = None
+    if best is not None:
+        naptan = dict(best)
+        naptan["distance_m"] = (round(haversine_km(lon, lat, best["lon"], best["lat"]) * 1000, 1)
+                                if has_point else None)
+    return {
+        "lon": lon if has_point else (best["lon"] if best else None),
+        "lat": lat if has_point else (best["lat"] if best else None),
+        "query": q,
+        "naptan": naptan,
+    }
+
+
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
     """Check every manifest entry against the bytes on disk."""
     manifest = load_manifest(root)
@@ -1113,3 +1161,56 @@ def _get_msoa(ctx: dict) -> dict:
         return load_dataset("msoa")
     except Exception:
         return fallback_msoa(ctx)
+
+
+# ---------------------------------------------------------------------------
+# CIVE70120 curriculum analytics: data hygiene and model parsimony
+# ---------------------------------------------------------------------------
+def conditional_mean_imputation(records: list[dict], target: str,
+                                strata: tuple[str, ...] = ("car_ownership",),
+                                fallback=None) -> tuple[list[dict], dict]:
+    """Conditional-mean imputation of missing values by stratum (e.g. income by car ownership)."""
+    filled = [dict(r) for r in records]
+
+    def as_number(value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    groups: dict[str, list[float]] = {}
+    observed: list[float] = []
+    for row in filled:
+        value = as_number(row.get(target))
+        if value is None:
+            continue
+        key = "|".join(str(row.get(s, "")) for s in strata)
+        groups.setdefault(key, []).append(value)
+        observed.append(value)
+    stratum_means = {key: sum(vals) / len(vals) for key, vals in groups.items()}
+    global_mean = sum(observed) / len(observed) if observed else None
+    fallback_mean = fallback if fallback is not None else global_mean
+    imputed = 0
+    for row in filled:
+        if as_number(row.get(target)) is not None:
+            continue
+        key = "|".join(str(row.get(s, "")) for s in strata)
+        value = stratum_means.get(key, fallback_mean)
+        if value is None:
+            continue
+        row[target] = value
+        imputed += 1
+    return filled, {"imputed": imputed, "stratum_means": stratum_means,
+                    "fallback_mean": fallback_mean}
+
+
+def information_criteria(log_likelihood: float, n_params: int, n_obs: int) -> dict:
+    """AIC = 2k - 2LL and BIC = k ln(n) - 2LL for model-parsimony comparison."""
+    ll = float(log_likelihood)
+    return {
+        "log_likelihood": ll,
+        "aic": 2.0 * n_params - 2.0 * ll,
+        "bic": n_params * math.log(n_obs) - 2.0 * ll,
+    }

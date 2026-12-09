@@ -358,3 +358,22 @@ def composite_cost(mode_costs: dict[str, float], lam: float, beta: float | None 
     m = min(finite)
     s = sum(math.exp(-lam * (c - m)) for c in finite)
     return (lam * m - math.log(s)) / beta
+
+
+def composite_cost_gamma(mode_costs: dict[str, float], lam: float, beta: float,
+                         gamma: float = 1.0) -> float:
+    """Generalised logsum impedance with a Tanner-type cost transformation.
+
+    C = -(1/beta) * ln(sum_k exp(-lam * c_k**gamma)); ``gamma = 1`` recovers
+    :func:`composite_cost`, ``gamma > 1`` penalises long/high-cost trips more
+    (CIVE70120: Tanner deterrence inside the logsum).
+    """
+    finite = [c for c in mode_costs.values() if math.isfinite(c)]
+    if not finite:
+        return INF
+    # shortcut: costs are floored at zero before the power transform so a
+    # negative generalised cost cannot produce a complex value.
+    transformed = [max(c, 0.0) ** gamma for c in finite]
+    m = min(transformed)
+    s = sum(math.exp(-lam * (t - m)) for t in transformed)
+    return (lam * m - math.log(s)) / beta

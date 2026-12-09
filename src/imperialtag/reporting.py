@@ -135,6 +135,26 @@ def build_ast(run: dict) -> dict:
         f"{sum(1 for s in sdi_scores if s < 0)} adverse group-impact scores on the 7-point SDI.",
         None, "Beneficial" if sum(sdi_scores) > 0 else "Adverse",
         "Moderate" if abs(sum(sdi_scores)) > 6 else "Slight")
+    # CIVE70120 curriculum assessments.
+    cv = ap.get("cv") or {}
+    if cv:
+        add("Economy - Welfare (CV)", "Exact log-sum Compensating Variation against the "
+            f"Rule of a Half ({(cv.get('divergence_pct') or 0):+.1f}% divergence"
+            f"{'; flagged' if cv.get('flag') else ''}).", cv.get("cv_m_pv"))
+    emdss = ap.get("emdss") or {}
+    if (emdss.get("mcda") or {}).get("ranking"):
+        ranking = emdss["mcda"]["ranking"]
+        add("Management - MCDA", f"EM-DSS {emdss['mcda'].get('mode', 'basic')} MCDA ranking: "
+            f"{' > '.join(ranking)}; recommendation {emdss.get('recommendation', 'n/a')}.",
+            None, "Beneficial" if ranking[0] == "Scheme" else "Neutral", "Slight")
+    stakeholders = ap.get("stakeholders") or {}
+    stake_summary = stakeholders.get("summary") or {}
+    if stake_summary:
+        add("Social - Stakeholder alignment", f"{stake_summary.get('support', 0)} support, "
+            f"{stake_summary.get('neutral', 0)} neutral, {stake_summary.get('oppose', 0)} oppose; "
+            f"weighted alignment {stake_summary.get('alignment_score', 0):+d}.",
+            None, "Beneficial" if stake_summary.get("alignment_score", 0) > 0 else "Adverse",
+            "Moderate" if abs(stake_summary.get("alignment_score", 0)) >= 10 else "Slight")
 
     return {"caption": f"Appraisal Summary Table - {scenario['name']}",
             "columns": ["Impact area", "Assessment", "Monetised (£m PV)", "Direction", "Scale"],
@@ -227,6 +247,18 @@ def build_cases(run: dict) -> dict:
                       "financial": financial, "management": management}.get(case_name)
             if target and isinstance(payload, dict):
                 target.update(payload)
+    # CIVE70120: map the curriculum assessments into the Five Cases.
+    for case_name, items in (ap.get("five_cases") or {}).items():
+        target = {"strategic": strategic, "economic": economic, "commercial": commercial,
+                  "financial": financial, "management": management}.get(case_name)
+        if target is not None and items:
+            target["curriculum"] = items
+    stakeholders = ap.get("stakeholders") or {}
+    stake_summary = stakeholders.get("summary") or {}
+    if stake_summary and isinstance(management.get("risks"), list):
+        management["risks"].append(
+            f"Stakeholder risk: {stake_summary.get('oppose', 0)} opposing group(s); priority "
+            f"{', '.join(stake_summary.get('priority', [])) or 'none'}.")
     return {"strategic": strategic, "economic": economic, "commercial": commercial,
             "financial": financial, "management": management}
 
@@ -256,6 +288,7 @@ def assemble_result(run: dict) -> dict:
             "accessibility_change_pct": acc["change_pct"],
             "vfm_rating": ap["vfm"],
             "monte_carlo_p_bcr_gt_1": ap["monte_carlo"]["prob_bcr_gt_1"],
+            "monte_carlo_p_bcr_gt_2": ap["monte_carlo"].get("prob_bcr_gt_2"),
         },
         "cases": build_cases(run),
         "ast": build_ast(run),
@@ -265,6 +298,12 @@ def assemble_result(run: dict) -> dict:
         "sdi": ap["sdi"],
         "tornado": ap["tornado"],
         "monte_carlo": ap["monte_carlo"],
+        "emdss": ap.get("emdss"),
+        "cv": ap.get("cv"),
+        "future_mobility": ap.get("future_mobility"),
+        "stakeholders": ap.get("stakeholders"),
+        "assignment": run.get("assignment"),
+        "curriculum": run.get("curriculum"),
         "map": run["map"],
         "tables": {
             "mode_share": {"base": demand.mode_share_base, "scheme": demand.mode_share_scheme},
@@ -272,7 +311,9 @@ def assemble_result(run: dict) -> dict:
             "accessibility": {"base_mean": acc["hansen_base_mean"],
                               "scheme_mean": acc["hansen_scheme_mean"],
                               "change_pct": acc["change_pct"],
-                              "walk_network": acc["walk_network_source"]},
+                              "walk_network": acc["walk_network_source"],
+                              "method": acc.get("method", "hansen"),
+                              "method_results": acc.get("method_results")},
             "annual": ap["annual"],
             "externalities": ap["externality_m"],
             "equity": run["equity"],
@@ -291,6 +332,120 @@ def _md_table(rows: list[list], header: list[str]) -> str:
     for r in rows:
         out.append("| " + " | ".join(str(c).replace("|", "\\|") for c in r) + " |")
     return "\n".join(out)
+
+
+def _curriculum_markdown(result: dict) -> list[str]:
+    """CIVE70120 curriculum section: methods, assignment, CV, MCDA, futures,
+    stakeholders and the DfT Five Cases mapping."""
+    lines = ["", "## CIVE70120 curriculum", ""]
+    cur = result.get("curriculum") or {}
+    tables = result.get("tables") or {}
+    method = cur.get("accessibility_method") or (tables.get("accessibility") or {}).get(
+        "method") or "hansen"
+    acc = cur.get("accessibility") or {}
+    if acc and not acc.get("error"):
+        lines.append(f"**Accessibility method:** {method} - base {acc.get('base_mean')}, "
+                     f"scheme {acc.get('scheme_mean')}, change "
+                     f"{(acc.get('change_pct') or 0):+.2f}% (Hansen remains the headline KPI).")
+    else:
+        lines.append(f"**Accessibility method:** {method} (Hansen headline KPI). "
+                     + (f"Method note: {acc.get('error')}" if acc.get("error") else ""))
+    det = cur.get("deterrence") or {}
+    if det:
+        lines.append(f"**Gravity deterrence:** {det.get('kind')} "
+                     f"(destination beta {det.get('beta')}).")
+    category = cur.get("category_analysis") or {}
+    if category:
+        lines += ["", "**Category analysis:** " + "; ".join(
+            f"{p}: telework {d.get('telework_share', 0):.0%}, "
+            f"{d.get('virtual_trips', 0):,.0f} virtual trips"
+            for p, d in category.items() if d)]
+
+    future = result.get("future_mobility") or {}
+    if future:
+        lines += ["", f"### Future mobility - {future.get('perspective', 'Predict & Provide')}", "",
+                  _md_table([[f] + [future["matrix"][f].get(dim, "") for dim in future["dimensions"]]
+                             for f in future["futures"]],
+                            ["Future"] + list(future["dimensions"])),
+                  "", f"Selected future for this appraisal: **{future.get('selected')}**."]
+
+    assignment = result.get("assignment") or {}
+    if assignment.get("ue") and assignment.get("so"):
+        ue, so = assignment["ue"], assignment["so"]
+        poa = assignment.get("price_of_anarchy") or {}
+        lines += ["", "### Assignment (WP1 / WP2)", "",
+                  _md_table([
+                      ["WP1 User Equilibrium", f"{(ue.get('total_time') or 0):,.1f}",
+                       f"{(ue.get('gap') or 0):.2e}", str(ue.get("converged"))],
+                      ["WP2 System Optimal", f"{(so.get('total_time') or 0):,.1f}",
+                       f"{(so.get('gap') or 0):.2e}", str(so.get("converged"))],
+                  ], ["Objective", "Total time (veh-min)", "Gap", "Converged"]),
+                  "", f"Price of Anarchy: **{(poa.get('poa') or 0):.4f}** "
+                      f"(efficiency loss {(poa.get('efficiency_loss_pct') or 0):.2f}%)."]
+    elif assignment.get("error"):
+        lines += ["", f"**Assignment:** unavailable - {assignment['error']}"]
+
+    cv = result.get("cv") or {}
+    if cv:
+        decl = cv.get("declining_elasticity") or {}
+        lines += ["", "### Welfare: exact log-sum CV vs Rule of a Half", "",
+                  _md_table([[p, f"{(v.get('cv') or 0):,.1f}",
+                              f"{(v.get('rule_of_half') or 0):,.1f}",
+                              f"{(v.get('divergence_pct') or 0):+.1f}%",
+                              "yes" if v.get("flag") else "no"]
+                             for p, v in (cv.get("by_purpose") or {}).items()],
+                            ["Purpose", "CV", "Rule of Half", "Divergence", "Flag"]),
+                  "", f"Total CV {(cv.get('cv_m_pv') or 0):,.1f} GBP m PV vs Rule of Half "
+                      f"{(cv.get('rule_of_half_m_pv') or 0):,.1f} GBP m PV "
+                      f"({(cv.get('divergence_pct') or 0):+.1f}%). Declining elasticity: "
+                      f"{'on' if decl.get('enabled') else 'off'}."]
+
+    emdss = result.get("emdss") or {}
+    mcda = emdss.get("mcda") or {}
+    if mcda:
+        basic, expert = mcda.get("basic") or {}, mcda.get("expert") or {}
+        lines += ["", f"### MCDA ({mcda.get('mode')} mode selected)", ""]
+        if basic.get("scores"):
+            lines += [_md_table([[a, f"{s:.4f}"] for a, s in basic["scores"].items()],
+                                ["Alternative", "SMARTER score"]), ""]
+        if expert.get("scores"):
+            lines += [_md_table([[a, f"{s:.4f}"] for a, s in expert["scores"].items()],
+                                ["Alternative", "AHP eigenvector score"]), ""]
+        cons = expert.get("consistency") or {}
+        if cons:
+            lines.append(f"AHP consistency ratio: {(cons.get('consistency_ratio') or 0):.4f} "
+                         f"({'acceptable' if cons.get('consistent') else 'inconsistent'}).")
+    fra = emdss.get("fra") or {}
+    if fra:
+        lines += ["", "### FRA Monte Carlo CDF", "",
+                  f"P(BCR>1) = **{(fra.get('prob_bcr_gt_1') or 0) * 100:.1f}%**, "
+                  f"P(BCR>2) = **{(fra.get('prob_bcr_gt_2') or 0) * 100:.1f}%**, "
+                  f"P5/P50/P95 = {fra.get('p5')} / {fra.get('p50')} / {fra.get('p95')}."]
+
+    stakeholders = result.get("stakeholders") or {}
+    if stakeholders:
+        summary = stakeholders.get("summary") or {}
+        lines += ["", "### Stakeholder alignment and mitigation", "",
+                  _md_table([[r["stakeholder"], r["position_label"], r["alignment"],
+                              r["mitigation"], r["five_case"], r["ast_area"]]
+                             for r in stakeholders.get("rows", [])],
+                            ["Stakeholder", "Position", "Alignment", "Mitigation",
+                             "Five case", "AST area"]),
+                  "", f"{summary.get('support', 0)} support, {summary.get('neutral', 0)} neutral, "
+                      f"{summary.get('oppose', 0)} oppose; alignment score "
+                      f"{summary.get('alignment_score', 0):+d}. Priority: "
+                      f"{', '.join(summary.get('priority', [])) or 'none'}."]
+
+    cases = result.get("cases") or {}
+    mapping = []
+    for case_name in ("strategic", "economic", "commercial", "financial", "management"):
+        case = cases.get(case_name) or {}
+        for item in case.get("curriculum") or []:
+            mapping.append([case_name.title(), item.get("assessment", ""), item.get("evidence", "")])
+    if mapping:
+        lines += ["", "### DfT Five Cases mapping", "",
+                  _md_table(mapping, ["Case", "Assessment", "Evidence"])]
+    return lines
 
 
 def render_report_markdown(result: dict, run: dict) -> str:
@@ -389,6 +544,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
                   _md_table([[f["zone"], f["name"], f["severity"], f"{f['change_pct']:+.1f}%",
                               f["reason"]] for f in flags],
                             ["Zone", "Name", "Severity", "Access change", "Reason"])]
+    lines += _curriculum_markdown(result)
     lines += [
         "",
         "## Sensitivity",

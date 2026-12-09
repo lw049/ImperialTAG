@@ -43,6 +43,25 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55},
         "max_fare_cap": 8.0,
     },
+    # CIVE70120 curriculum levers.  Every module reads these with .get(...)
+    # defaults, so old scenario documents keep their original behaviour.
+    "curriculum": {
+        "category_analysis": False,
+        "telework_share": 0.0,
+        "deterrence": "exponential",       # exponential | power | tanner
+        "assignment": "both",             # ue | so | both | off
+        "accessibility": "log_sum",       # log_sum | cumulative | hansen
+        "access_threshold_min": 30.0,
+        "lutm_enabled": False,
+        "lutm_years": 5,
+        "lutm_pop_elasticity": 0.15,
+        "lutm_emp_elasticity": 0.10,
+        "income_effect": 0.0,
+        "declining_elasticity": False,
+        "mcda_mode": "basic",             # basic | expert
+        "future_mobility": "hybrid_work",
+        "stakeholder_perspective": "predict_provide",
+    },
     "appraisal": {
         "capex_m": 0.0,
         "construction_years": 5,
@@ -324,6 +343,9 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
     vot = _num("vot_factor", 0.05)
     capex = _num("capex_m", 0.0)
     land = _num("land_use_growth_pct", -100.0)
+    curriculum = overrides.get("curriculum")
+    if curriculum is not None and not isinstance(curriculum, dict):
+        raise ScenarioError("override 'curriculum' must be an object")
 
     for sv in sc["services"]:
         if not sv.get("policy_target", False):
@@ -342,6 +364,8 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
         appraisal["capex_m"] = capex
     if land is not None:
         appraisal["land_use_growth"] = {"population_pct": land, "employment_pct": land}
+    if isinstance(curriculum, dict):
+        sc["assumptions"].setdefault("curriculum", {}).update(copy.deepcopy(curriculum))
     return sc
 
 

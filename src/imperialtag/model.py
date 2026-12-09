@@ -31,6 +31,74 @@ def _hansen(zone_ids: list[str], employment: dict, cost: np.ndarray, beta: float
     return hansen_accessibility(zone_ids, zone_ids, costs, employment, beta)
 
 
+def _curriculum(scenario: dict) -> dict:
+    """CIVE70120 curriculum levers (all optional, defaults from config)."""
+    return dict((scenario.get("assumptions") or {}).get("curriculum") or {})
+
+
+def _log_sum_access(zone_ids: list[str], cost: np.ndarray, beta: float, fn) -> dict:
+    """Log-sum accessibility A_i = (1/beta) ln sum_j exp(theta U_ij)."""
+    idx = {z: i for i, z in enumerate(zone_ids)}
+    utility = {(zi, zj): -float(cost[idx[zi], idx[zj]])
+               for zi in zone_ids for zj in zone_ids
+               if math.isfinite(float(cost[idx[zi], idx[zj]]))}
+    try:
+        return fn(zone_ids, zone_ids, utility, beta)
+    except Exception:
+        # Accepting an array utility as well keeps this call compatible across
+        # spatial.py variants.
+        arr = np.where(np.isfinite(cost), -np.asarray(cost, dtype=float), -1e6)
+        return fn(zone_ids, zone_ids, arr, beta)
+
+
+def _cumulative_access(zone_ids: list[str], cost: np.ndarray, employment: dict,
+                       threshold_min: float, fn) -> dict:
+    """Cumulative-opportunity accessibility within a travel-time threshold."""
+    idx = {z: i for i, z in enumerate(zone_ids)}
+    costs = {(zi, zj): float(cost[idx[zi], idx[zj]]) for zi in zone_ids for zj in zone_ids}
+    out = fn(zone_ids, zone_ids, costs, employment, threshold_min=threshold_min)
+    return out.get("access", out) if isinstance(out, dict) else out
+
+
+def _lutm_transport_fn(zone_ids, cost, hansen, stations, services, trips):
+    """Adapter feeding the existing model into the Manheim LUTM loop."""
+    idx = {z: i for i, z in enumerate(zone_ids)}
+
+    # shortcut: the transport function re-derives OD from the updated land use but
+    # keeps base-year costs and Hansen access; upgrade when LUTM feeds back speeds.
+    def transport_fn(zones: list[dict]) -> dict:
+        ids = [z["id"] for z in zones]
+        pos = {z: i for i, z in enumerate(ids)}
+        pop = np.array([float(z.get("population", 0.0)) for z in zones])
+        emp = np.array([float(z.get("employment", 0.0)) for z in zones])
+        od = np.outer(pop, emp)
+        od = od / max(od.sum(), 1e-9) * max(float(trips), 1.0)
+        costs = np.full((len(ids), len(ids)), np.inf)
+        access = np.zeros(len(ids))
+        service = np.zeros(len(ids))
+        for zi in ids:
+            if zi not in idx:
+                continue
+            access[pos[zi]] = hansen.get(zi, 0.0)
+            for zj in ids:
+                if zj in idx:
+                    costs[pos[zi], pos[zj]] = cost[idx[zi], idx[zj]]
+        for sv in services:
+            freq = 60.0 / max(float(sv.get("headway_min", 10)), 0.1)
+            for stop in sv.get("stops", []):
+                zid = stations.get(stop, {}).get("zone")
+                if zid in pos:
+                    service[pos[zid]] += freq
+        return {"od": od, "costs": costs, "accessibility": access, "service": service}
+
+    return transport_fn
+
+
+def _finite_mean(values) -> float:
+    vals = [float(v) for v in (values or {}).values() if math.isfinite(float(v))]
+    return float(np.mean(vals)) if vals else 0.0
+
+
 def run_model(scenario: dict, use_osm: bool = True) -> dict:
     """Run the full ImperialTAG model for one scenario (base vs scheme)."""
     base_zones = scenario_zones(scenario, "base")
@@ -58,6 +126,81 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     mean0 = float(np.mean([v for v in A0.values() if math.isfinite(v)])) if A0 else 0.0
     mean1 = float(np.mean([v for v in A1.values() if math.isfinite(v)])) if A1 else 0.0
     access_change_pct = ((mean1 - mean0) / mean0 * 100.0) if mean0 > 0 else 0.0
+
+    # CIVE70120: accessibility method switch (Hansen stays the headline block).
+    curriculum = _curriculum(scenario)
+    method = str(curriculum.get("accessibility", "hansen")).lower()
+    curriculum_block: dict = {"settings": curriculum, "accessibility_method": method}
+    curriculum_block["deterrence"] = {"kind": curriculum.get("deterrence", "exponential"),
+                                      "beta": float(values["gravity_lambda"])}
+    if curriculum.get("category_analysis"):
+        curriculum_block["category_analysis"] = {
+            p: d.get("category") for p, d in demand.purposes.items()
+            if (d.get("category") or {}).get("enabled")}
+    if method in ("log_sum", "cumulative"):
+        try:
+            if method == "log_sum":
+                from .spatial import log_sum_accessibility
+                M0 = _log_sum_access(zone_ids, C0, beta, log_sum_accessibility)
+                M1 = _log_sum_access(zone_ids, C1, beta, log_sum_accessibility)
+            else:
+                from .spatial import cumulative_opportunity
+                threshold = float(curriculum.get("access_threshold_min", 30.0))
+                M0 = _cumulative_access(zone_ids, C0, emp_base, threshold, cumulative_opportunity)
+                M1 = _cumulative_access(zone_ids, C1, emp_scheme, threshold, cumulative_opportunity)
+            m0, m1 = _finite_mean(M0), _finite_mean(M1)
+            curriculum_block["accessibility"] = {
+                "method": method, "base_mean": round(m0, 4), "scheme_mean": round(m1, 4),
+                "change_pct": round((m1 - m0) / abs(m0) * 100.0, 4) if abs(m0) > 1e-12 else 0.0,
+            }
+        except Exception as exc:  # parallel module may still be landing
+            curriculum_block["accessibility"] = {
+                "method": method, "error": f"{type(exc).__name__}: {exc}"}
+
+    # CIVE70120: Manheim land-use/transport interaction when enabled.
+    if curriculum.get("lutm_enabled"):
+        try:
+            from .lutm import run_lutm
+            transport_fn = _lutm_transport_fn(zone_ids, C0, A0, stations,
+                                              scenario["services"],
+                                              demand.totals["trips_base_daily"])
+            curriculum_block["lutm"] = run_lutm(
+                base_zones, transport_fn,
+                years=int(curriculum.get("lutm_years", 5)),
+                pop_elasticity=float(curriculum.get("lutm_pop_elasticity", 0.15)),
+                emp_elasticity=float(curriculum.get("lutm_emp_elasticity", 0.10)))
+        except Exception as exc:  # parallel module may still be landing
+            curriculum_block["lutm"] = {"error": f"{type(exc).__name__}: {exc}"}
+
+    # CIVE70120: WP1/WP2 assignment and the Price of Anarchy on the commute OD.
+    assignment_mode = str(curriculum.get("assignment", "both")).lower()
+    if assignment_mode == "off":
+        assignment_block: dict = {"enabled": False, "requested": assignment_mode}
+    else:
+        try:
+            from .assignment import build_od_network, frank_wolfe, price_of_anarchy
+            network = build_od_network(base_zones, C1, k=2,
+                                       speed_kmh=float(values.get("car_speed_kmh", 30.0)))
+            ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
+                             objective="ue", max_iter=100, tol=1e-5)
+            so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
+                             objective="so", max_iter=100, tol=1e-5)
+
+            def _summary(res: dict) -> dict:
+                return {k: res.get(k) for k in
+                        ("objective", "total_time", "total_cost", "iterations",
+                         "gap", "converged", "objective_value")}
+
+            assignment_block = {
+                "enabled": True, "requested": assignment_mode,
+                "links": len(network["links"]), "paths": len(network["paths"]),
+                "od_pairs": len(network.get("od_pairs", [])),
+                "ue": _summary(ue), "so": _summary(so),
+                "price_of_anarchy": price_of_anarchy(ue, so),
+            }
+        except Exception as exc:  # parallel module may still be landing
+            assignment_block = {"enabled": True, "requested": assignment_mode,
+                                "error": f"{type(exc).__name__}: {exc}"}
 
     # Frequency-weighted stop access and the equity/severance audit.
     zone_map = {z["id"]: z for z in base_zones}
@@ -114,13 +257,16 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "accessibility": {
             "hansen_base_mean": round(mean0, 4), "hansen_scheme_mean": round(mean1, 4),
             "change_pct": round(access_change_pct, 4),
-            "beta": beta, "walk_network_source": walk.source,
+            "beta": beta, "walk_network_source": walk.source, "method": method,
+            "method_results": curriculum_block.get("accessibility"),
         },
         "equity": {"flags": equity_flags,
                    "zones_flagged": len({f["zone"] for f in equity_flags}),
                    "major": sum(1 for f in equity_flags if f["severity"] == "major")},
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
+        "curriculum": curriculum_block,
+        "assignment": assignment_block,
     }
 
 
