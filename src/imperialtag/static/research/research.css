@@ -145,6 +145,22 @@ p { margin: 0 0 0.75rem; }
 .btn-primary:hover { background: var(--imperial-navy); border-color: var(--imperial-navy); }
 .btn-secondary { background: transparent; color: var(--imperial-blue); border: 1.5px solid var(--imperial-blue); }
 .btn-secondary:hover { background: rgb(0 0 205 / 6%); }
+.btn-ghost {
+  background: transparent; color: var(--imperial-slate);
+  border: 1px solid rgb(112 128 144 / 45%);
+  padding: 3px 10px; font-size: 0.6875rem;
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.btn-ghost:hover { color: var(--imperial-blue); border-color: var(--imperial-blue); }
+
+/* Chart blocks with export actions ---------------------------------------- */
+.chart-block + .chart-block { margin-top: 1.5rem; }
+.chart-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+.chart-head h2 { margin-bottom: 0.5rem; }
+.chart-actions { display: flex; gap: 6px; }
 
 .dimension-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .dimension { border: 1px solid rgb(112 128 144 / 25%); border-radius: var(--radius-card); padding: 12px 16px; margin: 0; }

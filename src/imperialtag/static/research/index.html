@@ -54,10 +54,26 @@
           <button class="btn btn-secondary" id="add-leg" type="button">+ Add leg</button>
         </div>
         <div class="card results-card">
-          <h2>Six-dimensional matrix</h2>
-          <div id="abm-matrix"></div>
-          <h2>Chained tour vs independent trips</h2>
-          <div id="abm-tour"></div>
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Six-dimensional matrix</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-matrix" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-matrix" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="abm-matrix"></div>
+          </div>
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Chained tour vs independent trips</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-tour" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="abm-tour" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="abm-tour"></div>
+          </div>
           <h2>Start attribution by leg</h2>
           <div id="abm-legs"></div>
           <p class="status" id="status-abm" role="status" aria-live="polite"></p>
@@ -98,8 +114,16 @@
           </div>
         </div>
         <div class="card results-card">
-          <h2>Cleared rents</h2>
-          <div id="bidrent-rents"></div>
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Cleared rents</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="bidrent-rents" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="bidrent-rents" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="bidrent-rents"></div>
+          </div>
           <h2>Allocation (plots)</h2>
           <div id="bidrent-allocation"></div>
           <h2>Exogenous discrete-choice comparison</h2>
@@ -135,8 +159,16 @@
           <div id="evidence-checklist" class="checklist"></div>
         </div>
         <div class="card results-card">
-          <h2>Risk decomposition</h2>
-          <div id="governance-profile"></div>
+          <div class="chart-block">
+            <div class="chart-head">
+              <h2>Risk decomposition</h2>
+              <div class="chart-actions">
+                <button class="btn btn-ghost" type="button" data-chart-export="governance-profile" data-format="csv">CSV</button>
+                <button class="btn btn-ghost" type="button" data-chart-export="governance-profile" data-format="png">PNG</button>
+              </div>
+            </div>
+            <div id="governance-profile"></div>
+          </div>
           <h2>Five Case evidence matrix</h2>
           <div id="governance-matrix"></div>
           <h2>Evidence gaps</h2>

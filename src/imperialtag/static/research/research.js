@@ -54,6 +54,102 @@ const STAGE_LABELS = { stage_1: "Stage 1", stage_2: "Stage 2", statutory: "Statu
 const stageLabel = (stage) => STAGE_LABELS[stage] || stage;
 
 // ---------------------------------------------------------------------------
+// Chart exports (CSV and PNG)
+// ---------------------------------------------------------------------------
+const CHARTS = {};
+
+const slugify = (text) => String(text).toLowerCase()
+  .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "chart";
+
+function download(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportCsv(spec) {
+  const quote = (value) => {
+    const text = String(value ?? "");
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const lines = [spec.headers, ...spec.rows.map((row) => [row.label, ...row.displays])];
+  const csv = lines.map((line) => line.map(quote).join(",")).join("\r\n");
+  download(`${slugify(spec.title)}.csv`,
+    new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+}
+
+function exportPng(spec) {
+  const scale = 2;
+  const width = 760;
+  const left = 205;
+  const right = 105;
+  const top = 44 + (spec.subtitle ? 18 : 0) + (spec.series.length > 1 ? 22 : 0);
+  const rowHeights = spec.rows.map((row) => 14 + row.values.length * 14);
+  const height = top + rowHeights.reduce((a, b) => a + b, 0) + 20;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.textBaseline = "middle";
+
+  ctx.fillStyle = "#232333";
+  ctx.font = "600 18px 'Imperial Sans Display', Arial, sans-serif";
+  ctx.fillText(spec.title, 24, 26);
+  if (spec.subtitle) {
+    ctx.fillStyle = "#708090";
+    ctx.font = "400 12px 'Imperial Sans Text', Arial, sans-serif";
+    ctx.fillText(spec.subtitle, 24, 45);
+  }
+  if (spec.series.length > 1) {
+    let lx = 24;
+    const ly = 45 + (spec.subtitle ? 18 : 0) + 6;
+    spec.series.forEach((series) => {
+      ctx.fillStyle = series.color;
+      ctx.fillRect(lx, ly - 4, 10, 8);
+      ctx.fillStyle = "#232333";
+      ctx.font = "400 11px 'Imperial Sans Text', Arial, sans-serif";
+      ctx.fillText(series.name, lx + 14, ly);
+      lx += 32 + ctx.measureText(series.name).width;
+    });
+  }
+
+  const max = spec.max ?? Math.max(1e-9, ...spec.rows.flatMap((row) => row.values));
+  const plotWidth = width - left - right;
+  let y = top;
+  spec.rows.forEach((row, rowIndex) => {
+    const rowHeight = rowHeights[rowIndex];
+    ctx.fillStyle = "#232333";
+    ctx.font = "500 12px 'Imperial Sans Text', Arial, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(row.label, left - 12, y + rowHeight / 2);
+    ctx.textAlign = "left";
+    row.values.forEach((value, seriesIndex) => {
+      const barY = y + 7 + seriesIndex * 14;
+      const barWidth = Math.max(1, plotWidth * Math.max(0, value) / max);
+      ctx.fillStyle = spec.series[seriesIndex]?.color || "#0000CD";
+      ctx.fillRect(left, barY, barWidth, 8);
+      ctx.fillStyle = "#708090";
+      ctx.font = "400 11px 'Imperial Sans Text', Arial, sans-serif";
+      ctx.fillText(row.displays?.[seriesIndex] ?? fmt(value), left + barWidth + 6, barY + 4);
+    });
+    y += rowHeight;
+  });
+
+  canvas.toBlob((blob) => {
+    if (blob) download(`${slugify(spec.title)}.png`, blob);
+  }, "image/png");
+}
+
+// ---------------------------------------------------------------------------
 // State and demo data (mirrors research_cli.py)
 // ---------------------------------------------------------------------------
 let META = null;
@@ -85,18 +181,33 @@ const DEMO_BIDDERS = [
 // Tabs
 // ---------------------------------------------------------------------------
 function initTabs() {
-  $$(".tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      $$(".tab").forEach((t) => {
-        const active = t === tab;
-        t.classList.toggle("is-active", active);
-        t.setAttribute("aria-selected", String(active));
-      });
-      $$(".panel").forEach((panel) => {
-        const active = panel.id === `panel-${tab.dataset.tab}`;
-        panel.classList.toggle("is-active", active);
-        panel.hidden = !active;
-      });
+  const tabs = $$(".tab");
+  const activate = (tab, moveFocus = true) => {
+    tabs.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle("is-active", active);
+      t.setAttribute("aria-selected", String(active));
+      t.tabIndex = active ? 0 : -1;
+    });
+    $$(".panel").forEach((panel) => {
+      const active = panel.id === `panel-${tab.dataset.tab}`;
+      panel.classList.toggle("is-active", active);
+      panel.hidden = !active;
+    });
+    if (moveFocus) tab.focus();
+  };
+  tabs.forEach((tab, index) => {
+    tab.tabIndex = tab.classList.contains("is-active") ? 0 : -1;
+    tab.addEventListener("click", () => activate(tab, false));
+    tab.addEventListener("keydown", (event) => {
+      let next = null;
+      if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      activate(tabs[next]);
     });
   });
 }
@@ -158,6 +269,20 @@ function renderMatrix(matrix) {
         <span class="metric-note ${breaking ? "warn" : ""}">${signed(gap, 1)} vs 4-stage${breaking ? " · breaks down" : ""}</span>
       </div>`;
   }).join("") + `<p class="aggregate">Aggregate <strong>${fmt(matrix.aggregate, 2)}</strong> / 10</p>`;
+
+  CHARTS["abm-matrix"] = {
+    title: "Six-dimensional ABM matrix",
+    subtitle: `Aggregate ${fmt(matrix.aggregate, 2)} / 10`,
+    max: 10,
+    headers: ["Dimension", "Score (1-10)", "Four-stage gap", "Breaking point"],
+    series: [{ name: "Score", color: "#0000CD" }],
+    rows: Object.entries(matrix.scores).map(([dim, score]) => ({
+      label: cap(dim),
+      values: [score],
+      displays: [fmt(score, 1), signed(matrix.four_stage_gap[dim], 1),
+        matrix.breaking_points.includes(dim) ? "yes" : "no"],
+    })),
+  };
 }
 
 function startText(counts) {
@@ -166,6 +291,7 @@ function startText(counts) {
 
 function renderTour(tour) {
   if (!tour) {
+    delete CHARTS["abm-tour"];
     $("#abm-tour").innerHTML = '<p class="muted">Add at least one leg.</p>';
     return;
   }
@@ -183,6 +309,20 @@ function renderTour(tour) {
       <tbody>${rows}</tbody>
     </table>
     <p class="muted">Starts: chained ${startText(tour.chained.start_counts)} · independent ${startText(tour.independent.start_counts)}</p>`;
+
+  CHARTS["abm-tour"] = {
+    title: "Chained tour vs independent trips",
+    subtitle: "Emissions in grams",
+    headers: ["Pollutant", "Chained (g)", "Independent (g)", "Saved (g)", "Saved %"],
+    series: [{ name: "Chained", color: "#0000CD" },
+      { name: "Independent", color: "#C71585" }],
+    rows: META.pollutants.map((p) => ({
+      label: p.toUpperCase(),
+      values: [tour.chained.totals_g[p], tour.independent.totals_g[p]],
+      displays: [fmt(tour.chained.totals_g[p]), fmt(tour.independent.totals_g[p]),
+        fmt(tour.saved_g[p]), `${fmt(tour.saved_pct[p], 1)}%`],
+    })),
+  };
 }
 
 function renderLegAttribution(legs) {
@@ -278,6 +418,19 @@ function renderBidRent(data) {
         <tr><td>${esc(id)}</td><td class="num">${fmt(data.rents[id])}</td><td class="num">${fmt(data.zone_demand[id])}</td><td class="num">${signed(data.excess_demand[id], 4)}</td></tr>`).join("")}</tbody>
     </table>
     <p class="muted">${data.iterations} iterations · ${data.converged ? "converged" : "not converged"} · consumer surplus ${fmt(data.consumer_surplus)} · rent revenue ${fmt(data.rent_revenue)}</p>`;
+
+  CHARTS["bidrent-rents"] = {
+    title: "Cleared zonal rents",
+    subtitle: `${data.iterations} iterations · ${data.converged ? "converged" : "not converged"}`,
+    headers: ["Zone", "Rent", "Demand", "Excess demand"],
+    series: [{ name: "Cleared rent", color: "#0000CD" }],
+    rows: zoneIds.map((id) => ({
+      label: id,
+      values: [data.rents[id]],
+      displays: [fmt(data.rents[id]), fmt(data.zone_demand[id]),
+        signed(data.excess_demand[id], 4)],
+    })),
+  };
 
   const bidderIds = Object.keys(data.allocation);
   $("#bidrent-allocation").innerHTML = `
@@ -380,6 +533,19 @@ function renderProfile(profile) {
     <p class="aggregate">Overall risk index <strong>${fmt(profile.overall_risk, 1)}</strong> / 100</p>
     <h3>Recommended input validation controls</h3>
     <ul class="controls-list">${profile.recommended_controls.map((control) => `<li>${esc(control)}</li>`).join("")}</ul>`;
+
+  CHARTS["governance-profile"] = {
+    title: `Forecast risk profile · ${profile.transport_mode}`,
+    subtitle: `Overall risk index ${fmt(profile.overall_risk, 1)} / 100`,
+    max: 100,
+    headers: ["Failure mode", "Risk contribution"],
+    series: [{ name: "Risk", color: "#C71585" }],
+    rows: profile.ranking.map((key) => ({
+      label: labels[key] || key,
+      values: [profile.risk_scores[key]],
+      displays: [fmt(profile.risk_scores[key], 1)],
+    })),
+  };
 }
 
 function renderGovernanceMatrix(matrix) {
@@ -440,6 +606,15 @@ function initEvents() {
   const updateAbm = debounce(refreshAbm);
   const updateBidRent = debounce(refreshBidRent);
   const updateGovernance = debounce(refreshGovernance);
+
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-chart-export]");
+    if (!button) return;
+    const spec = CHARTS[button.dataset.chartExport];
+    if (!spec) return;
+    if (button.dataset.format === "csv") exportCsv(spec);
+    else exportPng(spec);
+  });
 
   $("#add-leg").addEventListener("click", () => { addLegRow(); refreshAbm(); });
   $("#leg-body").addEventListener("click", (event) => {
