@@ -30,7 +30,14 @@ Built for CIVE70120 at Imperial College London.
 ├── pyproject.toml
 ├── scenarios/
 │   ├── wlo.json                # West London Orbital benchmark
-│   └── sl11.json               # Superloop SL11 benchmark
+│   ├── sl11.json               # Superloop SL11 benchmark
+│   └── uk_packs/               # Six calibrated UK regional/policy benchmarks
+│       ├── manchester_bee_fare_cap.json
+│       ├── birmingham_caz_hypothecation.json
+│       ├── leeds_mass_transit.json
+│       ├── bristol_brt_express.json
+│       ├── edinburgh_rail_reopening.json
+│       └── cardiff_metro_tod.json
 ├── src/imperialtag/
 │   ├── cli.py                  # init / run / data / serve / verify
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
@@ -39,6 +46,7 @@ Built for CIVE70120 at Imperial College London.
 │   ├── generalised_cost.py     # multimodal routing, generalised cost, M2.1 logit
 │   ├── distribution.py         # Furness IPF, doubly constrained gravity
 │   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado
+│   ├── sifting.py              # Stage 1 EAST sifting + TAG A2.2 switching values
 │   ├── reporting.py            # AST, Five Cases, reports, charts, maps, exports
 │   ├── model.py                # orchestration
 │   ├── web.py                  # stdlib HTTP server + JSON API
@@ -78,6 +86,34 @@ python -m imperialtag verify --scenarios
 
 The legacy entry points `python -m londontag` and `import londontag` keep working through the
 compatibility shim in `src/londontag/`.
+
+## UK policy packs and Stage 1 sifting
+
+`scenarios/uk_packs/` holds six calibrated UK regional and policy benchmarks: Manchester Bee
+Network £2 Hopper fare reform, Birmingham CAZ revenue hypothecation, Leeds Mass Transit LRT,
+Bristol BRT Express stop-skipping (severance audit), Edinburgh South Suburban reopening, and
+Cardiff Metro frequency with transit-oriented development. They validate against the same
+scenario schema as every other scenario and each runs through `run_model` + `assemble_result`
+in under five seconds.
+
+`imperialtag.sifting` adds the Stage 1 toolkit:
+
+```python
+from imperialtag.config import load_scenario
+from imperialtag.sifting import compute_switching_values, east_sift
+
+packs = [load_scenario("scenarios/uk_packs/" + name) for name in (
+    "manchester_bee_fare_cap.json", "birmingham_caz_hypothecation.json",
+    "leeds_mass_transit.json", "bristol_brt_express.json",
+    "edinburgh_rail_reopening.json", "cardiff_metro_tod.json")]
+
+sift = east_sift(packs)                 # Strategic / Economic / Managerial / Financial / Commercial RAG
+sv = compute_switching_values(packs[5])  # BCR break-evens at 1.0 (Low VfM) and 2.0 (High VfM)
+```
+
+Switching values are computed for capital cost overrun, demand shortfall, value-of-time growth
+and dependent-development land-use growth, using `scipy.optimize.brentq` when scipy is
+installed and bisection otherwise (DfT TAG Unit A2.2).
 
 Each run writes 20 artefacts to `outputs/<slug>/`: `state.json`, `appraisal.json`, `result.json`,
 `ast.json/md`, `tee.csv`, `public_accounts.csv`, `amcb.csv`, `sdi.csv`, `sensitivity.csv`,

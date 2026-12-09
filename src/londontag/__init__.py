@@ -13,7 +13,7 @@ from imperialtag import __version__  # noqa: F401
 __all__ = ["__version__"]
 
 for _name in ("cba", "cli", "config", "data_pipeline", "distribution",
-              "generalised_cost", "model", "reporting", "spatial", "web"):
+              "generalised_cost", "model", "reporting", "sifting", "spatial", "web"):
     _module = _importlib.import_module(f"imperialtag.{_name}")
     _sys.modules[f"londontag.{_name}"] = _module
 del _name, _module

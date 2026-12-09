@@ -1,0 +1,88 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Birmingham Clean Air Zone - hypothecated bus investment",
+  "slug": "birmingham-caz-hypothecation",
+  "description": "Birmingham Clean Air Zone charges (a clean-air / road-user charge on car trips originating in the city core) with the net revenue hypothecated to bus priority and headway cuts across the cross-city and outer-circle corridors. The benchmark tests whether the recycled revenue converts a charging shock into a net accessibility gain.",
+  "pack": {
+    "region": "West Midlands",
+    "country": "United Kingdom",
+    "policy_family": "Road-user charging and revenue hypothecation",
+    "benchmark": "Birmingham Clean Air Zone charge with bus-service reinvestment",
+    "calibration": "2026 price base; West Midlands mode targets (car-dominant), National Express West Midlands fares, Cross-City line 10-minute headway and the Birmingham CAZ car charge level. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.8904, 52.4862],
+    "bbox": [-2.05, 52.35, -1.72, 52.60]
+  },
+  "zones": [
+    {"id": "bham-centre", "name": "Birmingham City Centre", "lon": -1.8904, "lat": 52.4862, "population": 45000, "employment": 150000, "car_ownership": 0.25, "imd_decile": 3, "borough": "Birmingham", "car_surcharge_gbp": 8.0},
+    {"id": "ladywood", "name": "Ladywood", "lon": -1.9160, "lat": 52.4780, "population": 60000, "employment": 30000, "car_ownership": 0.28, "imd_decile": 2, "borough": "Birmingham", "car_surcharge_gbp": 6.0},
+    {"id": "edgbaston", "name": "Edgbaston", "lon": -1.9100, "lat": 52.4600, "population": 45000, "employment": 25000, "car_ownership": 0.42, "imd_decile": 5, "borough": "Birmingham"},
+    {"id": "aston", "name": "Aston", "lon": -1.8800, "lat": 52.5000, "population": 55000, "employment": 35000, "car_ownership": 0.30, "imd_decile": 1, "borough": "Birmingham", "car_surcharge_gbp": 4.0},
+    {"id": "small-heath", "name": "Small Heath", "lon": -1.8600, "lat": 52.4700, "population": 65000, "employment": 20000, "car_ownership": 0.27, "imd_decile": 1, "borough": "Birmingham", "car_surcharge_gbp": 4.0},
+    {"id": "solihull", "name": "Solihull", "lon": -1.7800, "lat": 52.4100, "population": 50000, "employment": 45000, "car_ownership": 0.55, "imd_decile": 8, "borough": "Solihull"},
+    {"id": "sutton-coldfield", "name": "Sutton Coldfield", "lon": -1.8200, "lat": 52.5600, "population": 40000, "employment": 18000, "car_ownership": 0.60, "imd_decile": 9, "borough": "Birmingham"},
+    {"id": "longbridge", "name": "Longbridge", "lon": -1.9800, "lat": 52.4000, "population": 35000, "employment": 15000, "car_ownership": 0.40, "imd_decile": 4, "borough": "Birmingham"},
+    {"id": "erdington", "name": "Erdington", "lon": -1.8400, "lat": 52.5200, "population": 48000, "employment": 16000, "car_ownership": 0.33, "imd_decile": 3, "borough": "Birmingham"},
+    {"id": "bournville", "name": "Bournville", "lon": -1.9400, "lat": 52.4300, "population": 30000, "employment": 12000, "car_ownership": 0.38, "imd_decile": 5, "borough": "Birmingham"}
+  ],
+  "stations": [
+    {"id": "st-bham-centre", "name": "Birmingham New Street", "lon": -1.8990, "lat": 52.4778, "zone": "bham-centre"},
+    {"id": "st-ladywood", "name": "Five Ways", "lon": -1.9160, "lat": 52.4760, "zone": "ladywood"},
+    {"id": "st-edgbaston", "name": "Edgbaston Village", "lon": -1.9100, "lat": 52.4620, "zone": "edgbaston"},
+    {"id": "st-aston", "name": "Aston Station", "lon": -1.8800, "lat": 52.5010, "zone": "aston"},
+    {"id": "st-small-heath", "name": "Small Heath Station", "lon": -1.8600, "lat": 52.4710, "zone": "small-heath"},
+    {"id": "st-solihull", "name": "Solihull Station", "lon": -1.7800, "lat": 52.4120, "zone": "solihull"},
+    {"id": "st-sutton-coldfield", "name": "Sutton Coldfield Station", "lon": -1.8200, "lat": 52.5610, "zone": "sutton-coldfield"},
+    {"id": "st-longbridge", "name": "Longbridge Station", "lon": -1.9800, "lat": 52.4010, "zone": "longbridge"},
+    {"id": "st-erdington", "name": "Erdington High Street", "lon": -1.8400, "lat": 52.5210, "zone": "erdington"},
+    {"id": "st-bournville", "name": "Bournville Station", "lon": -1.9400, "lat": 52.4310, "zone": "bournville"}
+  ],
+  "services": [
+    {"id": "cross-city-rail", "name": "Cross-City line", "mode": "rail", "stops": ["st-longbridge", "st-bournville", "st-bham-centre", "st-aston"], "headway_min": 10, "speed_kmh": 40, "fare": 2.6, "in_base": true, "in_scheme": true},
+    {"id": "bus-x1", "name": "X1 Solihull - City Centre", "mode": "bus", "stops": ["st-solihull", "st-edgbaston", "st-bham-centre"], "headway_min": 12, "speed_kmh": 22, "fare": 2.4, "in_base": true, "in_scheme": true},
+    {"id": "bus-45-base", "name": "45 Sutton Coldfield - Erdington - City Centre", "mode": "bus", "stops": ["st-sutton-coldfield", "st-erdington", "st-aston", "st-bham-centre"], "headway_min": 12, "speed_kmh": 16, "fare": 2.4, "in_base": true, "in_scheme": false},
+    {"id": "bus-45-scheme", "name": "45 with CAZ-funded bus priority", "mode": "bus", "stops": ["st-sutton-coldfield", "st-erdington", "st-aston", "st-bham-centre"], "headway_min": 6, "speed_kmh": 20, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-11-base", "name": "Outer Circle 11", "mode": "bus", "stops": ["st-solihull", "st-edgbaston", "st-ladywood", "st-aston", "st-erdington", "st-sutton-coldfield"], "headway_min": 20, "speed_kmh": 16, "fare": 2.4, "in_base": true, "in_scheme": false},
+    {"id": "bus-11-scheme", "name": "Outer Circle 11 with CAZ-funded bus priority", "mode": "bus", "stops": ["st-solihull", "st-edgbaston", "st-ladywood", "st-aston", "st-erdington", "st-sutton-coldfield"], "headway_min": 10, "speed_kmh": 20, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-61-base", "name": "61 City Centre - Small Heath - Bournville", "mode": "bus", "stops": ["st-bham-centre", "st-small-heath", "st-bournville"], "headway_min": 10, "speed_kmh": 16, "fare": 2.4, "in_base": true, "in_scheme": false},
+    {"id": "bus-61-scheme", "name": "61 with CAZ-funded bus priority", "mode": "bus", "stops": ["st-bham-centre", "st-small-heath", "st-bournville"], "headway_min": 7, "speed_kmh": 19, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 22.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.12, "bus": 0.30, "car": 0.58},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 300.0,
+      "construction_years": 2,
+      "opex_m_per_year": 22.0,
+      "optimism_bias_pct": 32.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {"population_pct": 3.0, "employment_pct": 4.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

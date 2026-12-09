@@ -1,0 +1,88 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Manchester Bee Network - £2 Hopper fare reform",
+  "slug": "manchester-bee-fare-cap",
+  "description": "Greater Manchester orbital bus expansion under the Bee Network with an integrated £2 single fare and a one-hour Hopper transfer. The reform caps the single fare at £2, cuts the interchange penalty between services and doubles orbital frequency, appraised against the present Metrolink, Northern rail and Bee bus network.",
+  "pack": {
+    "region": "Greater Manchester",
+    "country": "United Kingdom",
+    "policy_family": "Bus fare reform and network integration",
+    "benchmark": "Bee Network integrated Hopper fare at the national £2 single-fare cap",
+    "calibration": "2026 price base; Greater Manchester mode targets (bus-dominant), Bee Network fares, Metrolink zonal fare and 12-minute tram headways. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-2.2426, 53.4808],
+    "bbox": [-2.55, 53.30, -1.95, 53.65]
+  },
+  "zones": [
+    {"id": "mcr-centre", "name": "Manchester City Centre", "lon": -2.2426, "lat": 53.4808, "population": 60000, "employment": 180000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Manchester"},
+    {"id": "salford", "name": "Salford", "lon": -2.2900, "lat": 53.4870, "population": 70000, "employment": 60000, "car_ownership": 0.38, "imd_decile": 3, "borough": "Salford"},
+    {"id": "trafford-park", "name": "Trafford Park", "lon": -2.3000, "lat": 53.4650, "population": 30000, "employment": 45000, "car_ownership": 0.45, "imd_decile": 5, "borough": "Trafford"},
+    {"id": "stockport", "name": "Stockport", "lon": -2.1570, "lat": 53.4100, "population": 65000, "employment": 40000, "car_ownership": 0.42, "imd_decile": 5, "borough": "Stockport"},
+    {"id": "wythenshawe", "name": "Wythenshawe", "lon": -2.2800, "lat": 53.3800, "population": 55000, "employment": 20000, "car_ownership": 0.35, "imd_decile": 2, "borough": "Manchester"},
+    {"id": "altrincham", "name": "Altrincham", "lon": -2.3500, "lat": 53.3900, "population": 40000, "employment": 15000, "car_ownership": 0.55, "imd_decile": 8, "borough": "Trafford"},
+    {"id": "bolton", "name": "Bolton", "lon": -2.4300, "lat": 53.5800, "population": 80000, "employment": 35000, "car_ownership": 0.40, "imd_decile": 4, "borough": "Bolton"},
+    {"id": "oldham", "name": "Oldham", "lon": -2.1100, "lat": 53.5400, "population": 60000, "employment": 22000, "car_ownership": 0.33, "imd_decile": 2, "borough": "Oldham"},
+    {"id": "rochdale", "name": "Rochdale", "lon": -2.1600, "lat": 53.6100, "population": 45000, "employment": 18000, "car_ownership": 0.34, "imd_decile": 3, "borough": "Rochdale"},
+    {"id": "ashton", "name": "Ashton-under-Lyne", "lon": -2.0900, "lat": 53.4900, "population": 35000, "employment": 12000, "car_ownership": 0.37, "imd_decile": 3, "borough": "Tameside"}
+  ],
+  "stations": [
+    {"id": "st-mcr-piccadilly", "name": "Manchester Piccadilly", "lon": -2.2306, "lat": 53.4774, "zone": "mcr-centre"},
+    {"id": "st-salford-crescent", "name": "Salford Crescent", "lon": -2.2830, "lat": 53.4850, "zone": "salford"},
+    {"id": "st-trafford-park", "name": "Trafford Park", "lon": -2.2970, "lat": 53.4630, "zone": "trafford-park"},
+    {"id": "st-stockport", "name": "Stockport Interchange", "lon": -2.1620, "lat": 53.4080, "zone": "stockport"},
+    {"id": "st-wythenshawe", "name": "Wythenshawe Civic", "lon": -2.2790, "lat": 53.3790, "zone": "wythenshawe"},
+    {"id": "st-altrincham", "name": "Altrincham Interchange", "lon": -2.3470, "lat": 53.3880, "zone": "altrincham"},
+    {"id": "st-bolton", "name": "Bolton Interchange", "lon": -2.4250, "lat": 53.5760, "zone": "bolton"},
+    {"id": "st-oldham", "name": "Oldham Mumps", "lon": -2.1070, "lat": 53.5420, "zone": "oldham"},
+    {"id": "st-rochdale", "name": "Rochdale Interchange", "lon": -2.1570, "lat": 53.6100, "zone": "rochdale"},
+    {"id": "st-ashton", "name": "Ashton Bus Station", "lon": -2.0930, "lat": 53.4890, "zone": "ashton"}
+  ],
+  "services": [
+    {"id": "metrolink", "name": "Metrolink Altrincham line", "mode": "rail", "stops": ["st-altrincham", "st-trafford-park", "st-salford-crescent", "st-mcr-piccadilly"], "headway_min": 12, "speed_kmh": 28, "fare": 2.8, "in_base": true, "in_scheme": true},
+    {"id": "northern-rail", "name": "Northern rail via Salford Crescent", "mode": "rail", "stops": ["st-bolton", "st-salford-crescent", "st-mcr-piccadilly", "st-stockport"], "headway_min": 15, "speed_kmh": 45, "fare": 3.2, "in_base": true, "in_scheme": true},
+    {"id": "bus-192-base", "name": "Bee 192 Manchester - Stockport - Wythenshawe", "mode": "bus", "stops": ["st-stockport", "st-wythenshawe", "st-mcr-piccadilly"], "headway_min": 10, "speed_kmh": 18, "fare": 2.5, "in_base": true, "in_scheme": false},
+    {"id": "bus-192-scheme", "name": "Bee 192 with £2 cap and integrated Hopper", "mode": "bus", "stops": ["st-stockport", "st-wythenshawe", "st-mcr-piccadilly"], "headway_min": 8, "speed_kmh": 18, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 3},
+    {"id": "orbital-bee-base", "name": "Existing orbital bus (pre-Bee)", "mode": "bus", "stops": ["st-wythenshawe", "st-stockport", "st-trafford-park", "st-salford-crescent", "st-bolton"], "headway_min": 30, "speed_kmh": 20, "fare": 2.5, "in_base": true, "in_scheme": false},
+    {"id": "orbital-bee-scheme", "name": "Bee orbital bus with £2 cap and Hopper", "mode": "bus", "stops": ["st-wythenshawe", "st-stockport", "st-trafford-park", "st-salford-crescent", "st-bolton"], "headway_min": 12, "speed_kmh": 20, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 3},
+    {"id": "bus-17-base", "name": "Bee 17 Manchester - Oldham - Rochdale", "mode": "bus", "stops": ["st-mcr-piccadilly", "st-oldham", "st-rochdale"], "headway_min": 12, "speed_kmh": 18, "fare": 2.5, "in_base": true, "in_scheme": false},
+    {"id": "bus-17-scheme", "name": "Bee 17 with £2 cap and integrated Hopper", "mode": "bus", "stops": ["st-mcr-piccadilly", "st-oldham", "st-rochdale"], "headway_min": 8, "speed_kmh": 18, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 3}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 3.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 22.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.12, "bus": 0.38, "car": 0.50},
+      "max_fare_cap": 2.0
+    },
+    "appraisal": {
+      "capex_m": 500.0,
+      "construction_years": 3,
+      "opex_m_per_year": 24.0,
+      "optimism_bias_pct": 35.0,
+      "demand_growth_pct_per_year": 1.2,
+      "land_use_growth": {"population_pct": 4.0, "employment_pct": 5.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

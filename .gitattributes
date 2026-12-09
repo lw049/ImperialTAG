@@ -1,3 +1,5 @@
 # Cached datasets are hashed byte-for-byte by data_pipeline.verify_cache.
 # Never let Git convert their line endings on checkout.
 data/cache/** -text
+# Cached evidence files are checksum-verified byte-for-byte: never smudge them.
+data/cache/*.graphml -text

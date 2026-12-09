@@ -1,0 +1,86 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Cardiff Metro - Bay and Valleys frequency upgrade with TOD",
+  "slug": "cardiff-metro-tod",
+  "description": "Cardiff Metro frequency upgrades on the Cardiff Bay line and the Valley Lines (Queen Street - Taff's Well - Pontypridd - Treforest - Caerphilly), paired with Transit-Oriented Development land-use growth around the upgraded stations. The benchmark tests how much of the benefit comes from the frequency uplift and how much from station-area housing and employment growth.",
+  "pack": {
+    "region": "South East Wales",
+    "country": "United Kingdom",
+    "policy_family": "Rail frequency and transit-oriented development",
+    "benchmark": "Cardiff Metro Bay/Valleys service uplift with TOD land-use growth",
+    "calibration": "2026 price base; South Wales mode targets (car-dominant), Transport for Wales fares, 8/10-minute Metro headways against 20/24-minute base services. TOD growth combines corridor land_use_growth with per-zone o_growth_pct / d_growth_pct around the upgraded stations. Zones use Census 2021-scale population and employment with Welsh IMD deciles."
+  },
+  "study_area": {
+    "centre": [-3.1790, 51.4760],
+    "bbox": [-3.40, 51.36, -3.13, 51.65]
+  },
+  "zones": [
+    {"id": "cardiff-bay", "name": "Cardiff Bay", "lon": -3.1650, "lat": 51.4600, "population": 30000, "employment": 20000, "car_ownership": 0.30, "imd_decile": 3, "borough": "Cardiff", "o_growth_pct": 18, "d_growth_pct": 15},
+    {"id": "queen-street", "name": "Cardiff Queen Street", "lon": -3.1800, "lat": 51.4830, "population": 25000, "employment": 80000, "car_ownership": 0.25, "imd_decile": 4, "borough": "Cardiff", "o_growth_pct": 8, "d_growth_pct": 10},
+    {"id": "central", "name": "Cardiff Central", "lon": -3.1790, "lat": 51.4760, "population": 20000, "employment": 60000, "car_ownership": 0.28, "imd_decile": 4, "borough": "Cardiff", "o_growth_pct": 10, "d_growth_pct": 12},
+    {"id": "cathays", "name": "Cathays", "lon": -3.1800, "lat": 51.4900, "population": 45000, "employment": 30000, "car_ownership": 0.30, "imd_decile": 3, "borough": "Cardiff", "o_growth_pct": 12, "d_growth_pct": 8},
+    {"id": "penarth", "name": "Penarth", "lon": -3.1760, "lat": 51.4380, "population": 35000, "employment": 12000, "car_ownership": 0.48, "imd_decile": 6, "borough": "Vale of Glamorgan"},
+    {"id": "barry", "name": "Barry", "lon": -3.2700, "lat": 51.4050, "population": 40000, "employment": 15000, "car_ownership": 0.45, "imd_decile": 5, "borough": "Vale of Glamorgan"},
+    {"id": "caerphilly", "name": "Caerphilly", "lon": -3.2200, "lat": 51.5750, "population": 45000, "employment": 18000, "car_ownership": 0.42, "imd_decile": 4, "borough": "Caerphilly"},
+    {"id": "pontypridd", "name": "Pontypridd", "lon": -3.3400, "lat": 51.6000, "population": 35000, "employment": 20000, "car_ownership": 0.38, "imd_decile": 3, "borough": "Rhondda Cynon Taf"},
+    {"id": "taffs-well", "name": "Taff's Well", "lon": -3.2700, "lat": 51.5400, "population": 25000, "employment": 10000, "car_ownership": 0.40, "imd_decile": 5, "borough": "Rhondda Cynon Taf", "o_growth_pct": 6, "d_growth_pct": 4},
+    {"id": "treforest", "name": "Treforest", "lon": -3.3200, "lat": 51.5900, "population": 20000, "employment": 15000, "car_ownership": 0.36, "imd_decile": 4, "borough": "Rhondda Cynon Taf"}
+  ],
+  "stations": [
+    {"id": "st-cardiff-bay", "name": "Cardiff Bay", "lon": -3.1650, "lat": 51.4600, "zone": "cardiff-bay"},
+    {"id": "st-queen-street", "name": "Cardiff Queen Street", "lon": -3.1800, "lat": 51.4830, "zone": "queen-street"},
+    {"id": "st-central", "name": "Cardiff Central", "lon": -3.1790, "lat": 51.4760, "zone": "central"},
+    {"id": "st-cathays", "name": "Cathays", "lon": -3.1800, "lat": 51.4900, "zone": "cathays"},
+    {"id": "st-penarth", "name": "Penarth", "lon": -3.1760, "lat": 51.4380, "zone": "penarth"},
+    {"id": "st-barry", "name": "Barry", "lon": -3.2700, "lat": 51.4050, "zone": "barry"},
+    {"id": "st-caerphilly", "name": "Caerphilly", "lon": -3.2200, "lat": 51.5750, "zone": "caerphilly"},
+    {"id": "st-pontypridd", "name": "Pontypridd", "lon": -3.3400, "lat": 51.6000, "zone": "pontypridd"},
+    {"id": "st-taffs-well", "name": "Taff's Well", "lon": -3.2700, "lat": 51.5400, "zone": "taffs-well"},
+    {"id": "st-treforest", "name": "Treforest", "lon": -3.3200, "lat": 51.5900, "zone": "treforest"}
+  ],
+  "services": [
+    {"id": "rail-bay-base", "name": "Cardiff Bay line (base frequency)", "mode": "rail", "stops": ["st-central", "st-queen-street", "st-cardiff-bay", "st-penarth"], "headway_min": 20, "speed_kmh": 30, "fare": 2.2, "in_base": true, "in_scheme": false},
+    {"id": "rail-bay-scheme", "name": "Cardiff Bay line (Metro frequency)", "mode": "rail", "stops": ["st-central", "st-queen-street", "st-cardiff-bay", "st-penarth"], "headway_min": 8, "speed_kmh": 32, "fare": 2.2, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "rail-valleys-base", "name": "Valley Lines (base frequency)", "mode": "rail", "stops": ["st-central", "st-queen-street", "st-taffs-well", "st-pontypridd", "st-treforest", "st-caerphilly"], "headway_min": 24, "speed_kmh": 35, "fare": 2.8, "in_base": true, "in_scheme": false},
+    {"id": "rail-valleys-scheme", "name": "Valley Lines (Metro frequency)", "mode": "rail", "stops": ["st-central", "st-queen-street", "st-taffs-well", "st-pontypridd", "st-treforest", "st-caerphilly"], "headway_min": 10, "speed_kmh": 38, "fare": 2.8, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-bay", "name": "Cardiff Bay shuttle bus", "mode": "bus", "stops": ["st-cardiff-bay", "st-central", "st-cathays"], "headway_min": 10, "speed_kmh": 14, "fare": 2.0, "in_base": true, "in_scheme": true},
+    {"id": "bus-valleys", "name": "Valleys local bus", "mode": "bus", "stops": ["st-pontypridd", "st-treforest", "st-taffs-well"], "headway_min": 15, "speed_kmh": 18, "fare": 2.0, "in_base": true, "in_scheme": true}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 33.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 21.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.10, "bus": 0.30, "car": 0.60},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 2000.0,
+      "construction_years": 3,
+      "opex_m_per_year": 18.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {"population_pct": 6.0, "employment_pct": 8.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

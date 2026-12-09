@@ -1,0 +1,90 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Leeds Mass Transit - LRT corridor",
+  "slug": "leeds-mass-transit",
+  "description": "A Leeds light-rail corridor from the city centre through Holbeck, Hunslet Moor, White Rose and Middleton to St James's, adding five new stations and unlocking Opportunity Area housing and employment growth. Appraised against the existing bus corridors and the rail triangle with a 44% optimism bias applied to capital cost.",
+  "pack": {
+    "region": "West Yorkshire",
+    "country": "United Kingdom",
+    "policy_family": "Light rail and transit-oriented growth",
+    "benchmark": "Leeds Mass Transit (supertram) Stage 1 corridor",
+    "calibration": "2026 price base; West Yorkshire mode targets (car-dominant), Leeds bus fares, 6-minute LRT headway and the DfT 44% optimism bias for light rail capital cost. Opportunity Area o/d growth is applied per zone (o_growth_pct, d_growth_pct). Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.5491, 53.8008],
+    "bbox": [-1.65, 53.72, -1.47, 53.85]
+  },
+  "zones": [
+    {"id": "leeds-centre", "name": "Leeds City Centre", "lon": -1.5491, "lat": 53.8008, "population": 50000, "employment": 170000, "car_ownership": 0.28, "imd_decile": 4, "borough": "Leeds"},
+    {"id": "holbeck", "name": "Holbeck", "lon": -1.5600, "lat": 53.7900, "population": 45000, "employment": 40000, "car_ownership": 0.30, "imd_decile": 2, "borough": "Leeds", "o_growth_pct": 12, "d_growth_pct": 18},
+    {"id": "hunslet", "name": "Hunslet", "lon": -1.5400, "lat": 53.7800, "population": 40000, "employment": 30000, "car_ownership": 0.28, "imd_decile": 1, "borough": "Leeds", "o_growth_pct": 15, "d_growth_pct": 10},
+    {"id": "elland-road", "name": "Elland Road", "lon": -1.5750, "lat": 53.7800, "population": 30000, "employment": 12000, "car_ownership": 0.32, "imd_decile": 2, "borough": "Leeds"},
+    {"id": "white-rose", "name": "White Rose", "lon": -1.5900, "lat": 53.7600, "population": 35000, "employment": 25000, "car_ownership": 0.35, "imd_decile": 3, "borough": "Leeds", "o_growth_pct": 20, "d_growth_pct": 8},
+    {"id": "middleton", "name": "Middleton", "lon": -1.5500, "lat": 53.7500, "population": 50000, "employment": 15000, "car_ownership": 0.33, "imd_decile": 1, "borough": "Leeds", "o_growth_pct": 8, "d_growth_pct": 4},
+    {"id": "headingley", "name": "Headingley", "lon": -1.5800, "lat": 53.8200, "population": 40000, "employment": 20000, "car_ownership": 0.40, "imd_decile": 6, "borough": "Leeds"},
+    {"id": "kirkstall", "name": "Kirkstall", "lon": -1.6000, "lat": 53.8150, "population": 30000, "employment": 12000, "car_ownership": 0.38, "imd_decile": 5, "borough": "Leeds"},
+    {"id": "st-james", "name": "St James's", "lon": -1.5200, "lat": 53.8100, "population": 35000, "employment": 30000, "car_ownership": 0.30, "imd_decile": 2, "borough": "Leeds", "o_growth_pct": 10, "d_growth_pct": 12},
+    {"id": "cross-gates", "name": "Cross Gates", "lon": -1.4800, "lat": 53.8050, "population": 25000, "employment": 12000, "car_ownership": 0.45, "imd_decile": 4, "borough": "Leeds"}
+  ],
+  "stations": [
+    {"id": "st-leeds", "name": "Leeds Station", "lon": -1.5470, "lat": 53.7950, "zone": "leeds-centre"},
+    {"id": "st-holbeck", "name": "Holbeck", "lon": -1.5590, "lat": 53.7910, "zone": "holbeck"},
+    {"id": "st-hunslet", "name": "Hunslet", "lon": -1.5410, "lat": 53.7810, "zone": "hunslet"},
+    {"id": "st-elland-road", "name": "Elland Road", "lon": -1.5740, "lat": 53.7810, "zone": "elland-road"},
+    {"id": "st-white-rose", "name": "White Rose Centre", "lon": -1.5890, "lat": 53.7610, "zone": "white-rose"},
+    {"id": "st-middleton", "name": "Middleton", "lon": -1.5490, "lat": 53.7510, "zone": "middleton"},
+    {"id": "st-headingley", "name": "Headingley", "lon": -1.5790, "lat": 53.8190, "zone": "headingley"},
+    {"id": "st-kirkstall", "name": "Kirkstall", "lon": -1.5990, "lat": 53.8140, "zone": "kirkstall"},
+    {"id": "st-st-james", "name": "St James's", "lon": -1.5190, "lat": 53.8090, "zone": "st-james"},
+    {"id": "st-cross-gates", "name": "Cross Gates", "lon": -1.4790, "lat": 53.8040, "zone": "cross-gates"},
+    {"id": "st-holbeck-lrt", "name": "Holbeck Moor (new LRT)", "lon": -1.5630, "lat": 53.7880, "zone": "holbeck"},
+    {"id": "st-hunslet-moor", "name": "Hunslet Moor (new LRT)", "lon": -1.5430, "lat": 53.7790, "zone": "hunslet"},
+    {"id": "st-white-rose-lrt", "name": "White Rose Park (new LRT)", "lon": -1.5910, "lat": 53.7630, "zone": "white-rose"},
+    {"id": "st-middleton-lrt", "name": "Middleton Park (new LRT)", "lon": -1.5480, "lat": 53.7520, "zone": "middleton"},
+    {"id": "st-st-james-lrt", "name": "St James's Park (new LRT)", "lon": -1.5210, "lat": 53.8080, "zone": "st-james"}
+  ],
+  "services": [
+    {"id": "bus-corridor", "name": "Hunslet corridor bus", "mode": "bus", "stops": ["st-leeds", "st-holbeck", "st-hunslet", "st-middleton"], "headway_min": 10, "speed_kmh": 16, "fare": 2.2, "in_base": true, "in_scheme": true},
+    {"id": "bus-headingley", "name": "Headingley - Kirkstall bus", "mode": "bus", "stops": ["st-leeds", "st-headingley", "st-kirkstall"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": true, "in_scheme": true},
+    {"id": "rail-triangle", "name": "Leeds rail triangle", "mode": "rail", "stops": ["st-leeds", "st-white-rose", "st-st-james", "st-cross-gates"], "headway_min": 15, "speed_kmh": 35, "fare": 2.4, "in_base": true, "in_scheme": true},
+    {"id": "bus-elland", "name": "Elland Road - Centre bus", "mode": "bus", "stops": ["st-leeds", "st-elland-road"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": true, "in_scheme": true},
+    {"id": "leeds-lrt", "name": "Leeds Mass Transit LRT corridor", "mode": "rail", "stops": ["st-leeds", "st-holbeck-lrt", "st-hunslet-moor", "st-white-rose-lrt", "st-middleton-lrt", "st-st-james-lrt"], "headway_min": 6, "speed_kmh": 30, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 21.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.08, "bus": 0.32, "car": 0.60},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 2000.0,
+      "construction_years": 5,
+      "opex_m_per_year": 32.0,
+      "optimism_bias_pct": 44.0,
+      "demand_growth_pct_per_year": 1.1,
+      "land_use_growth": {"population_pct": 5.0, "employment_pct": 6.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

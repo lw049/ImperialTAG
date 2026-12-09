@@ -1587,51 +1587,6 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     raise ValueError(fmt)
 
 
-def suggest_location(lon: float | None = None, lat: float | None = None, q: str | None = None) -> dict:
-    """Nearest NaPTAN stop (cached dataset, fallback when absent) for a point or text query."""
-    try:
-        stops = load_dataset("naptan")
-    except Exception:
-        stops = fallback_naptan({})
-    points = []
-    for row in stops or []:
-        try:
-            points.append({
-                "code": str(row.get("ATCOCode", "")),
-                "name": str(row.get("CommonName", "")),
-                "lon": float(row["Longitude"]),
-                "lat": float(row["Latitude"]),
-                "stop_type": str(row.get("StopType", "")),
-            })
-        except (KeyError, TypeError, ValueError):
-            continue
-    has_point = lon is not None and lat is not None
-    query = q.strip() if isinstance(q, str) and q.strip() else None
-    candidates = points
-    if query:
-        matches = [p for p in points if query.lower() in p["name"].lower()]
-        if matches:
-            candidates = matches
-        elif not has_point:
-            # shortcut: substring match only, no fuzzy or geocoded place search
-            candidates = []
-    best = None
-    if candidates:
-        if has_point:
-            best = min(candidates, key=lambda p: haversine_km(lon, lat, p["lon"], p["lat"]))
-        else:
-            best = candidates[0]
-    naptan = None
-    if best is not None:
-        naptan = dict(best)
-        naptan["distance_m"] = (round(haversine_km(lon, lat, best["lon"], best["lat"]) * 1000, 1)
-                                if has_point else None)
-    return {
-        "lon": lon if has_point else (best["lon"] if best else None),
-        "lat": lat if has_point else (best["lat"] if best else None),
-        "query": q,
-        "naptan": naptan,
-    }
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
