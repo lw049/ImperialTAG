@@ -25,12 +25,18 @@ Built at Imperial College London.
 
 ```
 .
+├── AGENTS.md                   # notes for coding agents
 ├── DESIGN_SPEC.md              # Imperial design rules extracted from the brand authority
 ├── README.md
 ├── pyproject.toml
+├── docs/                       # CIVE70120 module contract, panel defence, 12-min script
+├── scripts/                    # python-pptx deck builders (build_deck.py, build_monument_cw2.py)
 ├── scenarios/
 │   ├── wlo.json                # West London Orbital benchmark
 │   ├── sl11.json               # Superloop SL11 benchmark
+│   ├── monument_junction.json  # TfL Healthy Streets case, raw and mitigated variants
+│   ├── monument_junction_mitigated.json
+│   ├── data_sources.md         # Monument Junction data audit and source register
 │   └── uk_packs/               # Six calibrated UK regional/policy benchmarks
 │       ├── manchester_bee_fare_cap.json
 │       ├── birmingham_caz_hypothecation.json
@@ -39,18 +45,32 @@ Built at Imperial College London.
 │       ├── edinburgh_rail_reopening.json
 │       └── cardiff_metro_tod.json
 ├── src/imperialtag/
-│   ├── cli.py                  # init / run / data / serve / verify
+│   ├── cli.py                  # init / run / data / serve / verify / research
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
 │   ├── data_pipeline.py        # UK evidence base download + cache + fallback
 │   ├── spatial.py              # walksheds, Hansen accessibility, equity audit, spatial index
 │   ├── generalised_cost.py     # multimodal routing, generalised cost, M2.1 logit
 │   ├── distribution.py         # Furness IPF, doubly constrained gravity
-│   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado
+│   ├── assignment.py           # BPR, Frank-Wolfe UE/SO, Price of Anarchy
+│   ├── nested_logit.py         # two-level nested logit with exact log-sum welfare
+│   ├── lutm.py                 # Manheim land-use/transport interaction
+│   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado, EMDSS
 │   ├── sifting.py              # Stage 1 EAST sifting + TAG A2.2 switching values
+│   ├── wei.py                  # Wider Economic Impacts (TAG A2.1)
+│   ├── strategy.py             # methodology and data strategy advisor (TAG M1.2)
+│   ├── healthy_streets.py      # TfL Healthy Streets junction scoring
+│   ├── tour_abm.py             # tour/activity-based microsimulation
+│   ├── bid_rent.py             # endogenous bid-rent land market
+│   ├── flyvbjerg_audit.py       # forecast-inaccuracy profile + Five Case governance
+│   ├── data_fusion.py          # small-thick + large-thin data fusion
+│   ├── consensus.py            # multi-stakeholder consensus (ROC weights)
+│   ├── inspector.py            # glass-box O-D derivation inspector
 │   ├── reporting.py            # AST, Five Cases, reports, charts, maps, exports
 │   ├── model.py                # orchestration
 │   ├── web.py                  # stdlib HTTP server + JSON API
-│   └── static/                 # offline HTML/CSS/JS workspace, Imperial fonts and wordmark
+│   ├── research_cli.py         # research subcommands: abm / bid-rent / governance / serve
+│   ├── research_web.py         # standalone research web UI
+│   └── static/                 # offline HTML/CSS/JS workspace, research UI, Imperial fonts and wordmark
 └── tests/                      # pytest suite across maths, data, CLI, web, studio API and design
 ```
 
@@ -58,10 +78,11 @@ Built at Imperial College London.
 
 Python 3.10+ with `numpy`, `matplotlib`, `networkx` and `pillow` (declared in
 `pyproject.toml`), plus `pytest` for the test suite. `python-pptx` is only needed for the
-presentation builder (`pip install -e ".[deck]"`).
+presentation builders in `scripts/` (`pip install -e ".[deck]"`); `requests` is only
+needed for live data downloads and the online tests (`pip install -e ".[online]"`).
 
 ```powershell
-python -m pip install -e .
+python -m pip install -e ".[dev]"   # engine + pytest + requests
 ```
 
 ## Quick start
@@ -112,10 +133,29 @@ Switching values are computed for capital cost overrun, demand shortfall, value-
 and dependent-development land-use growth, using `scipy.optimize.brentq` when scipy is
 installed and bisection otherwise (DfT TAG Unit A2.2).
 
-Each run writes 20 artefacts to `outputs/<slug>/`: `state.json`, `appraisal.json`, `result.json`,
-`ast.json/md`, `tee.csv`, `public_accounts.csv`, `amcb.csv`, `sdi.csv`, `sensitivity.csv`,
-`annual.csv`, `monte_carlo_summary.csv`, `tornado.png/svg`, `monte_carlo.png/svg`,
-`map.png/svg`, `report.md` and `report.html`.
+## Research modules
+
+The CIVE70120 research modules run on their own CLI and web UI without touching the
+appraisal CLI:
+
+```powershell
+python -m imperialtag.research_cli abm --json          # six-dimension policy matrix + tour emissions
+python -m imperialtag.research_cli bid-rent --input @market.json
+python -m imperialtag.research_cli governance --mode road --exposure trip_generation=0.9
+python -m imperialtag.research_cli serve --open        # research UI on 127.0.0.1:8601
+```
+
+The same subcommands are reachable through the main CLI as
+`python -m imperialtag research <subcommand>`. JSON arguments accept inline JSON or
+`@file`, every command runs on built-in demo data when no input is given, and `--json`
+gives machine-readable output. The web workspace exposes them under the Advanced tab's
+Research Lab (`GET /api/research/<tool>` for sifting, switching, abm, bid-rent and
+flyvbjerg; `POST /api/research/{abm,bid-rent,governance}`).
+
+Each run writes 20 artefacts to `outputs/<slug>/` (gitignored): `state.json`,
+`appraisal.json`, `result.json`, `ast.json/md`, `tee.csv`, `public_accounts.csv`, `amcb.csv`,
+`sdi.csv`, `sensitivity.csv`, `annual.csv`, `monte_carlo_summary.csv`, `tornado.png/svg`,
+`monte_carlo.png/svg`, `map.png/svg`, `report.md` and `report.html`.
 
 ## Web workspace
 
@@ -124,7 +164,9 @@ hand-written HTML/CSS/JS (Leaflet is vendored locally, no CDN, fully offline), s
 [`DESIGN_SPEC.md`](DESIGN_SPEC.md). It provides a scenario switcher, live sliders for headway,
 fare, value of time, capex and land-use growth, an interactive corridor map with offline basemap,
 layer toggles and a legend, AST/TEE/Public Accounts/AMCB/SDI tables, Tornado and Monte Carlo
-charts, the rendered report and one-click ZIP export.
+charts, the rendered report and one-click ZIP export. The server has no login: it binds
+localhost by default, rejects non-local `Host` headers and cross-origin writes, and only
+`wlo` and `sl11` are protected from deletion.
 
 The **Scenario Creator** (`#studio`) mirrors the WLO/SL11 brief structure: strategic context with
 UK place search and policy archetypes, existing versus proposed service tables synchronised with
@@ -139,6 +181,10 @@ optimism bias, raw JSON sync, save-and-run, option comparison).
 | POST | `/api/scenarios/<slug>/clone` | Clone an option to a new slug |
 | DELETE | `/api/scenarios/<slug>` | Delete a user scenario (benchmarks `wlo` and `sl11` are protected) |
 | GET | `/api/suggest?lon=&lat=&q=` | UK place/station name search, nearest NaPTAN stop and LAD/MSOA/LSOA zone |
+| GET | `/api/derive?scenario=&origin=&destination=` | Glass-box O-D derivation trace for one zone pair |
+| GET | `/api/research/<tool>` | Research Lab tool for a scenario: `sifting`, `switching`, `abm`, `bid-rent`, `flyvbjerg` |
+| POST | `/api/research/{abm,bid-rent,governance}` | Run a research module on a JSON payload |
+| GET | `/research` | Standalone research UI (also served on port 8601 by `research_cli serve`) |
 | GET | `/tiles/{z}/{x}/{y}.png` | Cached offline basemap tile (proxy-cached when online, vector UK tile offline) |
 | POST | `/api/evaluate` | `{"scenario": "wlo", "overrides": {...}}` -> result |
 | GET | `/api/export/<slug>` | ZIP appraisal pack |
@@ -217,11 +263,12 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite covers the Furness marginal error, logit and M2.1 shares, the Rule of a Half identity,
-Green Book discount factors, ASC calibration, walksheds and equity flags, cache determinism and
-tamper detection, GraphML round-trips, end-to-end runs of both benchmarks, the CLI scaffold, the
-full web API including ZIP export, UK place search, tile pixel variance, map projection spans and a
-design audit rejecting framework colours, forbidden fonts and external URLs.
+The suite (over 200 tests) covers the Furness marginal error, logit and M2.1 shares, the Rule
+of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
+cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
+the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map
+projection spans, a design audit rejecting framework colours, forbidden fonts and external URLs,
+the research CLI/web modules and the Healthy Streets junction scoring.
 
 ## Design
 
