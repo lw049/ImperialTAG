@@ -1,0 +1,368 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Monument Junction - Option 1 (TfL)",
+  "slug": "monument-junction",
+  "description": "Monument Junction walking and cycling improvements, City of London. Option 1 is the TfL reference scheme: straight-across pedestrian crossings, wand-separated cycle lanes, advanced stop lines (ASLs), a cycle gate with early release, closure of the Eastcheap left turn, pedestrianisation of Fish Street Hill and a peak bus-delay penalty on King William / Gracechurch Street. Appraised against the do-minimum junction network for CIVE70120 Coursework 2, Group 4.",
+  "study_area": {
+    "centre": [
+      -0.086,
+      51.5106
+    ],
+    "bbox": [
+      -0.098,
+      51.5035,
+      -0.074,
+      51.5165
+    ]
+  },
+  "zones": [
+    {
+      "id": "monument-core",
+      "name": "Monument core",
+      "lon": -0.086,
+      "lat": 51.5106,
+      "population": 20000,
+      "employment": 38000,
+      "car_ownership": 0.18,
+      "imd_decile": 6,
+      "borough": "City of London",
+      "car_surcharge_gbp": 1.5
+    },
+    {
+      "id": "bank-bishopsgate",
+      "name": "Bank / Bishopsgate",
+      "lon": -0.0886,
+      "lat": 51.5134,
+      "population": 32000,
+      "employment": 62000,
+      "car_ownership": 0.15,
+      "imd_decile": 7,
+      "borough": "City of London"
+    },
+    {
+      "id": "london-bridge",
+      "name": "London Bridge",
+      "lon": -0.0863,
+      "lat": 51.5052,
+      "population": 22000,
+      "employment": 45000,
+      "car_ownership": 0.2,
+      "imd_decile": 5,
+      "borough": "City of London"
+    },
+    {
+      "id": "tower-aldgate",
+      "name": "Tower Hill / Aldgate",
+      "lon": -0.077,
+      "lat": 51.5103,
+      "population": 24000,
+      "employment": 40000,
+      "car_ownership": 0.22,
+      "imd_decile": 4,
+      "borough": "City of London"
+    },
+    {
+      "id": "cannon-stpauls",
+      "name": "Cannon Street / St Paul's",
+      "lon": -0.091,
+      "lat": 51.5117,
+      "population": 22000,
+      "employment": 55000,
+      "car_ownership": 0.17,
+      "imd_decile": 6,
+      "borough": "City of London"
+    }
+  ],
+  "stations": [
+    {
+      "id": "st-monument",
+      "name": "Monument",
+      "lon": -0.086,
+      "lat": 51.5106,
+      "zone": "monument-core"
+    },
+    {
+      "id": "st-fish-st-hill",
+      "name": "Fish Street Hill",
+      "lon": -0.087,
+      "lat": 51.5097,
+      "zone": "monument-core",
+      "bypassed": true
+    },
+    {
+      "id": "st-gracechurch",
+      "name": "Gracechurch Street",
+      "lon": -0.0878,
+      "lat": 51.5124,
+      "zone": "bank-bishopsgate"
+    },
+    {
+      "id": "st-bank",
+      "name": "Bank",
+      "lon": -0.0886,
+      "lat": 51.5134,
+      "zone": "bank-bishopsgate"
+    },
+    {
+      "id": "st-london-bridge",
+      "name": "London Bridge",
+      "lon": -0.0863,
+      "lat": 51.5052,
+      "zone": "london-bridge"
+    },
+    {
+      "id": "st-tower-hill",
+      "name": "Tower Hill",
+      "lon": -0.0766,
+      "lat": 51.5099,
+      "zone": "tower-aldgate"
+    },
+    {
+      "id": "st-cannon-st",
+      "name": "Cannon Street",
+      "lon": -0.0904,
+      "lat": 51.5113,
+      "zone": "cannon-stpauls"
+    }
+  ],
+  "services": [
+    {
+      "id": "bus-kw-gc-base",
+      "name": "King William St / Gracechurch St buses (do-minimum)",
+      "mode": "bus",
+      "stops": [
+        "st-london-bridge",
+        "st-monument",
+        "st-gracechurch",
+        "st-bank"
+      ],
+      "headway_min": 5,
+      "speed_kmh": 11.5,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": false
+    },
+    {
+      "id": "bus-fish-hill-base",
+      "name": "Fish Street Hill buses (do-minimum)",
+      "mode": "bus",
+      "stops": [
+        "st-monument",
+        "st-fish-st-hill",
+        "st-london-bridge"
+      ],
+      "headway_min": 8,
+      "speed_kmh": 10.5,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": false
+    },
+    {
+      "id": "bus-eastcheap-base",
+      "name": "Eastcheap / Cannon Street buses (do-minimum)",
+      "mode": "bus",
+      "stops": [
+        "st-monument",
+        "st-cannon-st",
+        "st-tower-hill"
+      ],
+      "headway_min": 6,
+      "speed_kmh": 12.5,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": true,
+      "in_scheme": false
+    },
+    {
+      "id": "tube-circle-district",
+      "name": "Circle & District lines",
+      "mode": "rail",
+      "stops": [
+        "st-tower-hill",
+        "st-monument",
+        "st-cannon-st"
+      ],
+      "headway_min": 6,
+      "speed_kmh": 28,
+      "fare": 2.8,
+      "capacity": 900,
+      "in_base": true,
+      "in_scheme": true,
+      "real_time_info": true
+    },
+    {
+      "id": "tube-northern",
+      "name": "Northern line",
+      "mode": "rail",
+      "stops": [
+        "st-bank",
+        "st-london-bridge"
+      ],
+      "headway_min": 4,
+      "speed_kmh": 30,
+      "fare": 2.8,
+      "capacity": 1000,
+      "in_base": true,
+      "in_scheme": true,
+      "real_time_info": true
+    },
+    {
+      "id": "bus-kw-gc-opt1",
+      "name": "King William St / Gracechurch St buses (Option 1, peak delay)",
+      "mode": "bus",
+      "stops": [
+        "st-london-bridge",
+        "st-monument",
+        "st-gracechurch",
+        "st-bank"
+      ],
+      "headway_min": 5,
+      "speed_kmh": 8.2,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": false,
+      "in_scheme": true,
+      "policy_target": true
+    },
+    {
+      "id": "bus-fish-hill-opt1",
+      "name": "Fish Street Hill buses (Option 1, pedestrianised)",
+      "mode": "bus",
+      "stops": [
+        "st-monument",
+        "st-fish-st-hill",
+        "st-london-bridge"
+      ],
+      "headway_min": 8,
+      "speed_kmh": 11.5,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": false,
+      "in_scheme": true
+    },
+    {
+      "id": "bus-eastcheap-opt1",
+      "name": "Eastcheap / Cannon Street buses (Option 1, left-turn closed)",
+      "mode": "bus",
+      "stops": [
+        "st-monument",
+        "st-cannon-st",
+        "st-tower-hill"
+      ],
+      "headway_min": 6,
+      "speed_kmh": 13,
+      "fare": 1.75,
+      "capacity": 90,
+      "in_base": false,
+      "in_scheme": true
+    }
+  ],
+  "context": {
+    "programme": "CIVE70120 Coursework 2 - Group 4",
+    "client": "Transport for London (TfL)",
+    "option": "Option 1 - TfL reference scheme",
+    "area": "Monument Junction, City of London",
+    "population_basis": "Daytime population (residents plus workers and visitors) is used for zone activity totals.",
+    "team": [
+      "Lucas",
+      "Haoyang",
+      "Jingyi",
+      "Jiani",
+      "Minzhen",
+      "Xuan"
+    ],
+    "collisions": {
+      "total": 18,
+      "cycle": 12,
+      "pedestrian": 6,
+      "serious": 7,
+      "window": "Mar 2023 - Mar 2026",
+      "source": "STATS19"
+    },
+    "fish_street_hill": {
+      "pedestrianised": true,
+      "car_surcharge_gbp": 1.5,
+      "loading_windows": []
+    },
+    "bus_corridor": {
+      "name": "King William St / Gracechurch St",
+      "base_speed_kmh": 11.5,
+      "scheme_speed_kmh": 8.2,
+      "issue": "Peak bus delay from the straight-across crossing stages"
+    },
+    "measures": [
+      "Straight-across pedestrian crossings",
+      "Wand-separated cycle lanes",
+      "Advanced stop lines (ASLs)",
+      "Cycle gate with early release",
+      "Eastcheap left-turn closure",
+      "Fish Street Hill pedestrianisation"
+    ]
+  },
+  "assumptions": {
+    "discount": {
+      "rate_1": 0.035,
+      "rate_2": 0.03,
+      "switch_year": 30,
+      "horizon_years": 60
+    },
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 35.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 7.0,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.1,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "nest_mu": 0.5,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 12.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 2.0,
+      "purpose_shares": {
+        "commute": 0.5,
+        "business": 0.12,
+        "leisure": 0.38
+      },
+      "mode_targets": {
+        "rail": 0.3,
+        "bus": 0.4,
+        "car": 0.3
+      },
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 28.0,
+      "construction_years": 2,
+      "opex_m_per_year": 1.8,
+      "optimism_bias_pct": 35.0,
+      "demand_growth_pct_per_year": 1.5,
+      "land_use_growth": {
+        "population_pct": 6.0,
+        "employment_pct": 4.0
+      },
+      "externality_gbp_per_vkm": {
+        "ghg": 0.045,
+        "air_quality": 0.048,
+        "noise": 0.014,
+        "congestion": 0.3,
+        "accidents": 0.06
+      },
+      "price_base": 2026,
+      "ramp_up": [
+        0.6,
+        0.85,
+        1.0
+      ],
+      "appraisal_start_year": 1
+    }
+  }
+}
