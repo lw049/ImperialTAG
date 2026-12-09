@@ -9,7 +9,9 @@ import numpy as np
 from .config import scenario_services, scenario_zones
 from .data_pipeline import is_cached, load_dataset
 from .distribution import _cost_stack, build_demand
-from .generalised_cost import MODES, PURPOSES, TransportModel
+from .generalised_cost import (MODES, PURPOSES, TransportModel,
+                               healthy_streets_adjusted_values)
+from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
 from .cba import appraise
@@ -108,10 +110,19 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     scheme_services = scenario_services(scenario, "scheme")
     stations = {s["id"]: s for s in scenario["stations"]}
     values = scenario["assumptions"]["values"]
+    hs_block = scenario.get("healthy_streets")
+    healthy = evaluate_healthy_streets(hs_block) if hs_block else None
 
     walk = build_walk_network(scenario, use_osm=use_osm)
     base_model = TransportModel(base_zones, stations, base_services, walk, values).build()
-    scheme_model = TransportModel(scheme_zones, stations, scheme_services, walk, values).build()
+    if healthy:
+        uplift = junction_uplift(healthy)
+        scheme_values = healthy_streets_adjusted_values(
+            values, uplift["walk_weight_factor"], uplift["interchange_penalty_factor"])
+    else:
+        scheme_values = values
+    scheme_model = TransportModel(scheme_zones, stations, scheme_services, walk,
+                                  scheme_values).build()
 
     demand = build_demand(scenario, base_model, scheme_model)
 
@@ -212,6 +223,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
 
     scenario = dict(scenario)
     scenario["_access_change_pct"] = access_change_pct
+    scenario["_healthy_streets"] = healthy
     appraisal = appraise(scenario, demand, base_model, scheme_model, equity_flags)
     appraisal["advanced"] = _advanced_appraisal(scenario, demand, base_model, scheme_model,
                                                 base_zones, scheme_zones, appraisal)
@@ -290,6 +302,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                    "major": sum(1 for f in equity_flags if f["severity"] == "major")},
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
+        "healthy_streets": healthy,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
     }

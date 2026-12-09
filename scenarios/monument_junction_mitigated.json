@@ -375,5 +375,51 @@
       ],
       "appraisal_start_year": 1
     }
+  },
+  "healthy_streets": {
+    "check": "TfL Healthy Streets Check for Designers",
+    "source": "Option 1 scheme PDF plus Group 4 mitigation deltas",
+    "segment": "whole junction",
+    "indicators": {
+      "units": "raw",
+      "existing": [
+        43,
+        12,
+        2,
+        6,
+        5,
+        43,
+        24,
+        4,
+        41,
+        5
+      ],
+      "proposed": [
+        66,
+        18,
+        3,
+        13,
+        8,
+        66,
+        43,
+        8,
+        64,
+        8
+      ]
+    },
+    "mitigation_deltas": {
+      "Pedestrians from all walks of life": 5,
+      "Easy to cross": 1,
+      "People choose to walk, cycle and use public transport": 5,
+      "People feel safe": 2,
+      "People feel relaxed": 5
+    },
+    "published_overall": {
+      "existing": 44,
+      "proposed": 66,
+      "change_pp": 22,
+      "note": "PDF values describe the TfL proposal; Option 2 is an estimate."
+    },
+    "notes": "Same base layout as Option 1. SCOOT/iBus priority, timed Fish St Hill loading, modular kerbs with tactile paving and the ETMO monitoring package add 18 raw points across five Indicators (overall 70.71%). Indicator-level estimate, not a TfL score."
   }
 }

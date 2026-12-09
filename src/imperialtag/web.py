@@ -32,7 +32,8 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 TILE_ROUTE = re.compile(r"^/tiles/(\d{1,2})/(\d+)/(\d+)\.png$")
 _CACHE: dict[str, dict] = {}
 _CACHE_LOCK = threading.Lock()
-_CACHE_MAX = 32
+# Each entry keeps the full run (~4 MB), so a small cap bounds memory.
+_CACHE_MAX = 8
 _STUDIO_LOCK = threading.Lock()
 _RUN_LOCK = threading.Lock()
 _SUMMARY_CACHE: dict[str, dict] = {}
@@ -87,6 +88,8 @@ def _summary_from_result(result: dict) -> dict:
     shares = (result.get("tables", {}) or {}).get("mode_share", {}) or {}
     base, scheme = shares.get("base", {}) or {}, shares.get("scheme", {}) or {}
     equity = (result.get("tables", {}) or {}).get("equity", {}) or {}
+    hs = result.get("healthy_streets") or {}
+    hs_overall = hs.get("overall") or {}
     mode_shift = {mode: round((float(scheme.get(mode, 0)) - float(base.get(mode, 0))) * 100, 2)
                   for mode in sorted(set(base) | set(scheme))}
     return {
@@ -98,6 +101,11 @@ def _summary_from_result(result: dict) -> dict:
         "mode_shift_pp": mode_shift,
         "severance_flags": equity.get("zones_flagged", 0),
         "severance_major": equity.get("major", 0),
+        "healthy_streets": ({"existing_pct": hs_overall.get("existing_pct"),
+                             "proposed_pct": hs_overall.get("proposed_pct"),
+                             "delta_pct": hs_overall.get("delta_pct"),
+                             "red_flag_status": hs.get("red_flag_status")}
+                            if hs else None),
     }
 
 
@@ -447,6 +455,11 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self.server, "verbose", False):
             super().log_message(fmt, *args)
 
+    def _cross_origin(self) -> bool:
+        """True when a browser request comes from another site (CSRF guard)."""
+        origin = self.headers.get("Origin")
+        return bool(origin) and origin != f"http://{self.headers.get('Host', '')}"
+
     # -- routing -----------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         path = urlparse(self.path).path
@@ -534,6 +547,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if self._cross_origin():
+            self.close_connection = True
+            return self._error(403, "Cross-origin request rejected")
         try:
             if path == "/api/evaluate":
                 payload = self._read_json()
@@ -565,6 +581,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
+        if self._cross_origin():
+            self.close_connection = True
+            return self._error(403, "Cross-origin request rejected")
         try:
             if not path.startswith("/api/scenarios/"):
                 return self._error(404, f"Not found: {path}")

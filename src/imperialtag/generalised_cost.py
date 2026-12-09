@@ -63,6 +63,20 @@ def generalised_cost(leg, vot_hr: float, values: dict) -> float:
                    + float(values["interchange_penalty_min"]) * float(leg["interchanges"])))
 
 
+def healthy_streets_adjusted_values(values: dict, walk_factor: float,
+                                    interchange_factor: float) -> dict:
+    """Copy of ``values`` with the Healthy Streets junction uplift applied.
+
+    ``walk_factor`` scales the walking weight and ``interchange_factor`` the
+    interchange penalty (both in minutes); every other assumption is kept.
+    """
+    adjusted = dict(values)
+    adjusted["walk_weight"] = float(values["walk_weight"]) * float(walk_factor)
+    adjusted["interchange_penalty_min"] = (float(values["interchange_penalty_min"])
+                                           * float(interchange_factor))
+    return adjusted
+
+
 # ---------------------------------------------------------------------------
 # Network routing per mode
 # ---------------------------------------------------------------------------
@@ -400,38 +414,6 @@ def incremental_logit(p0: dict[str, float], c0: dict[str, float], c1: dict[str, 
     if total <= 0:
         return dict(p0)
     return {k: v / total for k, v in terms.items()}
-
-
-def calibrate_asc(cost_sets: list[dict[str, float]], targets: dict[str, float],
-                  lam: float, iterations: int = 200, tol: float = 1e-10) -> dict[str, float]:
-    """Calibrate ASCs so modelled aggregate shares match the target mode shares."""
-    modes = sorted({k for cs in cost_sets for k, c in cs.items() if math.isfinite(c)})
-    target = {m: max(float(targets.get(m, 0.0)), 1e-9) for m in modes}
-    tsum = sum(target.values())
-    target = {m: t / tsum for m, t in target.items()}
-    asc = {m: 0.0 for m in modes}
-    for _ in range(iterations):
-        agg = {m: 0.0 for m in modes}
-        for cs in cost_sets:
-            shares = logit_shares(cs, lam, asc)
-            for m, s in shares.items():
-                agg[m] += s
-        n = max(len(cost_sets), 1)
-        agg = {m: v / n for m, v in agg.items()}
-        delta = 0.0
-        for m in modes:
-            if agg[m] <= 1e-12:
-                asc[m] += 5.0
-            else:
-                step = math.log(target[m] / agg[m])
-                asc[m] += step
-                delta = max(delta, abs(step))
-        mean = sum(asc.values()) / len(asc)
-        for m in asc:
-            asc[m] -= mean
-        if delta < tol:
-            break
-    return asc
 
 
 def composite_cost(mode_costs: dict[str, float], lam: float, beta: float | None = None) -> float:

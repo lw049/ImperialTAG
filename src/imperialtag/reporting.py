@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import PROJECT_ROOT
+from .healthy_streets import appraisal_summary
 from .strategy import strategy_package
 
 # Imperial data-visualisation sequence (DESIGN_SPEC.md section 1).
@@ -92,7 +93,7 @@ def build_ast(run: dict) -> dict:
         "including working time.", business)
     add("Economy - Reliability", "Dedicated corridor with published headways improves "
         "journey-time reliability for users on the new links.")
-    add("Economy - Regeneration", f"Supports London Plan growth in Opportunity Areas across "
+    add("Economy - Regeneration", f"Supports local-plan growth across "
         f"{', '.join(boroughs[:4])}{' and others' if len(boroughs) > 4 else ''}, "
         f"with {scenario['assumptions']['appraisal']['land_use_growth']['population_pct']:.1f}% "
         "population growth in the scheme case.", None)
@@ -113,10 +114,39 @@ def build_ast(run: dict) -> dict:
         other_users)
     add("Social - Accidents", "Road casualty change from car vehicle-km.",
         ext.get("accidents"))
-    add("Social - Physical activity", "Active access to stops and increased transit use.",
-        None)
-    add("Social - Journey quality and security", "New rolling stock/buses, lighting and "
-        "staffed station environments improve journey quality and security.", None)
+    hs = run.get("healthy_streets")
+    if hs:
+        hs_summary = appraisal_summary(hs)
+        hs_delta = hs_summary.get("delta_pct") or 0.0
+        hs_direction = ("Beneficial" if hs_delta > 0
+                        else ("Adverse" if hs_delta < 0 else "Neutral"))
+        hs_scale = "Moderate" if abs(hs_delta) >= 10 else "Slight"
+        add("Social - Physical activity",
+            "Active access to stops and increased transit use. Healthy Streets Check "
+            f"{(hs_summary.get('existing_pct') or 0.0):.0f}% -> "
+            f"{(hs_summary.get('proposed_pct') or 0.0):.0f}% "
+            f"({hs_delta:+.1f} pp); 'Easy to cross' "
+            f"{(hs_summary.get('easy_to_cross_delta') or 0.0):+.1f} pp, 'People feel safe' "
+            f"{(hs_summary.get('safety_delta') or 0.0):+.1f} pp.", None, hs_direction, hs_scale)
+        flag_count = len(hs_summary.get("red_flags") or [])
+        add("Social - Streetscape and junction safety",
+            f"Healthy Streets junction audit: red-flag status "
+            f"{hs_summary.get('red_flag_status')}"
+            + (f" ({flag_count} critical metric(s))" if flag_count else "")
+            + f"; walk weight factor {(hs_summary.get('walk_weight_factor') or 0.0):.2f}, "
+            f"interchange penalty "
+            f"{(hs_summary.get('interchange_penalty_factor') or 0.0):.2f}.",
+            None, hs_direction, hs_scale)
+        add("Social - Journey quality and security",
+            f"Streetscape and perceived safety: 'People feel safe' "
+            f"{(hs_summary.get('safety_delta') or 0.0):+.1f} pp and "
+            f"'Things to see and do' improved by the junction design.",
+            None, hs_direction, hs_scale)
+    else:
+        add("Social - Physical activity", "Active access to stops and increased transit use.",
+            None)
+        add("Social - Journey quality and security", "New rolling stock/buses, lighting and "
+            "staffed station environments improve journey quality and security.", None)
     add("Social - Accessibility", f"Frequency-weighted stop access changes by "
         f"{acc['change_pct']:+.1f}%; {equity['zones_flagged']} vulnerable zones flagged by "
         "the severance audit.", None)
@@ -193,7 +223,7 @@ def build_cases(run: dict) -> dict:
         "problem": sc.get("description", f"{sc['name']} addresses constrained transport capacity."),
         "objectives": [
             f"Improve public transport accessibility across {', '.join(boroughs[:5]) or 'the study area'}.",
-            "Support London Plan Opportunity Area housing and employment growth.",
+            "Support adopted local-plan housing and employment growth.",
             "Shift trips from car to public transport and reduce car vehicle-km.",
             "Improve access for deprived and car-free households.",
         ],
@@ -212,8 +242,8 @@ def build_cases(run: dict) -> dict:
     }
     commercial = {
         "procurement": overrides.get("procurement") or (
-            "Delivered by Transport for London as sponsor with a design-and-build contractor, "
-            "under the GLA transport capital programme and DfT funding agreement."),
+            "Delivered by the sponsoring transport authority with a design-and-build contractor, "
+            "under the Department for Transport's transport capital programme and funding agreement."),
         "deliverability": overrides.get("deliverability") or (
             "Construction is assumed over "
             f"{sc['assumptions']['appraisal']['construction_years']} years. The scheme uses "
@@ -232,8 +262,9 @@ def build_cases(run: dict) -> dict:
     }
     management = {
         "governance": overrides.get("governance") or (
-            "Programme board with TfL, the GLA, the Department for Transport and the boroughs; "
-            "quarterly assurance reviews through the transport business case gate process."),
+            "Programme board with the sponsor, the Department for Transport and the "
+            "local authorities; quarterly assurance reviews through the transport "
+            "business case gate process."),
         "risks": [
             f"Capital cost uncertainty: Monte Carlo P95 BCR is {ap['monte_carlo']['p95']:.2f}.",
             f"Demand risk: 5th percentile BCR is {ap['monte_carlo']['p5']:.2f}.",
@@ -304,6 +335,7 @@ def assemble_result(run: dict) -> dict:
         "cv": ap.get("cv"),
         "future_mobility": ap.get("future_mobility"),
         "stakeholders": ap.get("stakeholders"),
+        "healthy_streets": run.get("healthy_streets"),
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
         "map": run["map"],
@@ -451,6 +483,42 @@ def _curriculum_markdown(result: dict) -> list[str]:
     return lines
 
 
+def _healthy_streets_markdown(result: dict) -> list[str]:
+    """TfL Healthy Streets junction audit: 10 Indicators, overall uplift and flags."""
+    hs = result.get("healthy_streets")
+    if not hs:
+        return []
+    s = appraisal_summary(hs)
+    overall = hs.get("overall") or {}
+    lines = ["", "## Healthy Streets & junction audit", "",
+             f"TfL Healthy Streets Check for Designers"
+             f"{' - ' + hs['source_note'] if hs.get('source_note') else ''}. "
+             f"The junction moves from {s.get('existing_pct') or 0.0:.1f}% to "
+             f"{s.get('proposed_pct') or 0.0:.1f}% overall "
+             f"({s.get('delta_pct') or 0.0:+.1f} pp). Red-flag status: "
+             f"**{s.get('red_flag_status')}**; the audit reduces walking weight by "
+             f"a factor of {s.get('walk_weight_factor') or 0.0:.2f} and the interchange "
+             f"penalty by {s.get('interchange_penalty_factor') or 0.0:.2f}.", "",
+             _md_table([[r["name"], f"{r['existing_pct']:.1f}", f"{r['proposed_pct']:.1f}",
+                         f"{r['delta_pct']:+.1f}", r["max"]]
+                        for r in hs.get("indicators") or []],
+                       ["Indicator", "Base %", "Proposed %", "Delta pp", "Max"]),
+             "", f"Overall: **{overall.get('existing_pct', 0.0):.1f}%** base -> "
+                 f"**{overall.get('proposed_pct', 0.0):.1f}%** proposed "
+                 f"({overall.get('delta_pct', 0.0):+.1f} pp uplift)."]
+    flags = s.get("red_flags") or []
+    if flags:
+        lines += ["", "**Red flags**", "",
+                  *[f"- {f.get('message') or f.get('name') or f.get('metric')}"
+                    for f in flags]]
+    published = hs.get("published_overall") or {}
+    if published:
+        lines += ["", f"Published overall: {published.get('existing')}% -> "
+                      f"{published.get('proposed')}% "
+                      f"({published.get('change_pp'):+} pp)."]
+    return lines
+
+
 def render_report_markdown(result: dict, run: dict) -> str:
     meta, k, ap = result["meta"], result["kpis"], run["appraisal"]
     sc = run["scenario"]
@@ -547,6 +615,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
                   _md_table([[f["zone"], f["name"], f["severity"], f"{f['change_pct']:+.1f}%",
                               f["reason"]] for f in flags],
                             ["Zone", "Name", "Severity", "Access change", "Reason"])]
+    lines += _healthy_streets_markdown(result)
     lines += _curriculum_markdown(result)
     lines += [
         "",
@@ -565,7 +634,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "## Method",
         "",
         "Demand is generated with a doubly constrained gravity model and a "
-        "three-mode logit (rail, bus, car) calibrated to London mode targets. "
+        "three-mode logit (rail, bus, car) calibrated to the scenario's mode targets. "
         "Scheme impacts use the WebTAG M2.1 incremental logit. User benefits use "
         "the Rule of a Half on the change in generalised cost. Values of time are "
         "Business £35/h, Commute £7/h and Leisure £7/h. Benefits and costs are "
@@ -575,11 +644,11 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "",
         "## Data and limitations",
         "",
-        "The appraisal is strategic and uses cached Greater London evidence "
-        "(borough, MSOA and LSOA boundaries; Census-calibrated population and "
+        "The appraisal is strategic and uses the cached UK evidence base "
+        "(local authority, MSOA and LSOA boundaries; Census-calibrated population and "
         "employment; IMD; NaPTAN stops; OSM-derived network graphs where "
         "available). Where a live source was unavailable the cache manifest "
-        "records a deterministic London-calibrated fallback. Land-use growth "
+        "records a deterministic calibrated fallback. Land-use growth "
         "externalities are attributed separately from the scheme's mode-shift "
         "effect. Results should be used for comparative policy appraisal, not "
         "for scheme business-case sign-off.",
@@ -931,6 +1000,7 @@ def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
         "demand": run["demand"].summary(),
         "accessibility": run["accessibility"], "equity": run["equity"],
         "appraisal": ap,
+        "healthy_streets": run.get("healthy_streets"),
     }), indent=2), encoding="utf-8")
     (out / "appraisal.json").write_text(json.dumps(jsonable(ap), indent=2), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

@@ -364,5 +364,43 @@
       ],
       "appraisal_start_year": 1
     }
+  },
+  "healthy_streets": {
+    "check": "TfL Healthy Streets Check for Designers",
+    "source": "Monument-Junction-Healthy-streets-check.pdf (TfL, 2026-10-09)",
+    "segment": "whole junction",
+    "indicators": {
+      "units": "raw",
+      "existing": [
+        43,
+        12,
+        2,
+        6,
+        5,
+        43,
+        24,
+        4,
+        41,
+        5
+      ],
+      "proposed": [
+        61,
+        17,
+        3,
+        13,
+        8,
+        61,
+        41,
+        8,
+        59,
+        8
+      ]
+    },
+    "published_overall": {
+      "existing": 44,
+      "proposed": 66,
+      "change_pp": 22
+    },
+    "notes": "Indicator raw scores decoded from the scheme PDF radar chart (maxima 93/27/6/15/15/93/57/12/90/12). The decoded overall 44.05 -> 66.43 matches the published 44 -> 66."
   }
 }

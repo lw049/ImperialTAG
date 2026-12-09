@@ -157,3 +157,12 @@ def test_scenarios_are_listed_in_the_web_workspace():
     assert "monument-junction" in listed
     assert "monument-junction-mitigated" in listed
     assert listed["monument-junction"]["name"].startswith("Monument Junction")
+
+
+def test_slug_resolves_to_the_underscored_scenario_file(project_root):
+    """The web API addresses scenarios by slug, not by file name."""
+    from imperialtag.config import resolve_scenario_path
+    assert resolve_scenario_path("monument-junction", root=project_root).name == (
+        "monument_junction.json")
+    assert resolve_scenario_path("monument-junction-mitigated", root=project_root).name == (
+        "monument_junction_mitigated.json")
