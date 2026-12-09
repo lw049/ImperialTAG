@@ -2513,6 +2513,7 @@
       ${fusionCard(advanced.fusion || {})}
       ${consensusCard(advanced.consensus || {})}
       ${inspectorCard(advanced.inspector || {})}
+      ${researchLabCard()}
     </div>`;
   }
 
@@ -2700,6 +2701,47 @@
       state.derive.loading = false;
       renderAdvanced();
     }
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Research lab: standalone CIVE70120 modules behind /api/research/<tool>
+   * ---------------------------------------------------------------------- */
+  const RESEARCH_TOOLS = [
+    ['sifting', 'EAST sift'],
+    ['switching', 'Switching values'],
+    ['abm', 'Tour ABM'],
+    ['bid-rent', 'Bid-rent market'],
+    ['flyvbjerg', 'Flyvbjerg audit'],
+  ];
+
+  function researchLabCard() {
+    const outputs = state.research || {};
+    const buttons = RESEARCH_TOOLS.map(([tool, label]) => `<button class="btn btn-secondary btn-small" type="button" data-research="${tool}"${outputs[tool]?.loading ? ' disabled' : ''}>${esc(label)}</button>`).join('');
+    const panels = RESEARCH_TOOLS.map(([tool, label]) => {
+      const entry = outputs[tool];
+      if (!entry) return '';
+      const body = entry.loading
+        ? '<p class="muted">Running…</p>'
+        : entry.error ? `<p class="form-error">${esc(entry.error)}</p>`
+          : `<pre class="studio-json research-json" tabindex="0">${esc(JSON.stringify(entry.data, null, 2))}</pre>`;
+      return `<details class="research-panel"${entry.loading || entry.error ? ' open' : ''}><summary>${esc(label)}</summary>${body}</details>`;
+    }).join('');
+    return advCard('Research lab', 'EAST sifting, TAG A2.2 switching values, tour ABM, bid-rent land market and the Flyvbjerg governance audit, computed on demand for the selected scenario.', `
+      <div class="research-actions">${buttons}</div>
+      <div class="research-output" aria-live="polite">${panels || '<p class="muted">Pick a module to run it against this scenario.</p>'}</div>`, 'CIVE70120 research');
+  }
+
+  async function runResearch(tool) {
+    state.research = state.research || {};
+    state.research[tool] = { loading: true, error: null, data: null };
+    renderAdvanced();
+    try {
+      const data = await getJSON(`/api/research/${tool}?scenario=${encodeURIComponent(state.slug)}`);
+      state.research[tool] = { loading: false, error: null, data };
+    } catch (error) {
+      state.research[tool] = { loading: false, error: error?.message || 'Could not run the module.', data: null };
+    }
+    renderAdvanced();
   }
 
   /* ---------------------------------------------------------------------- *
@@ -3937,6 +3979,11 @@
       const serviceRowElement = target.closest('[data-service-row]');
       if (serviceRowElement && !target.closest('select, input, button, a, textarea')) {
         toggleServiceHighlight(serviceRowElement.getAttribute('data-service-row'));
+        return;
+      }
+      const research = target.closest('[data-research]');
+      if (research) {
+        runResearch(research.dataset.research);
       }
     });
   }

@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
-from . import data_pipeline
+from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import fallback_tile_png, load_dataset, tile_path
@@ -321,6 +321,95 @@ def public_result(result: dict) -> dict:
     return {k: v for k, v in result.items() if not k.startswith("_")}
 
 
+RESEARCH_TOOLS = ("sifting", "switching", "abm", "bid-rent", "flyvbjerg")
+
+
+def _bid_rent_market(scenario: dict) -> dict:
+    """Clear the bid-rent land market on the scenario's own zones."""
+    zones_raw = scenario["zones"]
+    weights = [float(z.get("population", 0)) + float(z.get("employment", 0))
+               for z in zones_raw]
+    top = max(weights) or 1.0
+    zones = [bid_rent.Zone(id=z["id"], accessibility=10.0 * w / top,
+                           supply=max(1.0, float(z.get("population", 0)) / 1000.0),
+                           cost=0.0, base_rent=0.0)
+             for z, w in zip(zones_raw, weights)]
+    total_supply = sum(z.supply for z in zones)
+    bidders = [bid_rent.Bidder("households", wtp_base=12.0, wtp_access=4.0,
+                              demand=0.6 * total_supply),
+               bid_rent.Bidder("firms", wtp_base=9.0, wtp_access=5.0,
+                               demand=0.5 * total_supply)]
+    market = bid_rent.clear_market(zones, bidders)
+    return {
+        "caption": "Endogenous bid-rent land market on the scenario zones",
+        "market": market.summary(),
+        "zones": [{"id": z.id, "accessibility": round(z.accessibility, 3),
+                   "supply": round(z.supply, 3)} for z in zones],
+        "bidders": [{"id": b.id, "demand": round(b.demand, 3)} for b in bidders],
+        "allocation": market.allocation,
+    }
+
+
+def research_tool(tool: str, slug: str) -> dict:
+    """Run a standalone CIVE70120 research module for the Research Lab panel."""
+    if tool not in RESEARCH_TOOLS:
+        raise ApiError(404, f"Unknown research tool: {tool}")
+    _scenario_file(slug)
+    scenario = load_scenario(slug)
+
+    if tool == "sifting":
+        return sifting.east_sift([scenario])
+    if tool == "switching":
+        return sifting.compute_switching_values(scenario)
+    if tool == "abm":
+        legs = [tour_abm.TourLeg("work", 540.0, 1020.0, 8.0),
+                tour_abm.TourLeg("shopping", 1040.0, 1060.0, 3.0),
+                tour_abm.TourLeg("home", 1080.0, 1110.0, 5.0)]
+        tour = tour_abm.compare_tour_vs_trips(legs)
+        prisms = [tour_abm.SpaceTimePrism(0.0, 5.0, 0.0, 60.0, 1.0),
+                  tour_abm.SpaceTimePrism(0.0, 5.0, 0.0, 60.0, 1.0)]
+        coupling = tour_abm.couple_agents(prisms, meeting_x=5.0, min_duration=40.0)
+        virtual = tour_abm.substitute_virtual_activity(prisms, meeting_x=5.0,
+                                                       duration_min=55.0)
+        return {
+            "caption": "Tour ABM: capability matrix, tour emissions and VKM accounting",
+            "matrix": tour_abm.evaluate_policy(
+                {dim: ["*"] for dim in tour_abm.SIX_DIMENSIONS}).summary(),
+            "tour": {
+                "chained": tour["chained"].summary(),
+                "independent": tour["independent"].summary(),
+                "saved_g": {k: round(v, 3) for k, v in tour["saved_g"].items()},
+                "saved_pct": {k: round(v, 2) for k, v in tour["saved_pct"].items()},
+            },
+            "coupling": {"feasible": coupling.feasible,
+                         "available_min": round(coupling.available_min, 2),
+                         "window": coupling.window},
+            "virtual_substitution": {
+                "physical_feasible": virtual.physical.feasible,
+                "virtual_feasible": virtual.virtual_feasible,
+                "enabled_by_ict": virtual.enabled_by_ict,
+                "extra_available_min": round(virtual.extra_available_min, 2),
+            },
+            "rideshare": tour_abm.rideshare_tour(10.0, [8.0, 6.0], [0.0, 2.0]).summary(),
+            "av_escort": tour_abm.av_escort_tour(0.0, [4.0, 10.0],
+                                                return_to_depot=True).summary(),
+        }
+    if tool == "bid-rent":
+        return _bid_rent_market(scenario)
+    # flyvbjerg: forecast-inaccuracy profile plus the Five Case governance audit.
+    modes = {str(s.get("mode", "")) for s in scenario.get("services", [])}
+    mode = "rail" if "rail" in modes else "road"
+    available = ["ast", "tee", "pa", "amcb", "ghg", "noise", "aq", "sdi"]
+    return {
+        "caption": "Flyvbjerg forecast-inaccuracy profile and DfT TBC governance audit",
+        "transport_mode": mode,
+        "profile": flyvbjerg_audit.profile_forecast(mode).summary(),
+        "governance": flyvbjerg_audit.governance_matrix(),
+        "available": available,
+        "gaps": flyvbjerg_audit.governance_gaps(available),
+    }
+
+
 def _tile_in_uk(z: int, x: int, y: int) -> bool:
     """True when tile z/x/y overlaps the UK extent (cheap check before any download)."""
     lon0, lat0, lon1, lat1 = data_pipeline.tile_lonlat(z, x, y)
@@ -409,6 +498,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._error(400, str(exc))
                 return self._json(200, trace)
+            if path.startswith("/api/research/"):
+                tool = path[len("/api/research/"):].strip("/")
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                if not slug:
+                    return self._error(400, "Query parameter 'scenario' is required")
+                return self._json(200, research_tool(tool, slug))
             if path.startswith("/api/export/"):
                 slug = unquote(path[len("/api/export/"):])
                 return self._export(slug)

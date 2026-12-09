@@ -2867,3 +2867,26 @@ details.chart-data .table-wrap + .table-wrap {
 .note-list li::marker {
   color: var(--blue);
 }
+
+.research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.research-panel {
+  margin-top: 10px;
+}
+
+.research-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.research-json {
+  max-height: 24rem;
+  overflow: auto;
+  margin-top: 8px;
+}
