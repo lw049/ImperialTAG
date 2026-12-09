@@ -38,6 +38,7 @@
     vot_factor: { input: 'sl-vot', output: 'out-vot', format: (v) => `${fmtNum(v, 2)}×` },
     capex_m: { input: 'sl-capex', output: 'out-capex', format: (v) => `£${fmtNum(v, 0)}m` },
     land_use_growth_pct: { input: 'sl-land', output: 'out-land', format: (v) => `${v > 0 ? '+' : ''}${fmtNum(v, 0)}%` },
+    nest_mu: { input: 'sl-mu', output: 'out-mu', format: (v) => fmtNum(v, 2) },
   };
 
   /* ---------------------------------------------------------------------- *
@@ -59,13 +60,16 @@
     tab: 'overview',
     view: 'appraisal',
     map: {
+      x: 0, y: 0, k: 1,
       colourZones: true,
       selected: null,
       basemap: 'osm',
+      projection: null,
       layers: { zones: true, corridors: true, stations: true },
       view: null,
       highlight: null,
     },
+    derive: { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null },
     studio: defaultStudio(),
   };
 
@@ -131,6 +135,31 @@
     if (number === null) return '–';
     const formatted = digits === 1 ? moneyFormat.format(Math.abs(number)) : numberFormat(digits).format(Math.abs(number));
     return `${number < 0 ? '-' : ''}£${formatted}m`;
+  }
+
+  function fmtGbp(value, digits = 2) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    return `${number < 0 ? '-' : ''}£${numberFormat(digits).format(Math.abs(number))}`;
+  }
+
+  function fmtMoneyAuto(value) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    return Math.abs(number) < 0.1 ? fmtGbp(number * 1e6, 0) : fmtMoney(number);
+  }
+
+  function fmtPctAuto(value) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    return number !== 0 && Math.abs(number) < 0.01 ? `${number.toExponential(2)}%` : fmtPct(number, 3);
+  }
+
+  function fmtNumAuto(value, digits = 3) {
+    const number = toNum(value);
+    if (number === null) return '–';
+    if (number !== 0 && (Math.abs(number) < 1e-3 || Math.abs(number) >= 1e6)) return number.toExponential(2);
+    return fmtNum(number, digits);
   }
 
   function moneyClass(value) {
@@ -236,6 +265,7 @@
         access_threshold_min: toNum(curriculum.access_threshold_min) ?? 30,
         mcda_mode: curriculum.mcda_mode || 'basic',
       },
+      nest_mu: toNum(scenario?.assumptions?.values?.nest_mu) ?? 0.5,
     };
   }
 
@@ -289,7 +319,8 @@
     state.loading = true;
     state.error = null;
     state.evalError = null;
-    state.map = { ...state.map, selected: null, highlight: null, view: null };
+    state.map = { ...state.map, x: 0, y: 0, k: 1, selected: null, highlight: null, view: null };
+    state.derive = { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null };
     renderAll();
     try {
       const data = await getJSON(`/api/scenario/${encodeURIComponent(slug)}`);
@@ -328,6 +359,7 @@
       if (seq !== state.evalSeq) return;
       if (data && data.result) {
         state.result = data.result;
+        state.derive.trace = null;
         renderAll();
       }
     } catch (error) {
@@ -390,6 +422,14 @@
         syncCurriculumControls();
         scheduleEvaluate();
       });
+    });
+
+    document.addEventListener('change', (event) => {
+      const target = event.target instanceof Element
+        ? event.target.closest('[data-derive-field]') : null;
+      if (!target) return;
+      state.derive[target.dataset.deriveField] = target.value;
+      loadDerivation();
     });
 
     const reset = $('#reset-overrides');
@@ -751,6 +791,7 @@
     renderDistribution();
     renderStrategy();
     renderSensitivity();
+    renderAdvanced();
     renderReport();
     renderStudio();
     renderEvalStatus();
@@ -2419,6 +2460,246 @@
           : stateBlock('empty', 'No Monte Carlo results', 'The server did not return a Monte Carlo distribution.')}
       </section>
     </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Advanced appraisal & audit (USL modules)
+   * ---------------------------------------------------------------------- */
+  const CRITERION_SHORT = {
+    'Value for money (BCR)': 'BCR',
+    'Distributional equity': 'Equity',
+    'Accessibility & ridership': 'Access',
+    'Deliverability & cost': 'Delivery',
+    'Carbon & environment': 'Carbon',
+    'Growth & wider impacts': 'Growth',
+  };
+
+  function advCard(title, sub, body, eyebrow = 'USL / TAG A2.1') {
+    return `<section class="card adv-card">
+      <div class="card-head"><div>
+        <p class="eyebrow">${esc(eyebrow)}</p>
+        <h2>${esc(title)}</h2>
+        ${sub ? `<p class="card-sub">${esc(sub)}</p>` : ''}
+      </div></div>
+      ${body}
+    </section>`;
+  }
+
+  function kGauge(value, threshold = 5) {
+    const k = toNum(value) ?? 0;
+    const target = Math.max(toNum(threshold) ?? 5, 1);
+    const percent = Math.max(2, Math.min(100, (k / target) * 100));
+    const tone = k >= target ? 'is-ok' : k >= Math.ceil(target / 2) ? 'is-warn' : 'is-bad';
+    return `<span class="k-gauge ${tone}" role="img" aria-label="k-anonymity ${k} against a threshold of ${target}">
+      <span style="width:${percent}%"></span><b>k=${k}</b></span>`;
+  }
+
+  function renderAdvanced() {
+    const element = $('#panel-advanced');
+    if (!element || gatePanel(element, 'advanced')) return;
+    const advanced = state.result?.advanced;
+    if (!advanced || !Object.keys(advanced).length) {
+      element.innerHTML = `<div class="card">${stateBlock('empty', 'No advanced appraisal', 'The server did not return the USL advanced appraisal block.')}</div>`;
+      return;
+    }
+    element.innerHTML = `<div class="stack">
+      <div class="adv-heading">
+        <p class="eyebrow">Urban Systems Lab · DfT TAG Unit A2.1</p>
+        <h2>Advanced Appraisal &amp; Audit</h2>
+        <p class="muted">Nested logit, wider economic impacts, thick+thin data fusion, multi-stakeholder consensus and a glass-box derivation viewer.</p>
+      </div>
+      ${nestedLogitCard(advanced.nested_logit || {})}
+      ${weiCard(advanced.wei || {})}
+      ${fusionCard(advanced.fusion || {})}
+      ${consensusCard(advanced.consensus || {})}
+      ${inspectorCard(advanced.inspector || {})}
+    </div>`;
+  }
+
+  function nestedLogitCard(nl) {
+    const mnl = nl.mnl || {};
+    const nested = nl.nested || {};
+    const modes = Object.keys(mnl.shares_scheme || nested.shares_scheme || {});
+    const rows = [
+      ['MNL (μ = 1)', ...modes.map((mode) => fmtPct((mnl.shares_scheme?.[mode] || 0) * 100, 1))],
+      [`Nested logit (μ = ${fmtNum(nl.mu, 2)})`, ...modes.map((mode) => fmtPct((nested.shares_scheme?.[mode] || 0) * 100, 1))],
+      ['Difference (NL − MNL)', ...modes.map((mode) => `${fmtNum((nl.share_difference_scheme?.[mode] || 0) * 100, 2)} pp`)],
+    ];
+    const red = nl.red_bus_blue_bus || {};
+    const redRows = [
+      ['MNL car share', fmtPct((red.mnl?.base?.car || 0) * 100, 1), fmtPct((red.mnl?.scheme?.car || 0) * 100, 1)],
+      ['Nested car share', fmtPct((red.nested?.base?.car || 0) * 100, 1), fmtPct((red.nested?.scheme?.car || 0) * 100, 1)],
+      ['MNL bus share', fmtPct(((red.mnl?.base?.red_bus || 0) + (red.mnl?.base?.blue_bus || 0)) * 100, 1), fmtPct(((red.mnl?.scheme?.red_bus || 0) + (red.mnl?.scheme?.blue_bus || 0)) * 100, 1)],
+      ['Nested bus share', fmtPct(((red.nested?.base?.red_bus || 0) + (red.nested?.base?.blue_bus || 0)) * 100, 1), fmtPct(((red.nested?.scheme?.red_bus || 0) + (red.nested?.scheme?.blue_bus || 0)) * 100, 1)],
+    ];
+    const chips = `<div class="adv-chips">
+      ${metricChip('Nests', Object.entries(nl.nests || {}).map(([nest, modesInNest]) => `${nest}: ${modesInNest.join('/')}`).join(' · '))}
+      ${metricChip('MNL CV', fmtGbp(mnl.cv_gbp_weighted, 4))}
+      ${metricChip('NL CV', fmtGbp(nested.cv_gbp_weighted, 4))}
+      ${metricChip('CV difference', fmtSignedPct(nl.cv_difference_pct))}
+    </div>`;
+    return advCard('2-Level nested logit', 'IIA is relaxed within nests; μ = 1 reproduces MNL exactly.', `${chips}
+      ${arrayTable('Scheme mode shares, MNL against nested logit.', ['Model', ...modes.map(titleCase)], rows)}
+      <div class="section-head"><h3 class="section-title">Red-bus / blue-bus IIA bias</h3></div>
+      ${arrayTable('Classic bus-correlation example.', ['Model', 'Before', 'After'], redRows)}
+      <p class="adv-note">The nested model diverts ${fmtNum(red.iia_bias_pct, 1)}% more demand from the red bus than MNL, which treats every bus line as independent.</p>`);
+  }
+
+  function weiCard(wei) {
+    const agg = wei.agglomeration || {};
+    const levels = wei.levels || {};
+    const chips = `<div class="adv-chips">
+      ${metricChip('Core BCR', fmtNum(wei.core_bcr, 2))}
+      ${metricChip('WEI-adjusted BCR', fmtNum(wei.adjusted_bcr, 2))}
+      ${metricChip('WEI uplift', fmtMoneyAuto(wei.wei_uplift_m))}
+      ${metricChip('Mean density change', fmtPctAuto(agg.mean_change_pct))}
+    </div>`;
+    const rows = [
+      ['Agglomeration', fmtMoneyAuto(agg.pv_m), fmtMoneyAuto(agg.delta_gva_m_per_year)],
+      ['Imperfect competition', fmtMoneyAuto(wei.imperfect_competition?.pv_m), fmtPct((wei.imperfect_competition?.uplift_rate || 0) * 100, 0)],
+      ['Labour supply (tax wedge)', fmtMoneyAuto(wei.labour_supply?.pv_m), fmtMoneyAuto(wei.labour_supply?.annual_tax_m)],
+      ['Total WEIs', fmtMoneyAuto(levels.level_3_wei?.total_m), ''],
+    ];
+    return advCard('Wider Economic Impacts', 'DfT TAG Unit A2.1 Level-3 uplifts reported alongside the Level-1 core appraisal.', `${chips}
+      ${arrayTable('WEI monetisation, GBP m PV (annual where noted).', ['Channel', 'Present value', 'Annual'], rows)}
+      <p class="adv-note">Effective employment density ${fmtNumAuto(agg.ed_base_mean)} → ${fmtNumAuto(agg.ed_scheme_mean)} with ε<sub>agg</sub> = ${fmtNum(agg.elasticity, 2)} and γ = ${fmtNum(agg.gamma, 2)}. Adjusted NPV ${fmtMoneyAuto(wei.adjusted_npv_m)} against core NPV ${fmtMoneyAuto(wei.core_npv_m)}.</p>`);
+  }
+
+  function fusionCard(fusion) {
+    const chips = `<div class="adv-chips">
+      ${metricChip('Thin total', fmtNum(fusion.thin_total, 0))}
+      ${metricChip('Fused total', fmtNum(fusion.fused_total, 0))}
+      ${metricChip('Totals preserved', fusion.totals_preserved ? 'yes' : 'no')}
+      ${metricChip('IPF error', fmtNum(fusion.max_error, 10))}
+    </div>`;
+    const attributeRows = Object.entries(fusion.attribute_means || {})
+      .map(([attribute, value]) => [humanise(attribute), fmtNum(value, 4)]);
+    const privacy = Array.isArray(fusion.privacy) ? fusion.privacy : [];
+    const gauges = privacy.map((row) => `<div class="k-row">
+      <span>${esc(row.spatial)} · ${esc(row.temporal)}</span>${kGauge(row.min_k, row.threshold)}
+    </div>`).join('');
+    const privacyRows = privacy.map((row) => [
+      `${row.spatial} · ${row.temporal}`, String(row.cells), `k=${row.min_k}`,
+      fmtPct((row.share_cells_below || 0) * 100, 0), fmtNum(row.reid_risk_max, 2),
+      fmtPct((row.utility_retained || 0) * 100, 0),
+    ]);
+    return advCard('Thick + thin fusion & privacy', 'Small-but-thick survey semantics balanced to the large-but-thin OD margins, with a k-anonymity trade-off simulator.', `${chips}
+      <div class="adv-split">
+        <div>
+          <div class="section-head"><h3 class="section-title">Enriched attribute means</h3></div>
+          ${arrayTable('Posterior attribute means across the fused matrix.', ['Attribute', 'Mean'], attributeRows)}
+        </div>
+        <div>
+          <div class="section-head"><h3 class="section-title">k-anonymity gauge (threshold 5)</h3></div>
+          <div class="k-gauges">${gauges || '<p class="muted">No privacy levels returned.</p>'}</div>
+        </div>
+      </div>
+      ${privacyRows.length ? arrayTable('Disclosure control across spatial and temporal aggregation levels.', ['Spatial · temporal', 'Cells', 'Min k', 'Cells below', 'Max re-id risk', 'Utility retained'], privacyRows) : ''}`);
+  }
+
+  function consensusCard(consensus) {
+    const stakeholders = Array.isArray(consensus.stakeholders) ? consensus.stakeholders : [];
+    const criteria = Array.isArray(consensus.criteria) ? consensus.criteria : [];
+    if (!stakeholders.length) {
+      return advCard('Multi-stakeholder ROD consensus', 'Rank-order centroid weights by persona.', stateBlock('empty', 'No consensus data', 'The server did not return a stakeholder matrix.'));
+    }
+    const head = `<tr><th scope="col">Stakeholder</th>${criteria.map((criterion) => `<th scope="col" title="${escAttr(criterion)}">${esc(CRITERION_SHORT[criterion] || truncate(criterion, 10))}</th>`).join('')}</tr>`;
+    const body = stakeholders.map((stakeholder) => `<tr>
+      <th scope="row"><span class="consensus-name">${esc(stakeholder.initials)}</span>${esc(stakeholder.name)}</th>
+      ${criteria.map((criterion) => {
+        const rank = stakeholder.ranks?.[criterion];
+        const weight = stakeholder.weights?.[criterion];
+        const tone = rank === 1 ? 'is-top' : rank === criteria.length ? 'is-low' : '';
+        return `<td class="consensus-cell ${tone}"><b>#${rank ?? '–'}</b><span>${weight === undefined ? '–' : weight.toFixed(3)}</span></td>`;
+      }).join('')}
+    </tr>`).join('');
+    const compromise = (consensus.compromise_ranking || []).map((criterion, index) => `<li>
+      <span class="compromise-rank">${index + 1}</span>
+      <span>${esc(criterion)}</span>
+      <b>${fmtNum((consensus.group_weights || {})[criterion], 3)}</b>
+    </li>`).join('');
+    const divergence = (consensus.divergence || []).filter((item) => item.contested).slice(0, 4)
+      .map((item) => `<li><strong>${esc(item.criterion)}</strong> spans ranks ${item.min_rank}–${item.max_rank}:
+        ${Object.entries(item.ranks || {}).map(([name, rank]) => `${esc(name.split(' ')[0])} #${rank}`).join(' · ')}</li>`).join('');
+    return advCard('Multi-stakeholder ROD consensus', 'Rank-order centroid weights across four appraisal personas and the group compromise.', `
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Stakeholder criteria ranks and ROD weights">
+        <table class="data-table consensus-table"><caption>Cell shows the stakeholder rank (#) and the ROD weight.</caption>
+          <thead>${head}</thead><tbody>${body}</tbody>
+        </table>
+      </div>
+      <div class="adv-split">
+        <div>
+          <div class="section-head"><h3 class="section-title">Group compromise ranking</h3></div>
+          <ol class="compromise-list">${compromise}</ol>
+        </div>
+        <div>
+          <div class="section-head"><h3 class="section-title">Where rankings diverge</h3></div>
+          <ul class="divergence-list">${divergence || '<li class="muted">No contested criterion.</li>'}</ul>
+        </div>
+      </div>
+      <p class="adv-note">ROD weights sum to ${fmtNum(consensus.weights_sum, 6)}; ${(consensus.pairwise_kendall || []).length} pairwise Kendall-τ comparisons recorded.</p>`);
+  }
+
+  function inspectorCard(data) {
+    const zones = Array.isArray(state.result?.map?.zones) ? state.result.map.zones : [];
+    const pair = data.default_pair || {};
+    const origin = state.derive.origin || pair.origin || zones[0]?.id || '';
+    const destination = state.derive.destination || pair.destination || zones[1]?.id || '';
+    const purpose = state.derive.purpose || 'commute';
+    const trace = state.derive.trace || data.trace;
+    const reconciliation = data.reconciliation || {};
+    const zoneOption = (zone, selected) => `<option value="${escAttr(zone.id)}"${zone.id === selected ? ' selected' : ''}>${esc(zone.name)} (${esc(zone.id)})</option>`;
+    const originSelect = `<label class="derive-field"><span>Origin</span><select data-derive-field="origin">${zones.map((zone) => zoneOption(zone, origin)).join('')}</select></label>`;
+    const destinationSelect = `<label class="derive-field"><span>Destination</span><select data-derive-field="destination">${zones.map((zone) => zoneOption(zone, destination)).join('')}</select></label>`;
+    const purposeSelect = `<label class="derive-field"><span>Purpose</span><select data-derive-field="purpose">
+      ${['commute', 'business', 'leisure'].map((item) => `<option value="${item}"${item === purpose ? ' selected' : ''}>${titleCase(item)}</option>`).join('')}
+    </select></label>`;
+    const badge = reconciliation.reconciles
+      ? `<span class="audit-badge is-ok">Trace reconciles · ${fmtMoney(reconciliation.trace_total_m, 3)} vs CBA ${fmtMoney(reconciliation.cba_user_benefits_m, 3)}</span>`
+      : `<span class="audit-badge is-bad">Trace mismatch · ${fmtMoney(reconciliation.difference_m, 3)}</span>`;
+    const steps = (trace?.steps || []).map((step) => `<li class="trace-step">
+      <div class="trace-head"><span class="trace-n">${step.n}</span><h3>${esc(step.title)}</h3><span class="trace-unit">${esc(step.units || '')}</span></div>
+      <code class="trace-formula">${esc(step.formula)}</code>
+      <p class="trace-result">${esc(step.result)}</p>
+      ${step.inputs && Object.keys(step.inputs).length ? `<details class="trace-inputs"><summary>Inputs</summary><pre>${esc(JSON.stringify(step.inputs, null, 2))}</pre></details>` : ''}
+    </li>`).join('');
+    const summary = trace?.summary || {};
+    return advCard('Glass-box O-D derivation', 'Every algebraic step for one origin-destination pair, reconciled against the CBA.', `
+      <div class="derive-controls">${originSelect}${destinationSelect}${purposeSelect}
+        ${state.derive.loading ? '<span class="derive-status">Calculating…</span>' : ''}
+        ${state.derive.error ? `<span class="derive-status is-error">${esc(state.derive.error)}</span>` : ''}
+      </div>
+      <div class="adv-chips">
+        ${metricChip('RoH', fmtGbp(summary.roh_gbp_per_day, 2))}
+        ${metricChip('MNL CV / trip', fmtGbp(summary.mnl_cv_gbp_per_trip, 4))}
+        ${metricChip('NL CV / trip', fmtGbp(summary.nested_cv_gbp_per_trip, 4))}
+        ${metricChip('O-D PV', fmtMoney(summary.pv_m, 4))}
+        ${badge}
+      </div>
+      <ol class="trace-list">${steps || '<li class="muted">No trace steps returned.</li>'}</ol>`);
+  }
+
+  async function loadDerivation() {
+    if (!state.slug || !state.result) return;
+    const origin = state.derive.origin;
+    const destination = state.derive.destination;
+    if (!origin || !destination || origin === destination) {
+      state.derive.error = 'Choose two different zones.';
+      renderAdvanced();
+      return;
+    }
+    state.derive.loading = true;
+    state.derive.error = null;
+    renderAdvanced();
+    try {
+      const data = await getJSON(`/api/derive?scenario=${encodeURIComponent(state.slug)}&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&purpose=${encodeURIComponent(state.derive.purpose || 'commute')}`);
+      state.derive.trace = data;
+    } catch (error) {
+      state.derive.error = error?.message || 'Could not load the derivation.';
+    } finally {
+      state.derive.loading = false;
+      renderAdvanced();
+    }
   }
 
   /* ---------------------------------------------------------------------- *

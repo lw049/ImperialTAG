@@ -297,6 +297,7 @@ def assemble_result(run: dict) -> dict:
         "public_accounts": ap["public_accounts"],
         "amcb": ap["amcb"],
         "sdi": ap["sdi"],
+        "advanced": ap.get("advanced", {}),
         "tornado": ap["tornado"],
         "monte_carlo": ap["monte_carlo"],
         "emdss": ap.get("emdss"),
