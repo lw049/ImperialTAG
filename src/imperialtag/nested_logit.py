@@ -43,6 +43,34 @@ DEFAULT_NESTS: dict[str, tuple[str, ...]] = {
 }
 
 
+def resolve_nests(values: Mapping | None = None) -> dict[str, tuple[str, ...]]:
+    """Nest tree from scenario ``values["nests"]``, falling back to DEFAULT_NESTS.
+
+    ``values["nests"]`` is an object of nest name -> list of mode names.  A mode
+    may appear in at most one nest and no nest may be empty; anything else
+    raises ``ValueError`` so the scenario validator can report it.
+    """
+    raw = (values or {}).get("nests")
+    if raw is None or raw == {}:
+        return dict(DEFAULT_NESTS)
+    if not isinstance(raw, Mapping):
+        raise ValueError("'nests' must be an object of nest -> list of modes")
+    out: dict[str, tuple[str, ...]] = {}
+    seen: dict[str, str] = {}
+    for nest, modes in raw.items():
+        if isinstance(modes, str) or not isinstance(modes, Sequence):
+            raise ValueError(f"nest {nest!r} must be a list of mode names")
+        members = tuple(str(mode) for mode in modes)
+        if not members:
+            raise ValueError(f"nest {nest!r} is empty")
+        for mode in members:
+            if mode in seen:
+                raise ValueError(f"mode {mode!r} appears in nests {seen[mode]!r} and {nest!r}")
+            seen[mode] = str(nest)
+        out[str(nest)] = members
+    return out
+
+
 def _check_mu(mu: float) -> float:
     mu = float(mu)
     if not 0.0 < mu <= 1.0:

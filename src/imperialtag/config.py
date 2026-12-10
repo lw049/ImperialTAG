@@ -300,6 +300,13 @@ def validate_scenario(sc: dict) -> list[str]:
                 else:
                     if not 0.0 < mu <= 1.0:
                         errors.append("'assumptions.values.nest_mu' must lie in (0, 1]")
+            if "nests" in values:
+                from .nested_logit import resolve_nests
+
+                try:
+                    resolve_nests(values)
+                except ValueError as exc:
+                    errors.append(f"'assumptions.values.nests': {exc}")
             shares = values.get("purpose_shares")
             if isinstance(shares, dict):
                 for key, raw in shares.items():

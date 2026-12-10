@@ -318,7 +318,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
 def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict:
     mu = float(values.get("nest_mu", 0.5))
     lam = float(values["logit_lambda"])
-    nests = nested_logit.DEFAULT_NESTS
+    nests = nested_logit.resolve_nests(values)
     keys = ("mnl_base", "mnl_scheme", "nl_base", "nl_scheme")
     acc = {k: np.zeros(len(MODES)) for k in keys}
     cv_mnl = cv_nl = weight_total = 0.0
