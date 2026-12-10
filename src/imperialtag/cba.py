@@ -14,6 +14,7 @@ import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
+from .distributional import screen_impacts, severity_label, user_group_casualty_risk
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 
 HORIZON_DEFAULT = 60
@@ -187,24 +188,41 @@ def _clip7(x: float) -> int:
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
               equity_flags: list[dict], healthy_streets: dict | None = None,
-              cycle: dict | None = None) -> dict:
+              cycle: dict | None = None, collisions: dict | None = None,
+              safety: dict | None = None) -> dict:
     """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3.
 
     ``cycle`` is the WebTAG A5.1 cycle appraisal block: its health and safety
     benefits move Physical activity and Accidents, and a positive cycle-km
     change with falling car-km improves Accessibility and Severance.
+
+    TAG A4.2 post-processing is additive: ``screening`` tests each impact on
+    group spread and magnitude, ``severity`` labels the continuous group
+    scores, and ``user_group_casualty_risk`` prefers observed casualty records
+    (``safety``, the ``safety.casualty_risk`` shape) over the aggregate
+    ``collisions`` context.  ``groups/impacts/matrix/scale/equity_flags`` keep
+    their existing values and keys.
     """
     major = sum(1 for f in equity_flags if f["severity"] == "major")
     moderate = sum(1 for f in equity_flags if f["severity"] == "moderate")
-    base = {
-        "User benefits": _clip7((bcr - 1.0) * 2.0),
-        "Affordability": _clip7(-fare_change_pct / 10.0),
-        "Accessibility": _clip7(access_change_pct / 5.0),
-        "Severance": _clip7(0.0 if (major + moderate) == 0 else -(1.0 + 2.0 * major + moderate)),
-        "Accidents": _clip7(2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0)),
-        "Physical activity": _clip7(2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0)),
-        "Noise": _clip7(2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0)),
+    # Continuous scores feed the A4.2 view; the matrix still rounds them to the
+    # seven-point scale so existing outputs do not move.
+    raw = {
+        "User benefits": (bcr - 1.0) * 2.0,
+        "Affordability": -fare_change_pct / 10.0,
+        "Accessibility": access_change_pct / 5.0,
+        "Severance": 0.0 if (major + moderate) == 0 else -(1.0 + 2.0 * major + moderate),
+        "Accidents": 2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0.0),
+        "Physical activity": 2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0.0),
+        "Noise": 2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0.0),
     }
+    base = {impact: _clip7(value) for impact, value in raw.items()}
+
+    def shift(impact: str, delta: int) -> None:
+        """Apply one integer adjustment to both the matrix and the A4.2 view."""
+        base[impact] += delta
+        raw[impact] += delta
+
     if healthy_streets is not None:
         hs = appraisal_summary(healthy_streets)
         # Healthy Streets shifts the base by one step per 5-10 pp Indicator delta, capped +/-2.
@@ -212,27 +230,40 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
                                      ("Severance", "easy_to_cross_delta", 5.0),
                                      ("Accidents", "safety_delta", 10.0),
                                      ("Physical activity", "active_travel_delta", 10.0)):
-            base[impact] += max(-2, min(2, round((hs.get(key) or 0.0) / divisor)))
+            shift(impact, max(-2, min(2, round((hs.get(key) or 0.0) / divisor))))
     if cycle is not None:
         health_m = float(cycle.get("health_benefit_m") or 0.0)
         safety_m = float(cycle.get("safety_benefit_m") or 0.0)
         km_change = float((cycle.get("km") or {}).get("change_daily") or 0.0)
-        base["Physical activity"] += max(-2, min(2, round(health_m / 5.0)))
-        base["Accidents"] += max(-2, min(2, round(safety_m / 5.0)))
+        shift("Physical activity", max(-2, min(2, round(health_m / 5.0))))
+        shift("Accidents", max(-2, min(2, round(safety_m / 5.0))))
         if km_change > 0:
-            base["Accessibility"] += 1
+            shift("Accessibility", 1)
             if car_vkm_change_pct < 0:
-                base["Severance"] += 1
+                shift("Severance", 1)
     matrix = []
+    group_raw: dict[str, dict[str, float]] = {}
     for group in SDI_GROUPS:
         weights = _SDI_WEIGHTS[group]
-        row = []
-        for impact, w in zip(SDI_IMPACTS, weights):
-            row.append(_clip7(base[impact] * w))
-        matrix.append(row)
+        group_raw[group] = {impact: raw[impact] * weight
+                            for impact, weight in zip(SDI_IMPACTS, weights)}
+        matrix.append([_clip7(base[impact] * weight)
+                       for impact, weight in zip(SDI_IMPACTS, weights)])
+    screening = screen_impacts(
+        {impact: [group_raw[group][impact] for group in SDI_GROUPS]
+         for impact in SDI_IMPACTS})
+    severity = {
+        group: {impact: severity_label(group_raw[group][impact], SDI_SCALE)
+                for impact in SDI_IMPACTS}
+        for group in SDI_GROUPS}
     return {"groups": SDI_GROUPS, "impacts": SDI_IMPACTS, "matrix": matrix,
             "scale": {str(k): v for k, v in SDI_SCALE.items()},
-            "equity_flags": equity_flags}
+            "equity_flags": equity_flags,
+            "tag_unit": "A4.2",
+            "screening": screening,
+            "severity": severity,
+            "user_group_casualty_risk": user_group_casualty_risk(
+                collisions=collisions, cycle=cycle, safety=safety)}
 
 
 # ---------------------------------------------------------------------------
@@ -1002,7 +1033,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                         / max(demand.totals["trips_base_daily"], 1e-9) * 100.0)
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
                     trips_change_pct, equity_flags, healthy_streets=healthy,
-                    cycle=cycle_block)
+                    cycle=cycle_block,
+                    collisions=(scenario.get("context") or {}).get("collisions"))
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "capex": capex_stream, "opex": opex_stream,
                "optimism_bias": float(appraisal["optimism_bias_pct"]) / 100.0}
