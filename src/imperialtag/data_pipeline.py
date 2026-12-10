@@ -1422,6 +1422,60 @@ def _ensure_tiles_dataset(online: bool, force: bool, ctx: dict, root: Path | Non
 # ---------------------------------------------------------------------------
 # Dataset registry and orchestration
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Observed data: traffic counts, bus delays and STATS19 records
+# ---------------------------------------------------------------------------
+# Fixed offline demo tables (no randomness) so every run has a reproducible
+# shape to validate against.  A live source can be plugged into the same
+# DATASETS entries later without changing the loaders.
+OBSERVED_TRAFFIC_COUNTS = (
+    {"link_id": "A1", "label": "Approach A", "observed_flow": 842, "capacity": 1000},
+    {"link_id": "A2", "label": "Approach B", "observed_flow": 1215, "capacity": 1400},
+    {"link_id": "A3", "label": "Ring road", "observed_flow": 1904, "capacity": 1800},
+    {"link_id": "A4", "label": "River crossing", "observed_flow": 655, "capacity": 900},
+)
+
+OBSERVED_BUS_DELAYS = (
+    {"period": "peak", "route": "Monument", "modelled_min": 3.2, "forecast_min": 3.0},
+    {"period": "off_peak", "route": "Monument", "modelled_min": 1.6, "forecast_min": 2.0},
+)
+
+OBSERVED_STATS19 = (
+    {"collision_id": "C1", "date": "2024-04-12", "severity": "serious",
+     "lon": -0.0863, "lat": 51.5104,
+     "casualties": ({"group": "Cyclist", "severity": "serious", "casualty_class": 1},
+                    {"group": "Pedestrian", "severity": "slight", "casualty_class": 3}),
+     "vehicles": ({"vehicle_type": "car"}, {"vehicle_type": "pedal cycle"})},
+    {"collision_id": "C2", "date": "2024-09-02", "severity": "slight",
+     "lon": -0.0871, "lat": 51.5109,
+     "casualties": ({"group": "Car occupant", "severity": "slight", "casualty_class": 1},),
+     "vehicles": ({"vehicle_type": "car"}, {"vehicle_type": "bus"})},
+    {"collision_id": "C3", "date": "2025-01-18", "severity": "fatal",
+     "lon": -0.0858, "lat": 51.5101,
+     "casualties": ({"group": "Pedestrian", "severity": "fatal", "casualty_class": 3},),
+     "vehicles": ({"vehicle_type": "HGV"},)},
+    {"collision_id": "C4", "date": "2025-06-30", "severity": "slight",
+     "lon": -0.0866, "lat": 51.5112,
+     "casualties": ({"group": "Bus passenger", "severity": "slight", "casualty_class": 2},),
+     "vehicles": ({"vehicle_type": "bus"},)},
+)
+
+
+def fallback_traffic_counts(ctx: dict) -> list[dict]:
+    """Deterministic demo link counts (offline fallback)."""
+    return [dict(row) for row in OBSERVED_TRAFFIC_COUNTS]
+
+
+def fallback_bus_delays(ctx: dict) -> list[dict]:
+    """Deterministic demo bus-delay benchmark rows (offline fallback)."""
+    return [dict(row) for row in OBSERVED_BUS_DELAYS]
+
+
+def fallback_stats19(ctx: dict) -> list[dict]:
+    """Deterministic demo STATS19 collisions with casualties and vehicles."""
+    return [dict(row) for row in OBSERVED_STATS19]
+
+
 DATASETS: dict[str, dict[str, Any]] = {
     "boroughs": {"filename": "boroughs.geojson", "format": "geojson",
                  "kind": "boundaries", "fetch": fetch_boroughs, "fallback": fallback_boroughs,
@@ -1472,6 +1526,18 @@ DATASETS: dict[str, dict[str, Any]] = {
     "tiles": {"filename": "tiles/manifest.json", "format": "tiles", "kind": "tiles",
               "fetch": None, "fallback": None,
               "source": "CartoDB Positron / OpenStreetMap PNG tiles"},
+    "traffic_counts": {"filename": "traffic_counts.csv", "format": "csv",
+                       "kind": "observed", "fetch": None,
+                       "fallback": fallback_traffic_counts,
+                       "source": "DfT traffic counts (AADF) - offline demo fallback"},
+    "bus_delays": {"filename": "bus_delays.csv", "format": "csv",
+                   "kind": "observed", "fetch": None,
+                   "fallback": fallback_bus_delays,
+                   "source": "TfL bus delay benchmarks - offline demo fallback"},
+    "stats19": {"filename": "stats19.json", "format": "json",
+                "kind": "observed", "fetch": None,
+                "fallback": fallback_stats19,
+                "source": "DfT STATS19 road safety data - offline demo fallback"},
 }
 
 
@@ -1481,6 +1547,9 @@ def _write_dataset(name: str, path: Path, data: Any) -> int:
     if fmt == "geojson":
         _write_json(path, data)
         return len(data.get("features", []))
+    if fmt == "json":
+        _write_json(path, data)
+        return len(data) if isinstance(data, (list, dict)) else 1
     if fmt == "csv":
         rows = list(data)
         if not rows:
@@ -1521,6 +1590,9 @@ def _adopt_entry(name: str, path: Path, spec: dict) -> dict:
                 records = max(sum(1 for _ in fh) - 1, 0)
         elif spec["format"] == "geojson":
             records = len(json.loads(path.read_text(encoding="utf-8")).get("features", []))
+        elif spec["format"] == "json":
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            records = len(payload) if isinstance(payload, (list, dict)) else 0
         else:
             records = 0
     except (OSError, ValueError):
@@ -1561,7 +1633,7 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         return entry
 
     status, error = "fallback", None
-    if online:
+    if online and spec.get("fetch") is not None:
         for attempt in range(retries + 1):
             try:
                 data = spec["fetch"](ctx)
@@ -1621,6 +1693,9 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     if fmt == "csv":
         with open(path, "r", encoding="utf-8", newline="") as fh:
             return list(csv.DictReader(fh))
+    if fmt == "json":
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
     if fmt == "graphml":
         import networkx as nx
 
@@ -1628,6 +1703,76 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     raise ValueError(fmt)
 
 
+
+
+def load_observed_counts(root: Path | None = None) -> dict:
+    """Observed link counts ready for GEH validation.
+
+    Returns ``{"source", "status", "links": [{"label","observed","capacity"}],
+    "labels", "observed"}``; ``labels`` and ``observed`` are aligned lists for
+    ``validation.validate_counts(modelled, observed, labels)``.  The
+    deterministic demo table is used when no cached dataset exists.
+    """
+    rows = load_dataset("traffic_counts", root)
+    entry = load_manifest(root)["datasets"].get("traffic_counts", {})
+    links = [{"label": str(row.get("label") or row.get("link_id") or ""),
+              "observed": float(row.get("observed_flow", 0) or 0),
+              "capacity": float(row.get("capacity", 0) or 0)}
+             for row in rows]
+    return {"source": "traffic_counts", "status": entry.get("status", "fallback"),
+            "links": links, "labels": [row["label"] for row in links],
+            "observed": [row["observed"] for row in links]}
+
+
+def load_bus_delays(root: Path | None = None) -> dict:
+    """Bus-delay benchmark rows: modelled and forecast minutes by period.
+
+    ``modelled_min`` and ``forecast_min`` feed
+    ``validation.benchmark_bus_delay(modelled_min, forecast_min)``.
+    """
+    rows = load_dataset("bus_delays", root)
+    entry = load_manifest(root)["datasets"].get("bus_delays", {})
+    modelled: dict[str, float] = {}
+    forecast: dict[str, float] = {}
+    for row in rows:
+        period = str(row.get("period", "")).strip()
+        if not period:
+            continue
+        modelled[period] = float(row.get("modelled_min", 0) or 0)
+        forecast[period] = float(row.get("forecast_min", 0) or 0)
+    return {"source": "bus_delays", "status": entry.get("status", "fallback"),
+            "modelled_min": modelled, "forecast_min": forecast, "rows": rows}
+
+
+def load_stats19(root: Path | None = None) -> dict:
+    """STATS19 collisions flattened for safety analysis.
+
+    Returns the collisions with their casualties/vehicles, a flat casualty list
+    carrying ``group`` + ``severity`` for ``safety.casualty_risk``, and counts.
+    """
+    records = load_dataset("stats19", root)
+    entry = load_manifest(root)["datasets"].get("stats19", {})
+    collisions: list[dict] = []
+    casualties: list[dict] = []
+    for record in records:
+        row = dict(record)
+        collision_id = str(row.get("collision_id") or len(collisions) + 1)
+        row_casualties = [dict(casualty) for casualty in row.get("casualties", [])]
+        for index, casualty in enumerate(row_casualties):
+            flat = dict(casualty)
+            flat.setdefault("group", "Unknown")
+            flat["collision_id"] = collision_id
+            flat["casualty_index"] = index
+            casualties.append(flat)
+        row["casualties"] = row_casualties
+        row["vehicles"] = [dict(vehicle) for vehicle in row.get("vehicles", [])]
+        collisions.append(row)
+    ksi = sum(1 for casualty in casualties
+              if str(casualty.get("severity", "")).lower() in ("fatal", "serious", "1", "2"))
+    return {"source": "stats19", "status": entry.get("status", "fallback"),
+            "collisions": collisions, "casualties": casualties,
+            "counts": {"collisions": len(collisions),
+                       "casualties": len(casualties), "ksi": ksi}}
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
