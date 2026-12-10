@@ -504,12 +504,15 @@ def build_demand(scenario: dict, base_model: TransportModel,
         C0 = composite_cost_matrix(c0, lam, beta)
         C1 = composite_cost_matrix(c1, lam, beta)
 
+        # IPF tolerance is relative to the trip total: an absolute 1e-10 is
+        # unreachable at UK trip counts and burns all 2000 iterations.
+        ipf_tol = max(1e-10, 1e-10 * float(max(O0.sum(), O1.sum())))
         T0 = doubly_constrained_gravity_deterrence(O0, D0, C0, kind=det_kind,
                                                    beta=lam_g, alpha=det_alpha,
-                                                   gamma=det_gamma)
+                                                   gamma=det_gamma, tol=ipf_tol)
         T1 = doubly_constrained_gravity_deterrence(O1, D1, C1, kind=det_kind,
                                                    beta=lam_g, alpha=det_alpha,
-                                                   gamma=det_gamma)
+                                                   gamma=det_gamma, tol=ipf_tol)
         T0m = T0.matrix[:, :, None] * p0
         T1m = T1.matrix[:, :, None] * p1
         with np.errstate(invalid="ignore"):

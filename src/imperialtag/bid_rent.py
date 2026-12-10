@@ -112,10 +112,10 @@ class LandMarket:
             raise ValueError("at least one zone is required")
         if not self.bidders:
             raise ValueError("at least one bidder is required")
-        if self.beta <= 0:
-            raise ValueError("beta must be positive")
-        if self.reserve_rent < 0:
-            raise ValueError("reserve_rent must be non-negative")
+        if not 0 < self.beta < math.inf:
+            raise ValueError("beta must be finite and positive")
+        if not 0 <= self.reserve_rent < math.inf:
+            raise ValueError("reserve_rent must be finite and non-negative")
         if not math.isfinite(self.outside_utility):
             raise ValueError("outside_utility must be finite")
         if len({z.id for z in self.zones}) != len(self.zones):
@@ -175,8 +175,8 @@ class LandMarket:
     def clear(self, step: float = 1.0, max_iter: int = 1000,
               tol: float = 1e-6) -> BidRentResult:
         """Tatonnement on zonal rents until excess demand is negligible."""
-        if step <= 0:
-            raise ValueError("step must be positive")
+        if not 0 < step <= 1e6:
+            raise ValueError("step must lie in (0, 1e6]")
         supply = np.array([z.supply for z in self.zones], dtype=float)
         demand_total = np.array([b.demand for b in self.bidders], dtype=float)
         rents = np.full(len(self.zones), self.reserve_rent, dtype=float)

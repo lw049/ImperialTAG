@@ -124,7 +124,7 @@ def api_bid_rent(payload: dict) -> dict:
         reserve_rent=float(payload.get("reserve_rent", 0.0)),
         outside_utility=float(payload.get("outside_utility", 0.0)),
         step=float(payload.get("step", 1.0)),
-        max_iter=int(payload.get("max_iter", 1000)),
+        max_iter=min(max(int(payload.get("max_iter", 1000)), 1), 10_000),
     )
     summary = result.summary()
     summary["allocation"] = result.allocation
@@ -204,8 +204,19 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("JSON body must be an object")
         return payload
 
+    def _local_request(self) -> bool:
+        """Reject cross-site and non-local Host requests (the API has no login)."""
+        host = self.headers.get("Host") or ""
+        name = host.rsplit(":", 1)[0].strip("[]") if host else ""
+        if name not in ("", "127.0.0.1", "localhost", "::1"):
+            return False
+        origin = self.headers.get("Origin")
+        return not origin or origin == f"http://{host}"
+
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
         path = urlparse(self.path).path
+        if not self._local_request():
+            return self._error(403, "Non-local request rejected")
         try:
             if path == "/api/health":
                 return self._json(200, {"status": "ok"})
@@ -221,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
         path = urlparse(self.path).path
+        if not self._local_request():
+            return self._error(403, "Non-local request rejected")
         route = POST_ROUTES.get(path)
         if route is None:
             return self._error(404, f"Not found: {path}")

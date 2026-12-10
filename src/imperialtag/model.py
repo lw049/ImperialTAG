@@ -387,6 +387,11 @@ def _wei_report(scenario, demand, base_zones, scheme_zones, appraisal) -> dict:
 def _fusion_report(demand, base_zones) -> dict:
     zone_ids = list(demand.zone_ids)
     thin = demand.purposes["commute"]["arrays"]["T1"]
+    if float(thin.sum()) <= 0:
+        # A scheme with no trips (e.g. -100% land-use growth) has nothing to fuse.
+        return {"thin_total": 0.0, "fused_total": 0.0, "totals_preserved": True,
+                "iterations": 0, "max_error": 0.0, "thick_records": 0,
+                "attributes": [], "attribute_means": {}, "privacy": []}
     zones = {z["id"]: z for z in base_zones}
     rng = np.random.default_rng(20261208)
     n = len(zone_ids)

@@ -97,6 +97,8 @@ def fuse_thick_thin(thin: np.ndarray, thick: list[dict], row_field: str = "origi
 
     rows = thin.sum(axis=1)
     cols = thin.sum(axis=0)
+    # IPF error is in flow units: scale the tolerance to the matrix total.
+    tol = float(tol) * max(float(thin.sum()), 1.0)
     floor = 1e-12 * thin + 1e-15
     thick_frac = thick_od / thick_od.sum() if thick_od.sum() > 0 else np.zeros_like(thin)
     thin_frac = thin / thin.sum()

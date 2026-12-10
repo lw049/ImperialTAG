@@ -259,6 +259,7 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     benefits = user_g * vot * demand + rev_g * revenue * demand + ext_g * extt * demand
     costs = capex_pv * capex * ((1 + ob) / (1 + base_ob)) + opex_pv * opex
     bcr = np.divide(benefits, costs, out=np.full_like(benefits, np.inf), where=costs > 0)
+    bcr[(costs <= 0) & (benefits <= 0)] = 0.0  # no cost and no benefit is not an infinite BCR
     finite = bcr[np.isfinite(bcr)]
     probs = np.linspace(0.0, 1.0, 21)
     if finite.size:

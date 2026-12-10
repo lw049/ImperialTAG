@@ -281,6 +281,30 @@ def validate_scenario(sc: dict) -> list[str]:
                 else:
                     if not 0.0 < mu <= 1.0:
                         errors.append("'assumptions.values.nest_mu' must lie in (0, 1]")
+            shares = values.get("purpose_shares")
+            if isinstance(shares, dict):
+                for key, raw in shares.items():
+                    try:
+                        share = float(raw)
+                    except (TypeError, ValueError):
+                        errors.append(f"'assumptions.values.purpose_shares.{key}' must be numeric")
+                        continue
+                    if share < 0:
+                        errors.append(f"'assumptions.values.purpose_shares.{key}' must be >= 0")
+        land_growth = appraisal.get("land_use_growth") if isinstance(appraisal, dict) else None
+        if isinstance(land_growth, dict):
+            for field in ("population_pct", "employment_pct"):
+                if field not in land_growth:
+                    continue
+                try:
+                    value = float(land_growth[field])
+                except (TypeError, ValueError):
+                    errors.append(
+                        f"'assumptions.appraisal.land_use_growth.{field}' must be numeric")
+                    continue
+                if not -100.0 <= value <= 1000.0:
+                    errors.append(f"'assumptions.appraisal.land_use_growth.{field}' "
+                                  "must be within [-100, 1000]")
         if "days_per_year" in assumptions:
             try:
                 days = float(assumptions["days_per_year"])

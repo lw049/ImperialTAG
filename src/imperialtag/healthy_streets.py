@@ -410,6 +410,14 @@ def validate_healthy_streets(block: Any) -> list[str]:
     errors: list[str] = []
     if "metrics" not in block and "indicators" not in block:
         return ["'healthy_streets' needs a 'metrics' or 'indicators' block"]
+    published = block.get("published_overall")
+    if published is not None:
+        if not isinstance(published, dict):
+            errors.append("'healthy_streets.published_overall' must be an object")
+        else:
+            for field in ("existing", "proposed", "change_pp"):
+                if field in published and not isinstance(published[field], (int, float)):
+                    errors.append(f"'healthy_streets.published_overall.{field}' must be numeric")
     try:
         evaluate_healthy_streets(block)
     except ValueError as exc:

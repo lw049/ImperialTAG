@@ -6,6 +6,7 @@ import csv
 import html
 import json
 import math
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -892,9 +893,12 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
     except Exception:
         pass
 
-    values = list(by_borough.values())
-    vmax = max([abs(v) for v in values] + [1e-6])
-    norm = mcolors.Normalize(vmin=min(0, min(values)), vmax=max(0, max(values)) or vmax)
+    values = list(by_borough.values()) or [0.0]
+    lo, hi = min(values), max(values)
+    if lo < 0.0 < hi:  # keep zero centred when benefits and losses mix
+        hi = max(abs(lo), hi)
+        lo = -hi
+    norm = mcolors.Normalize(vmin=lo, vmax=hi if hi > lo else lo + 1e-6)
     cmap = mcolors.LinearSegmentedColormap.from_list(
         "imperial_seq", [IMPERIAL_GREY, "#7B68EE", IMPERIAL_BLUE])
     drew_poly = False
@@ -981,6 +985,13 @@ def _write_csv(path: Path, rows: list[dict], fieldnames: list[str] | None = None
         writer.writerows(rows)
 
 
+def _write_text(path: Path, text: str) -> None:
+    """Write via a temp file + replace so a concurrent reader never sees half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -999,7 +1010,7 @@ def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
         "healthy_streets": run.get("healthy_streets"),
     }), indent=2), encoding="utf-8")
     (out / "appraisal.json").write_text(json.dumps(jsonable(ap), indent=2), encoding="utf-8")
-    (out / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    _write_text(out / "result.json", json.dumps(result, indent=2))
     (out / "ast.json").write_text(json.dumps(result["ast"], indent=2), encoding="utf-8")
     (out / "ast.md").write_text(_md_table(result["ast"]["rows"], result["ast"]["columns"]) + "\n",
                                encoding="utf-8")
@@ -1024,8 +1035,8 @@ def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
              "annual.csv", "monte_carlo_summary.csv", "report.md", "report.html"]
     chart_files = []
     try:
-        chart_files += chart_tornado(result["tornado"], result["kpis"]["bcr"], out / "tornado")
-        chart_files += chart_monte_carlo(result["monte_carlo"], out / "monte_carlo")
+        chart_files += chart_tornado(ap["tornado"], ap["npv"]["bcr"], out / "tornado")
+        chart_files += chart_monte_carlo(ap["monte_carlo"], out / "monte_carlo")
         chart_files += chart_map(result, run, out / "map")
     except Exception as exc:  # charts must never lose the numerical outputs
         (out / "chart_error.txt").write_text(f"{type(exc).__name__}: {exc}\n", encoding="utf-8")

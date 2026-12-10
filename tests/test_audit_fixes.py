@@ -1,6 +1,10 @@
 """Regression tests for the repository audit fixes."""
 
+import hashlib
+import json
 import math
+import shutil
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,6 +21,19 @@ def test_zone_totals_must_be_non_negative():
     scenario = template_scenario("Negative")
     scenario["zones"][0]["population"] = -1
     assert any("population" in error for error in validate_scenario(scenario))
+
+
+def test_malformed_optional_values_are_rejected():
+    scenario = template_scenario("Bad land")
+    scenario["assumptions"] = {"appraisal": {"land_use_growth": {"population_pct": "high"}}}
+    assert validate_scenario(scenario)
+    scenario = template_scenario("Bad shares")
+    scenario["assumptions"] = {"values": {"purpose_shares": {"commute": "x"}}}
+    assert validate_scenario(scenario)
+    scenario = template_scenario("Bad published")
+    scenario["healthy_streets"] = {"indicators": {"existing": [0] * 10, "proposed": [0] * 10},
+                                   "published_overall": {"change_pp": "up"}}
+    assert validate_scenario(scenario)
 
 
 @pytest.mark.parametrize("field", ["walk_speed_kmh", "car_speed_kmh"])
@@ -64,3 +81,33 @@ def test_lutm_years_are_bounded():
 def test_markdown_table_keeps_escaped_pipe_in_one_cell():
     html = _html_table(["| A | B |", "| :--- | :--- |", "| x\\|y | z |"])
     assert "<td>x|y</td>" in html
+
+
+def test_untracked_dataset_file_is_adopted(project_root, tmp_path):
+    from imperialtag.data_pipeline import load_dataset
+
+    cache = tmp_path / "data" / "cache"
+    cache.mkdir(parents=True)
+    target = cache / "naptan_london.csv"
+    shutil.copy(project_root / "data" / "cache" / "naptan_london.csv", target)
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    rows = load_dataset("naptan", root=tmp_path)
+    after = hashlib.sha256(target.read_bytes()).hexdigest()
+    entry = json.loads((cache / "manifest.json").read_text(encoding="utf-8"))["datasets"]["naptan"]
+    assert before == after
+    assert entry["status"] == "adopted"
+    assert entry["records"] == len(rows)
+
+
+def test_non_canonical_scenario_file_resolves(project_root, tmp_path, monkeypatch):
+    from imperialtag.web import _existing_scenario_file, clone_scenario
+
+    scenarios = tmp_path / "scenarios"
+    scenarios.mkdir()
+    shutil.copy(project_root / "scenarios" / "monument_junction.json",
+                scenarios / "monument_junction.json")
+    monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
+    assert _existing_scenario_file("monument-junction") == scenarios / "monument_junction.json"
+    cloned = clone_scenario("monument-junction", {"slug": "mon-copy"})
+    assert cloned["slug"] == "mon-copy"
+    assert (scenarios / "mon-copy.json").is_file()

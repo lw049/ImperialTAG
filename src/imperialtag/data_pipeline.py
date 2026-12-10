@@ -19,10 +19,13 @@ import json
 import math
 import os
 import random
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from .config import PROJECT_ROOT
 from .spatial import NearestIndex, haversine_m
@@ -88,10 +91,12 @@ def load_manifest(root: Path | None = None) -> dict:
     if p.exists():
         try:
             with open(p, "r", encoding="utf-8") as fh:
-                return json.load(fh)
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("datasets"), dict):
+                return data
         except (OSError, ValueError):
-            # A damaged manifest is rebuilt on the next ensure_dataset call.
-            return {"generated": None, "datasets": {}}
+            pass
+    # A missing or malformed manifest is rebuilt by the next ensure_dataset call.
     return {"generated": None, "datasets": {}}
 
 
@@ -401,7 +406,6 @@ def fallback_boroughs(ctx: dict) -> dict:
 
 def fallback_msoa(ctx: dict) -> dict:
     boroughs = _get_boroughs(ctx)
-    rng = _rng("msoa")
     feats = []
     idx = 0
     for b in boroughs:
@@ -1041,10 +1045,11 @@ def _bbox_overlaps(a: tuple[float, float, float, float],
 
 
 def _projected_ring(ring) -> tuple:
-    """(bbox, lons, mercator-y fractions): the per-tile-independent half of the projection."""
-    lons = tuple(float(p[0]) for p in ring)
-    mercs = tuple(_merc(float(p[1])) for p in ring)
-    return (min(lons), min(p[1] for p in ring), max(lons), max(p[1] for p in ring)), lons, mercs
+    """(bbox, lons, mercator-y fractions) as compact arrays, independent of the tile."""
+    lons = np.fromiter((float(p[0]) for p in ring), dtype=float)
+    mercs = np.fromiter((_merc(float(p[1])) for p in ring), dtype=float)
+    return ((float(lons.min()), min(float(p[1]) for p in ring),
+             float(lons.max()), max(float(p[1]) for p in ring)), lons, mercs)
 
 
 def _coast_rings() -> list:
@@ -1208,7 +1213,14 @@ def _download_tile(z: int, x: int, y: int, root: Path | None = None,
             continue
         path = tile_path(z, x, y, root)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(raw)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".png")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
         return provider
     raise RuntimeError(f"no usable PNG tile for {z}/{x}/{y} from CartoDB or OSM")
 
@@ -1223,7 +1235,8 @@ def load_tile_manifest(root: Path | None = None) -> dict | None:
         return None
     try:
         with open(p, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
     except Exception:
         return None
 
@@ -1675,8 +1688,10 @@ def _lad_points() -> list[dict]:
     if "lad" in _SUGGEST:
         return _SUGGEST["lad"]
     features = []
-    if is_cached("lad_uk"):
+    try:
         features = load_dataset("lad_uk").get("features", [])
+    except Exception:
+        features = []
     if not features:
         features = fallback_lad_uk({}).get("features", [])
     points = []
@@ -1694,21 +1709,20 @@ def _lad_points() -> list[dict]:
     return points
 
 
-def _stop_point(row: dict) -> dict | None:
+def _stop_point(row: dict) -> tuple | None:
+    """Compact stop record ``(atco, lon, lat, name)`` (NearestIndex reads [1], [2])."""
     try:
-        stop_name = str(row.get("CommonName", ""))
-        return {"name": stop_name, "atco": str(row.get("ATCOCode", "")),
-                "lon": float(row["Longitude"]), "lat": float(row["Latitude"]),
-                "low": stop_name.lower()}
+        return (str(row.get("ATCOCode", "")), float(row["Longitude"]),
+                float(row["Latitude"]), str(row.get("CommonName", "")))
     except (KeyError, TypeError, ValueError):
         return None
 
 
-def _stop_points() -> list[dict]:
-    """NaPTAN stops (UK first, then London) as plain dicts for the index/search."""
+def _stop_points() -> list[tuple]:
+    """NaPTAN stops (UK first, then London) as compact records for the index/search."""
     if "stops" in _SUGGEST:
         return _SUGGEST["stops"]
-    points: list[dict] = []
+    points: list[tuple] = []
     # Stream the CSV: materialising every row first costs hundreds of MB.  UK-wide
     # stops come first, then the detailed London extract.
     for name in ("naptan_uk", "naptan"):
@@ -1741,7 +1755,17 @@ def _nearest_stop(lon: float, lat: float) -> dict | None:
     if index is None:
         index = _SUGGEST["stop_index"] = NearestIndex(_stop_points())
     item, dist = index.nearest(lon, lat)
-    return None if item is None else {**item, "distance_m": round(dist, 1)}
+    if item is None:
+        return None
+    return {"atco": item[0], "lon": item[1], "lat": item[2], "name": item[3],
+            "distance_m": round(dist, 1)}
+
+
+def _place_fields(point) -> tuple[str, str, float, float]:
+    """(low, name, lon, lat) for a LAD/city dict or a compact stop record."""
+    if isinstance(point, dict):
+        return point["low"], point["name"], point["lon"], point["lat"]
+    return point[3].lower(), point[3], point[1], point[2]
 
 
 def _place_entries() -> list[tuple]:
@@ -1762,11 +1786,11 @@ def _place_matches(q: str, limit: int = 8) -> list[dict]:
         return []
     scored = []
     for kind_rank, point, kind in _place_entries():
-        low, name = point["low"], point["name"]
+        low, name, lon, lat = _place_fields(point)
         if low.startswith(needle):
-            scored.append((0, kind_rank, len(name), name, point["lon"], point["lat"], kind))
+            scored.append((0, kind_rank, len(name), name, lon, lat, kind))
         elif needle in low:
-            scored.append((1, kind_rank, len(name), name, point["lon"], point["lat"], kind))
+            scored.append((1, kind_rank, len(name), name, lon, lat, kind))
     scored.sort()
     out: list[dict] = []
     seen: set[tuple] = set()

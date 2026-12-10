@@ -22,9 +22,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
-                     normalise_scenario, resolve_scenario_path, save_scenario,
-                     scenarios_dir, validate_scenario)
-from .data_pipeline import fallback_tile_png, load_dataset, tile_path
+                     normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
+from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
 from .model import run_model
 from .inspector import trace_od
 from .reporting import assemble_result, write_outputs
@@ -58,25 +57,41 @@ class ApiError(Exception):
 
 
 
+def _scenario_stamp(slug: str) -> int:
+    """Modification stamp of the file that holds ``slug`` (0 when unknown)."""
+    try:
+        path = _scenario_file(slug)
+    except ApiError:
+        return 0
+    if not path.exists():
+        path = _find_scenario(slug)
+    try:
+        return path.stat().st_mtime_ns if path is not None else 0
+    except OSError:
+        return 0
+
+
 def _cache_key(slug: str, overrides: dict) -> str:
     # Include the file mtime so an edited scenario cannot be served a stale result.
-    try:
-        stamp = (scenarios_dir() / f"{slug}.json").stat().st_mtime_ns
-    except OSError:
-        stamp = 0
-    return f"{slug}:{stamp}:" + json.dumps(overrides or {}, sort_keys=True)
+    return f"{slug}:{_scenario_stamp(slug)}:" + json.dumps(overrides or {}, sort_keys=True)
 
 
 def _cached(slug: str, overrides: dict) -> dict | None:
+    key = _cache_key(slug, overrides)
     with _CACHE_LOCK:
-        return _CACHE.get(_cache_key(slug, overrides))
+        result = _CACHE.pop(key, None)
+        if result is not None:
+            _CACHE[key] = result  # most recently used goes last
+        return result
 
 
 def _store(slug: str, overrides: dict, result: dict) -> None:
+    key = _cache_key(slug, overrides)
     with _CACHE_LOCK:
+        _CACHE.pop(key, None)
         if len(_CACHE) >= _CACHE_MAX:
             _CACHE.pop(next(iter(_CACHE)))
-        _CACHE[_cache_key(slug, overrides)] = result
+        _CACHE[key] = result
 
 
 def _evict(slug: str) -> None:
@@ -92,13 +107,25 @@ def _scenario_file(slug: str) -> Path:
     return scenarios_dir() / f"{slug}.json"
 
 
+def _find_scenario(slug: str) -> Path | None:
+    """Scenario file holding ``slug``; its file name need not match the slug."""
+    for path in sorted(scenarios_dir().glob("*.json")):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(raw, dict) and raw.get("slug") == slug:
+            return path
+    return None
+
+
 def _existing_scenario_file(slug: str) -> Path:
     """Resolve a listed scenario even when its file name differs from its slug."""
     _scenario_file(slug)  # slug syntax first: never touch the filesystem on bad input
-    try:
-        return resolve_scenario_path(slug)
-    except ScenarioError:
-        raise ApiError(404, f"Scenario not found: {slug}") from None
+    path = _find_scenario(slug)
+    if path is None:
+        raise ApiError(404, f"Scenario not found: {slug}")
+    return path
 
 
 def _summary_from_result(result: dict) -> dict:
@@ -205,6 +232,7 @@ def create_scenario(raw) -> dict:
         raise ApiError(422, "Invalid scenario", [f"malformed scenario structure: {exc}"]) from None
     slug = scenario["slug"]
     path = _scenario_file(slug)
+    path = _find_scenario(slug) or path  # an existing copy may sit under another file name
     with _STUDIO_LOCK:
         if path.exists() and slug in BENCHMARK_SLUGS:
             raise ApiError(403, f"Benchmark scenario '{slug}' is protected")
@@ -263,7 +291,8 @@ def delete_scenario(slug: str) -> dict:
         if not path.is_file():
             raise ApiError(404, f"Scenario not found: {slug}")
         path.unlink()
-        shutil.rmtree(PROJECT_ROOT / "outputs" / slug, ignore_errors=True)
+        with _RUN_LOCK:  # wait for an in-flight export of this folder
+            shutil.rmtree(PROJECT_ROOT / "outputs" / slug, ignore_errors=True)
     _evict(slug)
     _SUMMARY_CACHE.pop(slug, None)
     return {"deleted": slug}
@@ -288,17 +317,10 @@ def _boundary_points(name: str) -> list[dict]:
     data = load_dataset(name)
     points = []
     for feature in data.get("features", []):
-        geometry = feature.get("geometry") or {}
-        if geometry.get("type") == "Polygon":
-            ring = geometry["coordinates"][0]
-        elif geometry.get("type") == "MultiPolygon":
-            ring = geometry["coordinates"][0][0]
-        else:
+        centre = _feature_centroid(feature.get("geometry") or {})
+        if centre is None:
             continue
-        if not ring:
-            continue
-        lon = sum(float(p[0]) for p in ring) / len(ring)
-        lat = sum(float(p[1]) for p in ring) / len(ring)
+        lon, lat = centre
         props = feature.get("properties") or {}
         code = next((str(v) for k, v in props.items() if k.endswith("CD")), "")
         label = next((str(v) for k, v in props.items() if k.endswith("NM")), code)
