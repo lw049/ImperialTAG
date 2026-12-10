@@ -235,6 +235,232 @@ def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
             "efficiency_loss_pct": (ue - so) / so * 100.0 if so > 0 else 0.0}
 
 
+def _od_group(n_paths: int, od: np.ndarray) -> int:
+    """Paths per OD when od_flows holds one entry per OD (or per path)."""
+    if od.size == n_paths:
+        return 1
+    if od.size > 0 and n_paths % od.size == 0:
+        return n_paths // od.size
+    raise ValueError("od_flows must have one entry per path or divide the path set")
+
+
+def _dial_topology(links: list[Link]):
+    """Node ids plus outgoing/incoming link lists for Dial's DAG propagation."""
+    node_ids: dict[str, int] = {}
+    for link in links:
+        node_ids.setdefault(link.tail, len(node_ids))
+        node_ids.setdefault(link.head, len(node_ids))
+    n_nodes = len(node_ids)
+    outgoing: list[list[tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    incoming: list[list[tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    for index, link in enumerate(links):
+        tail, head = node_ids[link.tail], node_ids[link.head]
+        outgoing[tail].append((head, index))
+        incoming[head].append((tail, index))
+    return node_ids, outgoing, incoming
+
+
+def _dijkstra_costs(outgoing: list[list[tuple[int, int]]], times: np.ndarray,
+                    origin: int, n_nodes: int) -> np.ndarray:
+    """Shortest travel times from ``origin`` on the current link times."""
+    dist = np.full(n_nodes, np.inf)
+    dist[origin] = 0.0
+    pq: list[tuple[float, int]] = [(0.0, origin)]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u] + 1e-12:
+            continue
+        for head, link_index in outgoing[u]:
+            nd = d + float(times[link_index])
+            if nd < dist[head] - 1e-12:
+                dist[head] = nd
+                heapq.heappush(pq, (nd, head))
+    return dist
+
+
+def _dial_link_loading(links: list[Link], od_pairs: list[tuple[str, str]],
+                       od_flows: np.ndarray, times: np.ndarray, theta: float,
+                       topology) -> np.ndarray:
+    """Dial's stochastic loading for one time slice.
+
+    For each destination, demand is propagated backwards through the
+    shortest-path DAG with link likelihood
+    ``exp(-theta * (t_a - (d_j - d_i)))``, which is at most one on efficient
+    links and zero on backtracking links, so no path enumeration is needed.
+    """
+    node_ids, outgoing, incoming = topology
+    n_nodes = len(node_ids)
+    flow = np.zeros(len(links))
+    for (origin_id, destination_id), demand in zip(od_pairs, od_flows):
+        demand = float(demand)
+        origin = node_ids.get(origin_id)
+        destination = node_ids.get(destination_id)
+        if demand <= 0 or origin is None or destination is None or origin == destination:
+            continue
+        dist = _dijkstra_costs(outgoing, times, origin, n_nodes)
+        if not math.isfinite(dist[destination]):
+            continue
+        node_flow = np.zeros(n_nodes)
+        node_flow[destination] = demand
+        order = [int(j) for j in np.argsort(-dist)
+                 if math.isfinite(dist[j]) and dist[j] <= dist[destination] + 1e-9]
+        for j in order:
+            if node_flow[j] <= 0:
+                continue
+            candidates = []
+            for tail, link_index in incoming[j]:
+                if dist[tail] < dist[j] - 1e-12:
+                    weight = math.exp(-theta * (float(times[link_index])
+                                               - (dist[j] - dist[tail])))
+                    candidates.append((tail, link_index, weight))
+            total = sum(weight for _, _, weight in candidates)
+            if total <= 0:
+                continue
+            for tail, link_index, weight in candidates:
+                share = node_flow[j] * weight / total
+                flow[link_index] += share
+                node_flow[tail] += share
+    return flow
+
+
+def _od_endpoints(links: list[Link], paths: list[list[str]], group: int,
+                  od_size: int) -> list[tuple[str, str]]:
+    """Origin/destination node ids of each OD group from its first path."""
+    by_id = {link.id: link for link in links}
+    pairs: list[tuple[str, str]] = []
+    for g in range(od_size):
+        chunk = paths[g * group:(g + 1) * group]
+        if not chunk or not chunk[0]:
+            pairs.append(("", ""))
+            continue
+        pairs.append((by_id[chunk[0][0]].tail, by_id[chunk[0][-1]].head))
+    return pairs
+
+
+def dial(links: list[Link], paths: list[list[str]], od_flows,
+         theta: float = 1.0, max_iter: int = 100, tol: float = 1e-4) -> dict:
+    """Dial stochastic assignment by the method of successive averages.
+
+    Dial propagates demand backwards through the shortest-path DAG, so only
+    efficient paths (no backtracking) carry flow and no path enumeration is
+    needed.  ``theta`` scales dispersion: larger is closer to all-or-nothing,
+    zero is uniform over efficient paths.  The gap is the relative fixed-point
+    error ``sum|y-v|/sum v`` and ``convergence`` records it per iteration.
+    """
+    theta = float(theta)
+    if not math.isfinite(theta) or theta < 0:
+        raise ValueError("theta must be non-negative")
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    group = _od_group(P.shape[1], od)
+    od_pairs = _od_endpoints(links, paths, group, od.size)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    convergence: list[dict] = []
+    converged = False
+    gap = math.inf
+    if P.shape[1] == 0 or od.size == 0:
+        v = np.zeros(len(links))
+        it = 0
+    else:
+        topology = _dial_topology(links)
+        # Seed with the free-flow loading so the first gap is informative.
+        v = _dial_link_loading(links, od_pairs, od,
+                               bpr_time(np.zeros(len(links)), t0, cap, alpha, gamma),
+                               theta, topology)
+        it = 0
+        for it in range(1, max_iter + 1):
+            t = bpr_time(v, t0, cap, alpha, gamma)
+            y = _dial_link_loading(links, od_pairs, od, t, theta, topology)
+            total = float(v.sum())
+            gap = float(np.abs(y - v).sum() / total) if total > 0 else math.inf
+            convergence.append({"iteration": it, "gap": gap,
+                                "objective_value": float(v @ t)})
+            if gap < tol:
+                converged = True
+                break
+            v = v + (y - v) / it
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    total_time = float(v @ t)
+    return {"objective": "dial", "theta": theta, "link_flows": v,
+            "link_times": t, "total_time": total_time, "total_cost": total_time,
+            "iterations": it, "gap": float(gap), "converged": bool(converged),
+            "objective_value": total_time, "convergence": convergence}
+
+
+def stochastic_user_equilibrium_probit(links: list[Link], paths: list[list[str]],
+                                       od_flows, sigma: float = 0.15,
+                                       draws: int = 8, seed: int = 2026,
+                                       max_iter: int = 100,
+                                       tol: float = 1e-4) -> dict:
+    """Monte Carlo probit SUE by the method of successive averages.
+
+    Each draw perturbs every link time with a normal multiplicative error,
+    ``t_a * max(0, 1 + sigma * z_a)``, loads all-or-nothing on the perceived
+    times and averages the draws into a stochastic direction.  ``seed`` makes
+    the result reproducible; ``sigma = 0`` reduces to AON-MSA.  The gap is
+    ``sum|y-v|/sum v`` and ``convergence`` records it per iteration.
+    """
+    sigma = float(sigma)
+    if not math.isfinite(sigma) or sigma < 0:
+        raise ValueError("sigma must be non-negative")
+    if int(draws) < 1:
+        raise ValueError("draws must be at least 1")
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    group = _od_group(P.shape[1], od)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    rng = np.random.default_rng(int(seed))
+
+    def loading(times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        link_total = np.zeros(len(links))
+        path_total = np.zeros(P.shape[1])
+        for _ in range(int(draws)):
+            z = rng.standard_normal(times.size)
+            perceived = np.maximum(times * (1.0 + sigma * z), 0.0)
+            direction = _aon_path_flows(P, od, group, perceived)
+            link_total += network_load(P, direction)
+            path_total += direction
+        return link_total / int(draws), path_total / int(draws)
+
+    convergence: list[dict] = []
+    converged = False
+    gap = math.inf
+    if P.shape[1] == 0 or od.size == 0:
+        v, h, it = np.zeros(len(links)), np.zeros(P.shape[1]), 0
+    else:
+        v, h = loading(bpr_time(np.zeros(len(links)), t0, cap, alpha, gamma))
+        it = 0
+        for it in range(1, max_iter + 1):
+            t = bpr_time(v, t0, cap, alpha, gamma)
+            y, yh = loading(t)
+            total = float(v.sum())
+            gap = float(np.abs(y - v).sum() / total) if total > 0 else math.inf
+            convergence.append({"iteration": it, "gap": gap,
+                                "objective_value": float(v @ t)})
+            if gap < tol:
+                converged = True
+                break
+            v = v + (y - v) / it
+            h = h + (yh - h) / it
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    total_time = float(v @ t)
+    return {"objective": "sue_probit", "sigma": sigma, "draws": int(draws),
+            "seed": int(seed), "link_flows": v, "link_times": t,
+            "total_time": total_time, "total_cost": total_time,
+            "iterations": it, "gap": float(gap), "converged": bool(converged),
+            "objective_value": total_time, "path_flows": h,
+            "path_shares": _path_shares(h, od.size, group),
+            "convergence": convergence}
+
+
 def _distance_km_matrix(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     """Great-circle distance matrix in km (haversine)."""
     radius = 6371.0088
