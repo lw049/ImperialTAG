@@ -39,9 +39,21 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "car_fixed_cost": 4.0,
         "car_speed_kmh": 24.0,
         "car_occupancy": 1.2,
+        # WebTAG Unit A5.1 active-mode assumptions.  cycle_ivt_weight is the
+        # effort/risk multiplier on in-vehicle time; segregated lanes use the
+        # lower factor.  mode_targets.cycle defaults to 0 so legacy scenarios
+        # keep their original choice set.
+        "cycle_speed_kmh": 15.5,
+        "cycle_cost_per_km": 0.02,
+        "cycle_fixed_cost": 0.0,
+        "cycle_ivt_weight": 1.35,
+        "cycle_ivt_weight_segregated": 0.95,
+        "cycle_junction_penalty_min": 1.5,
+        "health_gbp_per_cycle_km": 0.18,
+        "cycle_casualty_gbp_per_km": 0.06,
         "trips_per_person_day": 1.8,
         "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
-        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55},
+        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55, "cycle": 0.0},
         "max_fare_cap": 8.0,
         # Productive in-vehicle time: Wi-Fi/USB-equipped vehicles and real-time
         # passenger information.  Both apply only to equipped legs.
@@ -258,9 +270,16 @@ def validate_scenario(sc: dict) -> list[str]:
         if isinstance(values, dict):
             for field, minimum, strict in (
                     ("walk_speed_kmh", 0.0, True), ("car_speed_kmh", 0.0, True),
+                    ("cycle_speed_kmh", 0.0, True),
+                    ("cycle_ivt_weight", 0.0, True),
+                    ("cycle_ivt_weight_segregated", 0.0, True),
                     ("logit_lambda", 0.0, True), ("gravity_lambda", 0.0, True),
                     ("logsum_beta", 0.0, True), ("hansen_beta", 0.0, True),
                     ("trips_per_person_day", 0.0, True),
+                    ("cycle_cost_per_km", 0.0, False), ("cycle_fixed_cost", 0.0, False),
+                    ("cycle_junction_penalty_min", 0.0, False),
+                    ("health_gbp_per_cycle_km", 0.0, False),
+                    ("cycle_casualty_gbp_per_km", 0.0, False),
                     ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
                     ("interchange_penalty_min", 0.0, False)):
                 if field not in values:
@@ -291,6 +310,18 @@ def validate_scenario(sc: dict) -> list[str]:
                         continue
                     if share < 0:
                         errors.append(f"'assumptions.values.purpose_shares.{key}' must be >= 0")
+            mode_targets = values.get("mode_targets")
+            if mode_targets is not None and not isinstance(mode_targets, dict):
+                errors.append("'assumptions.values.mode_targets' must be an object")
+            elif isinstance(mode_targets, dict):
+                for key, raw in mode_targets.items():
+                    try:
+                        share = float(raw)
+                    except (TypeError, ValueError):
+                        errors.append(f"'assumptions.values.mode_targets.{key}' must be numeric")
+                        continue
+                    if share < 0:
+                        errors.append(f"'assumptions.values.mode_targets.{key}' must be >= 0")
         land_growth = appraisal.get("land_use_growth") if isinstance(appraisal, dict) else None
         if isinstance(land_growth, dict):
             for field in ("population_pct", "employment_pct"):
@@ -349,8 +380,8 @@ def validate_scenario(sc: dict) -> list[str]:
         for stop in sv.get("stops", []) if isinstance(sv.get("stops"), list) else []:
             if stop not in sset:
                 errors.append(f"service {sv.get('id')}: unknown stop {stop}")
-        if sv.get("mode") not in ("rail", "bus", "car"):
-            errors.append(f"service {sv.get('id')}: mode must be rail, bus or car")
+        if sv.get("mode") not in ("rail", "bus", "car", "cycle"):
+            errors.append(f"service {sv.get('id')}: mode must be rail, bus, car or cycle")
         for field, minimum in (("headway_min", 0.0), ("speed_kmh", 0.0), ("fare", 0.0)):
             if field not in sv:
                 continue
@@ -418,6 +449,9 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
       vot_factor          multiplies all values of time (>0)
       capex_m             replaces appraisal capex in GBP millions (>=0)
       land_use_growth_pct replaces population and employment growth in percent
+      nest_mu             replaces the nested-logit dissimilarity mu (0, 1]
+      cycle_speed_kmh     replaces the cycle speed assumption (>0)
+      cycle_ivt_weight    replaces the on-road cycle effort/risk weight (>0)
     """
     sc = copy.deepcopy(scenario)
     if not overrides:
@@ -443,6 +477,8 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
     if curriculum is not None and not isinstance(curriculum, dict):
         raise ScenarioError("override 'curriculum' must be an object")
     nest_mu = _num("nest_mu", 0.0)
+    cycle_speed = _num("cycle_speed_kmh", 0.5)
+    cycle_ivt = _num("cycle_ivt_weight", 0.1)
 
     for sv in sc["services"]:
         if not sv.get("policy_target", False):
@@ -460,6 +496,10 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
         if nest_mu <= 0.0 or nest_mu > 1.0:
             raise ScenarioError("override 'nest_mu' must lie in (0, 1]")
         values["nest_mu"] = round(nest_mu, 4)
+    if cycle_speed is not None:
+        values["cycle_speed_kmh"] = round(cycle_speed, 4)
+    if cycle_ivt is not None:
+        values["cycle_ivt_weight"] = round(cycle_ivt, 4)
     appraisal = sc["assumptions"]["appraisal"]
     if capex is not None:
         appraisal["capex_m"] = capex

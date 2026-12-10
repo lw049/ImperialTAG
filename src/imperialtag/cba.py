@@ -14,7 +14,7 @@ import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
-from .healthy_streets import appraisal_summary
+from .healthy_streets import appraisal_summary, cycle_safety_factor
 
 HORIZON_DEFAULT = 60
 
@@ -186,8 +186,14 @@ def _clip7(x: float) -> int:
 
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
-              equity_flags: list[dict], healthy_streets: dict | None = None) -> dict:
-    """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3."""
+              equity_flags: list[dict], healthy_streets: dict | None = None,
+              cycle: dict | None = None) -> dict:
+    """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3.
+
+    ``cycle`` is the WebTAG A5.1 cycle appraisal block: its health and safety
+    benefits move Physical activity and Accidents, and a positive cycle-km
+    change with falling car-km improves Accessibility and Severance.
+    """
     major = sum(1 for f in equity_flags if f["severity"] == "major")
     moderate = sum(1 for f in equity_flags if f["severity"] == "moderate")
     base = {
@@ -207,6 +213,16 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
                                      ("Accidents", "safety_delta", 10.0),
                                      ("Physical activity", "active_travel_delta", 10.0)):
             base[impact] += max(-2, min(2, round((hs.get(key) or 0.0) / divisor)))
+    if cycle is not None:
+        health_m = float(cycle.get("health_benefit_m") or 0.0)
+        safety_m = float(cycle.get("safety_benefit_m") or 0.0)
+        km_change = float((cycle.get("km") or {}).get("change_daily") or 0.0)
+        base["Physical activity"] += max(-2, min(2, round(health_m / 5.0)))
+        base["Accidents"] += max(-2, min(2, round(safety_m / 5.0)))
+        if km_change > 0:
+            base["Accessibility"] += 1
+            if car_vkm_change_pct < 0:
+                base["Severance"] += 1
     matrix = []
     for group in SDI_GROUPS:
         weights = _SDI_WEIGHTS[group]
@@ -727,8 +743,29 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     occupancy = float(values["car_occupancy"])
     car_col = MODES.index("car")
     rail_col, bus_col = MODES.index("rail"), MODES.index("bus")
+    cycle_col = MODES.index("cycle")
     car_vkm_scheme_ms = 0.0
     car_vkm_scheme_induced = 0.0
+
+    # WebTAG A5.1 active-mode appraisal ------------------------------------------------
+    cycle_idx = {zid: i for i, zid in enumerate(demand.zone_ids)}
+    cycle_dist = _leg_matrix(base_model, "distance_km", 0.0, "commute")
+    cycle_segregated = np.zeros((n, n))
+    for (o, d), leg in scheme_model.legs.get("commute", {}).get("cycle", {}).items():
+        if o in cycle_idx and d in cycle_idx and leg.available and (
+                leg.services or float(getattr(leg, "ivt_weight", 1.0)) < 1.0):
+            cycle_segregated[cycle_idx[o], cycle_idx[d]] = 1.0
+    cycle_km_base = cycle_km_scheme = cycle_km_segregated = 0.0
+    cycle_user_daily = 0.0
+    cycle_vkm_avoided = 0.0
+    cycle_health_daily = {p: 0.0 for p in PURPOSES}
+    cycle_safety_daily = {p: 0.0 for p in PURPOSES}
+    health_rate = float(values.get("health_gbp_per_cycle_km", 0.18))
+    casualty_rate = float(values.get("cycle_casualty_gbp_per_km", 0.06))
+    safety_factor = cycle_safety_factor(scenario.get("_healthy_streets"))
+    collisions = (scenario.get("context") or {}).get("collisions") or {}
+    collision_factor = 1.0 + float(collisions.get("cycle", 0) or 0) / max(
+        float(collisions.get("total", 0) or 0), 1.0)
 
     for purpose in PURPOSES:
         arr = demand.purposes[purpose]["arrays"]
@@ -756,6 +793,29 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         car_vkm_scheme_ms += float((shifted_car * car_dist[:, :, car_col]).sum()) / occupancy
         car_vkm_scheme_induced += float(((T1m[:, :, car_col] - shifted_car)
                                         * car_dist[:, :, car_col]).sum()) / occupancy
+        # A5.1: cycle demand, health, safety and the car-km avoided by cycling.
+        km0_p = float((T0m[:, :, cycle_col] * cycle_dist[:, :, cycle_col]).sum())
+        km1_p = float((T1m[:, :, cycle_col] * cycle_dist[:, :, cycle_col]).sum())
+        km_seg_p = float((T1m[:, :, cycle_col] * cycle_dist[:, :, cycle_col]
+                          * cycle_segregated).sum())
+        cycle_km_base += km0_p
+        cycle_km_scheme += km1_p
+        cycle_km_segregated += km_seg_p
+        with np.errstate(invalid="ignore"):
+            cycle_delta = (arr["c0"][:, :, cycle_col] - arr["c1"][:, :, cycle_col])
+        cycle_user_daily += float(np.nansum(
+            0.5 * (T0m[:, :, cycle_col] + T1m[:, :, cycle_col]) * cycle_delta))
+        cycle_health_daily[purpose] = (km1_p - km0_p) * health_rate
+        seg_share_p = km_seg_p / km1_p if km1_p > 0 else 0.0
+        risk_scheme = casualty_rate * (1.0 - 0.75 * seg_share_p) * safety_factor
+        cycle_safety_daily[purpose] = ((casualty_rate * km0_p - risk_scheme * km1_p)
+                                       * collision_factor)
+        car_km_cut = float((np.maximum(T0m[:, :, car_col] - T1m[:, :, car_col], 0.0)
+                            * car_dist[:, :, car_col]).sum()) / occupancy
+        cycle_gain = float(np.maximum(arr["p1"][:, :, cycle_col]
+                                      - arr["p0"][:, :, cycle_col], 0.0).sum())
+        all_gain = float(np.maximum(arr["p1"] - arr["p0"], 0.0).sum())
+        cycle_vkm_avoided += car_km_cut * (cycle_gain / all_gain if all_gain > 0 else 0.0)
         # Allocate OD surplus to zones 50/50 for the map.
         zone_cs += 0.5 * (cs.sum(axis=1) + cs.sum(axis=0))
         # CIVE70120 welfare: exact log-sum CV against the Rule of a Half.
@@ -785,6 +845,14 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     ext_daily = {k: -car_vkm_change * float(v) for k, v in ext_units.items()}
     ext_streams = {k: v * days * demand_factor for k, v in ext_daily.items()}
     ext_stream = sum(ext_streams.values()) if ext_streams else np.zeros(horizon)
+    # A5.1 zero-tailpipe savings: the car-km attributed to the cycle shift,
+    # valued at the same externality rates already counted in ext_stream.
+    cycle_ext_daily = {k: cycle_vkm_avoided * float(ext_units.get(k, 0.0))
+                       for k in ("ghg", "air_quality", "noise", "congestion")}
+    health_daily = sum(cycle_health_daily.values())
+    safety_daily = sum(cycle_safety_daily.values())
+    health_stream = np.full(horizon, health_daily * days) * demand_factor
+    safety_stream = np.full(horizon, safety_daily * days) * demand_factor
 
     capex_total_m = float(appraisal["capex_m"]) * (1.0 + float(appraisal["optimism_bias_pct"]) / 100.0)
     construction = max(1, int(appraisal["construction_years"]))
@@ -797,11 +865,13 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     pv_user = _pv(user_stream, df)
     pv_rev = _pv(rev_stream, df)
     pv_ext = _pv(ext_stream, df)
+    pv_health = _pv(health_stream, df)
+    pv_safety = _pv(safety_stream, df)
     pv_capex = _pv(capex_stream, df)
     pv_opex = _pv(opex_stream, df)
-    pv_benefits = pv_user + pv_rev + pv_ext
+    pv_benefits = pv_user + pv_rev + pv_ext + pv_health + pv_safety
     pv_costs = pv_capex + pv_opex
-    bcr = _bcr_from_pv(pv_user, pv_rev, pv_ext, pv_capex, pv_opex)
+    bcr = _bcr_from_pv(pv_user + pv_health + pv_safety, pv_rev, pv_ext, pv_capex, pv_opex)
     annual = []
     for y in range(horizon):
         annual.append({
@@ -818,12 +888,20 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                   for p in PURPOSES}
     purpose_rev_pv = {p: _pv(np.full(horizon, revenue_daily[p] * days) * demand_factor, df)
                       for p in PURPOSES}
+    cycle_active_pv = {p: _pv(np.full(horizon, (cycle_health_daily[p]
+                                                + cycle_safety_daily[p]) * days)
+                              * demand_factor, df) for p in PURPOSES}
     tee_rows = []
     for p in PURPOSES:
         tee_rows.append({"line_item": f"User benefits - {p}", "business": round(purpose_pv[p] / 1e6, 4) if p == "business" else 0.0,
                          "commuter": round(purpose_pv[p] / 1e6, 4) if p == "commute" else 0.0,
                          "leisure": round(purpose_pv[p] / 1e6, 4) if p == "leisure" else 0.0,
                          "total": round(purpose_pv[p] / 1e6, 4)})
+        tee_rows.append({"line_item": f"Active travel (cycle) - {p}",
+                         "business": round(cycle_active_pv[p] / 1e6, 4) if p == "business" else 0.0,
+                         "commuter": round(cycle_active_pv[p] / 1e6, 4) if p == "commute" else 0.0,
+                         "leisure": round(cycle_active_pv[p] / 1e6, 4) if p == "leisure" else 0.0,
+                         "total": round(cycle_active_pv[p] / 1e6, 4)})
     tee_rows.append({"line_item": "Fare revenue (transfer)", "business": round(purpose_rev_pv["business"] / 1e6, 4),
                      "commuter": round(purpose_rev_pv["commute"] / 1e6, 4),
                      "leisure": round(purpose_rev_pv["leisure"] / 1e6, 4),
@@ -863,6 +941,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         {"category": "Noise", "type": "Benefit", "value_m": round(ext_pv.get("noise", 0.0) / 1e6, 4)},
         {"category": "Congestion", "type": "Benefit", "value_m": round(ext_pv.get("congestion", 0.0) / 1e6, 4)},
         {"category": "Accidents", "type": "Benefit", "value_m": round(ext_pv.get("accidents", 0.0) / 1e6, 4)},
+        {"category": "Physical activity (cycling)", "type": "Benefit", "value_m": round(pv_health / 1e6, 4)},
+        {"category": "Safety (cycling)", "type": "Benefit", "value_m": round(pv_safety / 1e6, 4)},
         {"category": "Exchequer fare revenue", "type": "Benefit", "value_m": round(pv_rev / 1e6, 4)},
         {"category": "Capital costs (incl. optimism bias)", "type": "Cost", "value_m": round(-pv_capex / 1e6, 4)},
         {"category": "Operating costs", "type": "Cost", "value_m": round(-pv_opex / 1e6, 4)},
@@ -877,13 +957,52 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     # Zone benefits for the map (PV GBP m) -------------------------------------------------
     zone_pv = zone_cs * days * float(np.sum(df * demand_factor)) / 1e6
 
+    # WebTAG Unit A5.1 active-mode appraisal block ------------------------------------------
+    cycle_ext_pv = {k: _pv(np.full(horizon, v * days) * demand_factor, df)
+                    for k, v in cycle_ext_daily.items()}
+    cycle_user_pv = _pv(np.full(horizon, cycle_user_daily * days) * demand_factor, df)
+    cycle_health_pv = {p: _pv(np.full(horizon, cycle_health_daily[p] * days)
+                              * demand_factor, df) for p in PURPOSES}
+    cycle_safety_pv = {p: _pv(np.full(horizon, cycle_safety_daily[p] * days)
+                              * demand_factor, df) for p in PURPOSES}
+    cycle_block = {
+        "enabled": bool(base_model.legs.get("commute", {}).get("cycle")
+                        or scheme_model.legs.get("commute", {}).get("cycle")),
+        "web_tag_unit": "A5.1 Active modes",
+        "share_base": demand.mode_share_base.get("cycle", 0.0),
+        "share_scheme": demand.mode_share_scheme.get("cycle", 0.0),
+        "km": {"base_daily": round(cycle_km_base, 3),
+               "scheme_daily": round(cycle_km_scheme, 3),
+               "change_daily": round(cycle_km_scheme - cycle_km_base, 3),
+               "segregated_scheme_daily": round(cycle_km_segregated, 3),
+               "segregated_share": (round(cycle_km_segregated / cycle_km_scheme, 4)
+                                    if cycle_km_scheme > 0 else 0.0)},
+        "user_benefit_m": round(cycle_user_pv / 1e6, 4),
+        "health_benefit_m": round(pv_health / 1e6, 4),
+        "health_gbp_per_cycle_km": health_rate,
+        "safety_benefit_m": round(pv_safety / 1e6, 4),
+        "casualty_gbp_per_km": casualty_rate,
+        "safety_factor": round(safety_factor, 4),
+        "collision_context": {"cycle": collisions.get("cycle"),
+                              "total": collisions.get("total"),
+                              "factor": round(collision_factor, 4)},
+        "health_by_purpose_m": {p: round(cycle_health_pv[p] / 1e6, 4) for p in PURPOSES},
+        "safety_by_purpose_m": {p: round(cycle_safety_pv[p] / 1e6, 4) for p in PURPOSES},
+        "zero_tailpipe_externality_m": {
+            **{k: round(v / 1e6, 4) for k, v in cycle_ext_pv.items()},
+            "total": round(sum(cycle_ext_pv.values()) / 1e6, 4),
+            "note": "Attributed share of the car externality already counted in the AMCB.",
+        },
+    }
+
     # SDI, MC, Tornado ---------------------------------------------------------------------
     access_change_pct = scenario.get("_access_change_pct", 0.0)
     healthy = scenario.get("_healthy_streets")
     trips_change_pct = ((demand.totals["trips_scheme_daily"] - demand.totals["trips_base_daily"])
                         / max(demand.totals["trips_base_daily"], 1e-9) * 100.0)
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
-                    trips_change_pct, equity_flags, healthy_streets=healthy)
+                    trips_change_pct, equity_flags, healthy_streets=healthy,
+                    cycle=cycle_block)
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "capex": capex_stream, "opex": opex_stream,
                "optimism_bias": float(appraisal["optimism_bias_pct"]) / 100.0}
@@ -1010,6 +1129,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                     "change_daily": round(car_vkm_change, 2), "change_pct": round(car_vkm_change_pct, 3),
                     "induced_daily": round(car_vkm_scheme_induced, 2),
                     "full_scheme_daily": round(car_vkm_scheme, 2)},
+        "cycle": cycle_block,
         "zone_benefit_m": {zid: round(float(zone_pv[i]), 6) for i, zid in enumerate(demand.zone_ids)},
         "fare_change_pct": round(fare_change_pct, 3),
         "trips_change_pct": round(trips_change_pct, 3),

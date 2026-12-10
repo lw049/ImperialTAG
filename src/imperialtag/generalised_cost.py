@@ -23,11 +23,13 @@ import numpy as np
 
 from .spatial import haversine_m
 
-MODES = ("rail", "bus", "car")
+MODES = ("rail", "bus", "car", "cycle")
 PURPOSES = ("commute", "business", "leisure")
 
 # Dwell time per intermediate stop, minutes.
 DWELL_MIN = 0.5
+# On-road cycling follows the road network rather than the crow-flies distance.
+CYCLE_ROUTE_FACTOR = 1.2
 
 INF = math.inf
 
@@ -56,8 +58,11 @@ def generalised_cost(leg, vot_hr: float, values: dict) -> float:
     v = vot_hr / 60.0  # GBP per minute
     ict = float(values.get("ict_ivt_discount", 1.0)) if leg.get("ict_equipped") else 1.0
     rti = float(values.get("rti_wait_discount", 1.0)) if leg.get("real_time_info") else 1.0
+    # Cycling effort/risk is a multiplier on in-vehicle time (WebTAG A5.1);
+    # every other mode keeps the neutral 1.0.
+    effort = float(leg.get("ivt_weight", 1.0) or 1.0)
     return (float(leg["fare"])
-            + v * (ict * float(leg["ivt_min"])
+            + v * (ict * effort * float(leg["ivt_min"])
                    + float(values["walk_weight"]) * float(leg["walk_min"])
                    + rti * float(values["wait_weight"]) * float(leg["wait_min"])
                    + float(values["interchange_penalty_min"]) * float(leg["interchanges"])))
@@ -93,6 +98,7 @@ class Leg:
     services: tuple = field(default_factory=tuple)
     ict_equipped: bool = False
     real_time_info: bool = False
+    ivt_weight: float = 1.0
 
     def as_dict(self) -> dict:
         return {"mode": self.mode, "available": self.available,
@@ -100,7 +106,7 @@ class Leg:
                 "wait_min": round(self.wait_min, 4), "interchanges": self.interchanges,
                 "fare": round(self.fare, 4), "distance_km": round(self.distance_km, 4),
                 "services": list(self.services), "ict_equipped": self.ict_equipped,
-                "real_time_info": self.real_time_info}
+                "real_time_info": self.real_time_info, "ivt_weight": self.ivt_weight}
 
 
 def service_is_ict_equipped(service: dict) -> bool:
@@ -281,6 +287,110 @@ def _route_car(zones: list[dict], values: dict) -> dict:
     return out
 
 
+def _cycle_infrastructure(services: list[dict], stations: dict[str, dict]) -> dict:
+    """Undirected dedicated-cycle graph: stop -> [(stop, km, minutes, junction-treated)]."""
+    adj: dict[str, list[tuple[str, float, float, bool]]] = defaultdict(list)
+    for svc in services:
+        if svc.get("mode") != "cycle":
+            continue
+        speed = max(float(svc.get("speed_kmh", 15.5)), 1.0)
+        treated = bool(svc.get("asl") or svc.get("cycle_gate")
+                       or svc.get("junction_treatment"))
+        stops = [s for s in svc.get("stops", []) if s in stations]
+        for a, b in zip(stops[:-1], stops[1:]):
+            km = haversine_m(float(stations[a]["lon"]), float(stations[a]["lat"]),
+                             float(stations[b]["lon"]), float(stations[b]["lat"])) / 1000.0
+            minutes = km / speed * 60.0
+            adj[a].append((b, km, minutes, treated))
+            adj[b].append((a, km, minutes, treated))
+    return adj
+
+
+def _cycle_path(adj, origin_stops: list[str],
+                destination_stops: list[str]) -> tuple[float, float, float] | None:
+    """Fastest dedicated cycle route: (km, minutes, treated-km share) or None."""
+    if not origin_stops or not destination_stops:
+        return None
+    dest = set(destination_stops)
+    # label = (minutes, km, treated km); multi-source Dijkstra over the lane graph.
+    best: dict[str, tuple[float, float, float]] = {}
+    pq: list = []
+    counter = 0
+    for stop in origin_stops:
+        best[stop] = (0.0, 0.0, 0.0)
+        heapq.heappush(pq, (0.0, counter, stop))
+        counter += 1
+    while pq:
+        minutes, _, u = heapq.heappop(pq)
+        label = best.get(u)
+        if label is None or minutes > label[0] + 1e-12:
+            continue
+        if u in dest:
+            _, km, treated_km = label
+            return km, minutes, (treated_km / km if km > 0 else 0.0)
+        for v, seg_km, seg_min, treated in adj.get(u, ()):
+            nxt = (minutes + seg_min, label[1] + seg_km,
+                   label[2] + (seg_km if treated else 0.0))
+            old = best.get(v)
+            if old is not None and nxt[0] >= old[0] - 1e-12:
+                continue
+            best[v] = nxt
+            counter += 1
+            heapq.heappush(pq, (nxt[0], counter, v))
+    return None
+
+
+def _route_cycle(zones: list[dict], services: list[dict], stations: dict[str, dict],
+                 values: dict, variant: str = "base") -> dict:
+    """On-road / dedicated-lane cycle legs for one network variant (WebTAG A5.1).
+
+    The do-minimum is on-road at ``cycle_speed_kmh * 0.85`` with the on-road
+    effort weight.  The scheme uses dedicated ``mode: "cycle"`` services where
+    they connect an O-D pair (segregated effort weight, ASL/cycle-gate junction
+    relief), otherwise improved on-road links when cycle infrastructure exists.
+    """
+    speed = float(values.get("cycle_speed_kmh", 15.5))
+    per_km = float(values.get("cycle_cost_per_km", 0.02))
+    fixed = float(values.get("cycle_fixed_cost", 0.0))
+    w_road = float(values.get("cycle_ivt_weight", 1.35))
+    w_seg = float(values.get("cycle_ivt_weight_segregated", 0.95))
+    junction = float(values.get("cycle_junction_penalty_min", 1.5))
+    has_infra = any(sv.get("mode") == "cycle" for sv in services)
+    adj = _cycle_infrastructure(services, stations) if has_infra else {}
+    zone_stops: dict[str, list[str]] = defaultdict(list)
+    for sid, st in stations.items():
+        zone_stops[st.get("zone")].append(sid)
+    out = {}
+    for o in zones:
+        for d in zones:
+            if o["id"] == d["id"]:
+                continue
+            road_km = haversine_m(float(o["lon"]), float(o["lat"]),
+                                  float(d["lon"]), float(d["lat"])) / 1000.0 \
+                * CYCLE_ROUTE_FACTOR
+            fare = fixed + per_km * road_km
+            ivt = road_km / max(speed * 0.85, 1.0) * 60.0 + junction
+            weight = w_road
+            services_used: tuple = ()
+            distance = road_km
+            if variant == "scheme" and has_infra:
+                path = _cycle_path(adj, zone_stops.get(o["id"], []),
+                                   zone_stops.get(d["id"], []))
+                if path is not None:
+                    distance, minutes, treated = path
+                    ivt = minutes + junction * (1.0 - 0.5 * treated)
+                    weight = w_seg
+                    fare = fixed + per_km * distance
+                    services_used = ("cycle-infra",)
+                else:
+                    ivt = road_km / max(speed, 1.0) * 60.0 + junction * 0.8
+            out[(o["id"], d["id"])] = Leg(
+                mode="cycle", available=True, ivt_min=ivt, walk_min=0.0,
+                wait_min=0.0, interchanges=0, fare=fare, distance_km=distance,
+                services=services_used, ivt_weight=weight)
+    return out
+
+
 @dataclass
 class TransportModel:
     """Leg costs and mode-choice model for one network variant."""
@@ -292,14 +402,28 @@ class TransportModel:
     values: dict
     legs: dict[str, dict[str, dict[tuple[str, str], Leg]]] = field(default_factory=dict)
     _path_cache: dict = field(default_factory=dict, repr=False)
+    # None derives the switch from this variant's own services/targets; run_model
+    # passes one scenario-wide flag so base and scheme always share the choice set.
+    cycle_enabled: bool | None = None
+    variant: str = "base"
 
     def build(self) -> "TransportModel":
+        enabled = self.cycle_enabled
+        if enabled is None:
+            enabled = (any(sv.get("mode") == "cycle" for sv in self.services)
+                       or float((self.values.get("mode_targets") or {}).get("cycle", 0.0)
+                                or 0.0) > 0.0)
+        # Cycle legs do not depend on purpose: route once and share the dict.
+        cycle_legs = (_route_cycle(self.zones, self.services, self.stations,
+                                   self.values, self.variant) if enabled else {})
         for purpose in PURPOSES:
             vot = vot_gbp_per_hour(self.values, purpose)
             per_purpose: dict[str, dict[tuple[str, str], Leg]] = {}
             for mode in MODES:
                 if mode == "car":
                     per_purpose[mode] = _route_car(self.zones, self.values)
+                elif mode == "cycle":
+                    per_purpose[mode] = cycle_legs
                 else:
                     per_purpose[mode] = _route_transit(self.services, self.stations, self.zones,
                                                        self.network, mode, self.values, vot)
@@ -347,6 +471,8 @@ class TransportModel:
                             key = (a, b) if a <= b else (b, a)
                             km = haversine_m(*coords[a], *coords[b]) / 1000.0
                             links[key] = links.get(key, 0.0) + km
+                if not links:
+                    continue
                 out.setdefault((o, d), {})[mode] = links
         self._path_cache[purpose] = out
         return out
@@ -368,15 +494,15 @@ class TransportModel:
         return extra
 
     def mean_path_size(self, purpose: str = "commute") -> dict[str, float]:
-        """Average PS_k per mode over the OD pairs where the mode is available."""
-        totals = {m: 0.0 for m in MODES}
-        counts = {m: 0 for m in MODES}
+        """Average PS_k per mode over the OD pairs where the mode has links."""
+        totals: dict[str, float] = {}
+        counts: dict[str, int] = {}
         for paths in self.path_links(purpose).values():
             ps = path_size_factors(paths)
             for mode, value in ps.items():
-                totals[mode] += value
-                counts[mode] += 1
-        return {m: round(totals[m] / counts[m], 4) if counts[m] else 1.0 for m in MODES}
+                totals[mode] = totals.get(mode, 0.0) + value
+                counts[mode] = counts.get(mode, 0) + 1
+        return {m: round(totals[m] / counts[m], 4) if counts[m] else 1.0 for m in totals}
 
 
 # ---------------------------------------------------------------------------

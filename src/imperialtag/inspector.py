@@ -52,14 +52,17 @@ def _profile_sum(run: dict) -> float:
 def _leg_components(leg, vot_hr: float, values: dict) -> dict:
     v = vot_hr / 60.0
     total = generalised_cost(leg, vot_hr, values)
+    effort = float(getattr(leg, "ivt_weight", 1.0) or 1.0)
     return {
         "fare_gbp": _num(leg.fare),
-        "in_vehicle_gbp": _num(v * leg.ivt_min),
+        "in_vehicle_gbp": _num(v * effort * leg.ivt_min),
         "walk_gbp": _num(v * float(values["walk_weight"]) * leg.walk_min),
         "wait_gbp": _num(v * float(values["wait_weight"]) * leg.wait_min),
         "interchange_gbp": _num(v * float(values["interchange_penalty_min"]) * leg.interchanges),
         "total_gbp": _num(total),
         "ivt_min": _num(leg.ivt_min, 4),
+        "ivt_weight": effort,
+        "distance_km": _num(leg.distance_km, 4),
         "walk_min": _num(leg.walk_min, 4),
         "wait_min": _num(leg.wait_min, 4),
         "interchanges": int(leg.interchanges),

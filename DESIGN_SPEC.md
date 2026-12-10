@@ -164,7 +164,9 @@ Extralight 200, Light 300, Regular 400, Medium 500, Semibold 600, Bold 700, Extr
 | Proposed New | `in_base = false`, `in_scheme = true` | Vermilion `#D9480F` | 5 px with halo |
 | Upgraded | `in_base = true`, `policy_target = true` | Teal `#0F766E` | 4.5 px solid |
 | Bypassed stop | `bypassed = true` | Crimson `#B91C1C` | `X` badge |
+| Cycle lane | `mode = cycle` | Green `#15803D` | 3.5 px solid with dashed casing |
 
+- Green `#15803D` is the cycle semantic colour; it is separate from the Imperial Blue UI chrome.
 - Stations: white circles with a mode-colour stroke; interchange filled Navy.
 - Pan/zoom via pointer drag and wheel; stations clickable and keyboard reachable; selected station ring in Orange Red `#FF4500`.
 - Legend always visible, top-left, on a white card, with layer toggles for zones, corridors and stations.
@@ -201,6 +203,7 @@ English without losing rigour. No jargon for its own sake. No "ICL".
 ## 7. Non-negotiables checklist
 - [ ] Imperial Blue `#0000CD` is the primary blue everywhere; Imperial Blue/Navy stay for UI chrome.
 - [ ] Corridor map semantics use the high-contrast map palette: Baseline `#64748B`, Proposed New `#D9480F`, Upgraded `#0F766E`, Bypassed `#B91C1C`.
+- [ ] Cycle infrastructure uses its semantic green `#15803D`, separate from the Imperial Blue UI chrome.
 - [ ] Leaflet is vendored locally under `static/vendor/` and station coordinates use `L.latLng(lat, lon)`.
 - [ ] Chart series follow the 10-hue sequence.
 - [ ] Fonts are Imperial Sans Display/Text, falling back to Arial.

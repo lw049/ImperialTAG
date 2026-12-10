@@ -145,6 +145,8 @@ def _summary_from_result(result: dict) -> dict:
         "p5": mc.get("p5"), "p50": mc.get("p50"), "p95": mc.get("p95"),
         "prob_bcr_gt_1": mc.get("prob_bcr_gt_1"),
         "mode_shift_pp": mode_shift,
+        "cycle_share_scheme": scheme.get("cycle"),
+        "cycle_shift_pp": mode_shift.get("cycle"),
         "severance_flags": equity.get("zones_flagged", 0),
         "severance_major": equity.get("major", 0),
         "healthy_streets": ({"existing_pct": hs_overall.get("existing_pct"),

@@ -111,7 +111,7 @@ def test_basemap_ui_is_local_and_desaturated():
     assert "saturate(0.35)" in css
 
 
-MAP_PALETTE_TOKENS = ["#D9480F", "#0F766E", "#B91C1C", "#64748B"]
+MAP_PALETTE_TOKENS = ["#D9480F", "#0F766E", "#B91C1C", "#64748B", "#15803D"]
 
 
 def test_map_semantic_palette_is_present_and_documented():

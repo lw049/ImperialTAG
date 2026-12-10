@@ -22,6 +22,8 @@ IMPERIAL_PALETTE = ["#0000CD", "#C71585", "#7B68EE", "#FF4500", "#008080",
                     "#FF0000", "#006400", "#8B4513", "#000080", "#708090"]
 IMPERIAL_BLUE, IMPERIAL_NAVY, IMPERIAL_CREAM = "#0000CD", "#000080", "#FBF7DC"
 IMPERIAL_GREY, IMPERIAL_CHARCOAL, IMPERIAL_SLATE = "#F5F5F5", "#232333", "#708090"
+# High-contrast cycle semantic colour (DESIGN_SPEC map palette).
+IMPERIAL_CYCLE_GREEN = "#15803D"
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +150,20 @@ def build_ast(run: dict) -> dict:
             None)
         add("Social - Journey quality and security", "New rolling stock/buses, lighting and "
             "staffed station environments improve journey quality and security.", None)
+    cyc = ap.get("cycle") or {}
+    if cyc.get("enabled"):
+        km = cyc.get("km") or {}
+        add("Social - Active travel (cycling)",
+            f"Cycle mode share {cyc.get('share_base', 0.0):.1%} -> "
+            f"{cyc.get('share_scheme', 0.0):.1%}; {km.get('change_daily', 0.0):+,.0f} "
+            f"cycle-km/day with {km.get('segregated_share', 0.0):.0%} on segregated "
+            "infrastructure. WebTAG Unit A5.1 physical-activity benefit.",
+            cyc.get("health_benefit_m"))
+        add("Social - Cycling safety",
+            f"Cycle casualty risk at £{cyc.get('casualty_gbp_per_km', 0.0):.2f}/km, "
+            f"Healthy Streets risk factor {cyc.get('safety_factor', 1.0):.2f} and "
+            f"{cyc.get('collision_context', {}).get('cycle') or 0} recorded cycle collisions "
+            "in the junction context.", cyc.get("safety_benefit_m"))
     add("Social - Accessibility", f"Frequency-weighted stop access changes by "
         f"{acc['change_pct']:+.1f}%; {equity['zones_flagged']} vulnerable zones flagged by "
         "the severance audit.", None)
@@ -318,6 +334,8 @@ def assemble_result(run: dict) -> dict:
             "user_benefits_m": ap["user_benefits_m"]["total"],
             "trips_scheme_daily": demand.totals["trips_scheme_daily"],
             "car_vkm_change_daily": ap["car_vkm"]["change_daily"],
+            "cycle_share_scheme": (demand.mode_share_scheme or {}).get("cycle", 0.0),
+            "cycle_km_change_daily": ((ap.get("cycle") or {}).get("km") or {}).get("change_daily", 0.0),
             "accessibility_change_pct": acc["change_pct"],
             "vfm_rating": ap["vfm"],
             "monte_carlo_p_bcr_gt_1": ap["monte_carlo"]["prob_bcr_gt_1"],
@@ -337,6 +355,7 @@ def assemble_result(run: dict) -> dict:
         "future_mobility": ap.get("future_mobility"),
         "stakeholders": ap.get("stakeholders"),
         "healthy_streets": run.get("healthy_streets"),
+        "cycle": ap.get("cycle"),
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
         "map": run["map"],
@@ -520,6 +539,29 @@ def _healthy_streets_markdown(result: dict) -> list[str]:
     return lines
 
 
+def _cycle_markdown(result: dict) -> list[str]:
+    """WebTAG A5.1 cycling appraisal: shares, cycle-km, health, safety and externality."""
+    cyc = result.get("cycle") or {}
+    if not cyc.get("enabled"):
+        return []
+    km = cyc.get("km") or {}
+    ext = cyc.get("zero_tailpipe_externality_m") or {}
+    return ["", "## Cycling appraisal (WebTAG A5.1)", "",
+            _md_table([
+                ["Cycle mode share (base -> scheme)",
+                 f"{cyc.get('share_base', 0.0):.1%} -> {cyc.get('share_scheme', 0.0):.1%}"],
+                ["Cycle-km per day (base / scheme / change)",
+                 f"{km.get('base_daily', 0):,.0f} / {km.get('scheme_daily', 0):,.0f} / "
+                 f"{km.get('change_daily', 0):+,.0f}"],
+                ["Segregated share of scheme cycle-km", f"{km.get('segregated_share', 0.0):.1%}"],
+                ["Physical-activity health benefit (£m PV)", f"{cyc.get('health_benefit_m', 0.0):,.3f}"],
+                ["Casualty safety benefit (£m PV)", f"{cyc.get('safety_benefit_m', 0.0):,.3f}"],
+                ["Zero-tailpipe externality savings (£m PV)", f"{ext.get('total', 0.0):,.3f}"],
+            ], ["A5.1 line item", "Value"]),
+            "", "Health and safety enter the BCR/NPV; the externality savings are the "
+                "cycle-attributed share of the car-km externality already in the AMCB."]
+
+
 def render_report_markdown(result: dict, run: dict) -> str:
     meta, k, ap = result["meta"], result["kpis"], run["appraisal"]
     sc = run["scenario"]
@@ -617,6 +659,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
                               f["reason"]] for f in flags],
                             ["Zone", "Name", "Severity", "Access change", "Reason"])]
     lines += _healthy_streets_markdown(result)
+    lines += _cycle_markdown(result)
     lines += _curriculum_markdown(result)
     lines += [
         "",
@@ -635,7 +678,8 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "## Method",
         "",
         "Demand is generated with a doubly constrained gravity model and a "
-        "three-mode logit (rail, bus, car) calibrated to the scenario's mode targets. "
+        "multi-mode logit (rail, bus, car and cycle) calibrated to the scenario's "
+        "mode targets. "
         "Scheme impacts use the WebTAG M2.1 incremental logit. User benefits use "
         "the Rule of a Half on the change in generalised cost. Values of time are "
         "Business £35/h, Commute £7/h and Leisure £7/h. Benefits and costs are "
@@ -929,7 +973,8 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
     for corridor in corridors:
         if not corridor["in_scheme"]:
             continue
-        color = {"rail": IMPERIAL_BLUE, "bus": IMPERIAL_PALETTE[1]}.get(corridor["mode"], IMPERIAL_SLATE)
+        color = {"rail": IMPERIAL_BLUE, "bus": IMPERIAL_PALETTE[1],
+                 "cycle": IMPERIAL_CYCLE_GREEN}.get(corridor["mode"], IMPERIAL_SLATE)
         pts = [coords[s] for s in corridor["path"] if s in coords]
         if len(pts) > 1:
             ax.plot([p[0] for p in pts], [mercator_y(p[1]) for p in pts], color=color,

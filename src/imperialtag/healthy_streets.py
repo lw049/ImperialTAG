@@ -401,6 +401,21 @@ def appraisal_summary(result: dict) -> dict:
     }
 
 
+def cycle_safety_factor(result: dict | None) -> float:
+    """Risk multiplier for cycling from the 'People feel safe' and active-travel gains.
+
+    A junction that improves perceived safety and active-travel quality lowers
+    the casualty risk per cycle-km; the factor is floored at 0.5 so one audit
+    cannot remove all risk.
+    """
+    if not result:
+        return 1.0
+    safety = max(indicator_delta(result, "People feel safe"), 0.0) / 100.0
+    active = max(indicator_delta(
+        result, "People choose to walk, cycle and use public transport"), 0.0) / 100.0
+    return max(0.5, 1.0 - 0.5 * safety - 0.2 * active)
+
+
 def validate_healthy_streets(block: Any) -> list[str]:
     """Schema-level validation for a scenario ``healthy_streets`` block."""
     if block is None:

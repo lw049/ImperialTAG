@@ -267,10 +267,18 @@ def calibrate_asc_matrix(costs: np.ndarray, modes: list[str], targets: dict,
     """Vectorised ASC calibration to target aggregate shares.
 
     ``weights`` (one per OD row) let the calibration match demand-weighted
-    shares rather than an unweighted average over the matrix.
+    shares rather than an unweighted average over the matrix.  Alternatives
+    that are unavailable in every row are held at zero and dropped from the
+    target normalisation, so an omitted mode cannot distort the others.
     """
     n, m = costs.shape[0], costs.shape[1]
-    target = np.array([max(float(targets.get(k, 0.0)), 1e-9) for k in modes])
+    available = np.isfinite(costs).any(axis=0)
+    target = np.array([max(float(targets.get(k, 0.0)), 1e-9) if available[i] else 0.0
+                       for i, k in enumerate(modes)])
+    if target.sum() <= 0:
+        target = available.astype(float)
+        if target.sum() <= 0:
+            return np.zeros(m)
     target = target / target.sum()
     w = np.ones(n) if weights is None else np.asarray(weights, dtype=float)
     w = w / max(w.sum(), 1e-12)
@@ -279,11 +287,15 @@ def calibrate_asc_matrix(costs: np.ndarray, modes: list[str], targets: dict,
         shares = logit_share_matrix(costs, lam, asc, extra)
         agg = (shares * w[:, None]).sum(axis=0)
         agg = np.maximum(agg, 1e-12)
-        step = np.log(target / agg)
+        step = np.zeros(m)
+        active = available & (target > 0)
+        step[active] = np.log(target[active] / agg[active])
         asc += step
-        asc -= asc.mean()
+        if available.any():
+            asc[available] -= asc[available].mean()
         if np.max(np.abs(step)) < tol:
             break
+    asc[~available] = 0.0
     return asc
 
 

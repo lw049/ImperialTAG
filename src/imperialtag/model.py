@@ -114,7 +114,10 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     healthy = evaluate_healthy_streets(hs_block) if hs_block else None
 
     walk = build_walk_network(scenario, use_osm=use_osm)
-    base_model = TransportModel(base_zones, stations, base_services, walk, values).build()
+    cycle_enabled = (any(sv.get("mode") == "cycle" for sv in scenario["services"])
+                     or float((values.get("mode_targets") or {}).get("cycle", 0.0) or 0.0) > 0.0)
+    base_model = TransportModel(base_zones, stations, base_services, walk, values,
+                                cycle_enabled=cycle_enabled, variant="base").build()
     if healthy:
         uplift = junction_uplift(healthy)
         scheme_values = healthy_streets_adjusted_values(
@@ -122,7 +125,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     else:
         scheme_values = values
     scheme_model = TransportModel(scheme_zones, stations, scheme_services, walk,
-                                  scheme_values).build()
+                                  scheme_values, cycle_enabled=cycle_enabled,
+                                  variant="scheme").build()
 
     demand = build_demand(scenario, base_model, scheme_model)
 

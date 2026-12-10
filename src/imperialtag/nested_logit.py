@@ -1,7 +1,7 @@
 """Two-level nested logit with exact log-sum welfare.
 
-Modes are grouped into nests (by default public transport = rail/bus and
-private/active = car/walk).  The nest dissimilarity parameter ``mu`` lies in
+Modes are grouped into nests (by default public transport = rail/bus, active =
+cycle/walk and car on its own).  The nest dissimilarity parameter ``mu`` lies in
 ``(0, 1]``: ``mu = 1`` collapses the model exactly to multinomial logit (MNL),
 while ``mu < 1`` allows correlation between alternatives in the same nest.
 
@@ -38,7 +38,8 @@ from collections.abc import Mapping, Sequence
 
 DEFAULT_NESTS: dict[str, tuple[str, ...]] = {
     "public_transport": ("rail", "bus"),
-    "private_active": ("car", "walk"),
+    "active": ("cycle", "walk"),
+    "car": ("car",),
 }
 
 

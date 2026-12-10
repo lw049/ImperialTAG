@@ -14,7 +14,10 @@
     { key: 'rail', label: 'Rail', colour: '#0000CD' },
     { key: 'bus', label: 'Bus', colour: '#C71585' },
     { key: 'stopping-bus', label: 'Stopping bus', colour: '#008080' },
+    { key: 'cycle', label: 'Cycle', colour: '#15803D' },
   ];
+  // Mode-share chart keeps each mode's semantic colour, cycle in the map green.
+  const MODE_COLOURS = { rail: '#0000CD', bus: '#C71585', car: '#FF4500', cycle: '#15803D' };
   const SDI_LABELS = {
     '-3': 'Large adverse',
     '-2': 'Moderate adverse',
@@ -39,6 +42,8 @@
     capex_m: { input: 'sl-capex', output: 'out-capex', format: (v) => `£${fmtNum(v, 0)}m` },
     land_use_growth_pct: { input: 'sl-land', output: 'out-land', format: (v) => `${v > 0 ? '+' : ''}${fmtNum(v, 0)}%` },
     nest_mu: { input: 'sl-mu', output: 'out-mu', format: (v) => fmtNum(v, 2) },
+    cycle_speed_kmh: { input: 'sl-cycle-speed', output: 'out-cycle-speed', format: (v) => `${fmtNum(v, 1)} km/h` },
+    cycle_ivt_weight: { input: 'sl-cycle-safety', output: 'out-cycle-safety', format: (v) => `${fmtNum(v, 2)}× effort` },
   };
 
   /* ---------------------------------------------------------------------- *
@@ -245,6 +250,7 @@
     const appraisal = scenario?.assumptions?.appraisal || {};
     const growth = appraisal.land_use_growth || {};
     const curriculum = scenario?.assumptions?.curriculum || {};
+    const values = scenario?.assumptions?.values || {};
     return {
       headway_factor: 1,
       fare_factor: 1,
@@ -259,7 +265,9 @@
         access_threshold_min: toNum(curriculum.access_threshold_min) ?? 30,
         mcda_mode: curriculum.mcda_mode || 'basic',
       },
-      nest_mu: toNum(scenario?.assumptions?.values?.nest_mu) ?? 0.5,
+      nest_mu: toNum(values.nest_mu) ?? 0.5,
+      cycle_speed_kmh: toNum(values.cycle_speed_kmh) ?? 15.5,
+      cycle_ivt_weight: toNum(values.cycle_ivt_weight) ?? 1.35,
     };
   }
 
@@ -830,6 +838,7 @@
     const npv = toNum(kpis?.npv_m);
     const access = toNum(kpis?.accessibility_change_pct);
     const car = toNum(kpis?.car_vkm_change_daily);
+    const cycleShare = toNum(kpis?.cycle_share_scheme);
     const probability = asPercent(kpis?.monte_carlo_p_bcr_gt_1);
     return [
       kpiTile('Benefit–cost ratio', bcr === null ? '–' : fmtNum(bcr, 2), '', bcr !== null && bcr < 1 ? 'adverse' : 'primary'),
@@ -838,6 +847,7 @@
       kpiTile('Costs', fmtMoney(kpis?.costs_m), '', 'neutral'),
       kpiTile('Daily trips on scheme', fmtNum(kpis?.trips_scheme_daily, 0), 'trips/day', 'primary'),
       kpiTile('Car vehicle-km change', car === null ? '–' : `${car > 0 ? '+' : ''}${fmtNum(car, 0)}`, 'vkm/day', car !== null && car > 0 ? 'adverse' : car !== null && car < 0 ? 'beneficial' : 'neutral'),
+      kpiTile('Cycle mode share', cycleShare === null ? '–' : fmtPct(cycleShare * 100), '', 'neutral'),
       kpiTile('Accessibility change', fmtSignedPct(access), '', access !== null && access < 0 ? 'adverse' : access !== null && access > 0 ? 'beneficial' : 'neutral'),
       kpiTile('Probability BCR > 1', probability === null ? '–' : fmtPct(probability, 0), '', 'neutral'),
     ].join('');
@@ -938,6 +948,7 @@
     if (value.includes('stop')) return { key: 'stopping-bus', label: 'Stopping bus', colour: '#008080' };
     if (value.includes('rail') || value.includes('train') || value.includes('tube')) return { key: 'rail', label: 'Rail', colour: '#0000CD' };
     if (value.includes('bus')) return { key: 'bus', label: 'Bus', colour: '#C71585' };
+    if (value.includes('cycle') || value.includes('bike')) return { key: 'cycle', label: 'Cycle', colour: '#15803D' };
     if (value.includes('car')) return { key: 'car', label: 'Car', colour: '#FF4500' };
     return { key: value || 'other', label: titleCase(mode || 'Other'), colour: '#708090' };
   }
@@ -1085,7 +1096,7 @@
       return `<li><span class="legend-line" style="border-top-color:${palette.colour};border-top-width:${palette.weight}px"></span>${esc(label)}</li>`;
     }).join('');
 
-    const description = `Map of ${zones.length} zones, ${stations.length} stations and ${corridors.length} corridors over the local basemap. Baseline services are slate, proposed new services vermilion, upgraded services teal, and bypassed stations carry a crimson X. Drag to pan, scroll to zoom, switch the basemap and select a station for details.`;
+    const description = `Map of ${zones.length} zones, ${stations.length} stations and ${corridors.length} corridors over the local basemap. Baseline services are slate, proposed new services vermilion, upgraded services teal, cycle lanes green, and bypassed stations carry a crimson X. Drag to pan, scroll to zoom, switch the basemap and select a station for details.`;
 
     const carPct = (value) => {
       const number = toNum(value);
@@ -1267,17 +1278,20 @@
         .map((point) => L.latLng(Number(point.lat), Number(point.lon)));
       if (path.length < 2) return;
       const klass = serviceClass(corridor);
-      const palette = MAP_PALETTE[klass === 'bypassed' ? 'existing' : klass] || MAP_PALETTE.existing;
+      const isCycle = String(corridor.mode || '').toLowerCase().includes('cycle');
+      const palette = isCycle
+        ? { colour: '#15803D', weight: 3.5, label: 'Cycle lane' }
+        : MAP_PALETTE[klass === 'bypassed' ? 'existing' : klass] || MAP_PALETTE.existing;
       const entries = [];
-      if (klass === 'proposed') {
-        const halo = L.polyline(path, { color: '#FFFFFF', weight: 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layers.groups.corridors);
-        entries.push({ layer: halo, weight: 9, opacity: 0.85 });
+      if (klass === 'proposed' || isCycle) {
+        const halo = L.polyline(path, { color: '#FFFFFF', weight: isCycle ? 7 : 9, opacity: 0.85, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(layers.groups.corridors);
+        entries.push({ layer: halo, weight: isCycle ? 7 : 9, opacity: 0.85 });
       }
       const line = L.polyline(path, {
         color: palette.colour,
         weight: palette.weight,
         opacity: klass === 'bypassed' ? 0.55 : 0.92,
-        dashArray: klass === 'bypassed' ? '7 6' : null,
+        dashArray: klass === 'bypassed' ? '7 6' : (isCycle ? '9 4' : null),
         lineCap: 'round',
         lineJoin: 'round',
       }).addTo(layers.groups.corridors);
@@ -1564,7 +1578,7 @@
       : 'Base versus scheme mode share.';
 
     const rows = modes.map((mode, index) => {
-      const colour = SERIES[index % SERIES.length];
+      const colour = MODE_COLOURS[mode] || SERIES[index % SERIES.length];
       const y = padT + index * rowH;
       const b = Math.max(0, Math.min(1, toNum(base[mode]) ?? 0));
       const s = Math.max(0, Math.min(1, toNum(scheme[mode]) ?? 0));
@@ -3716,7 +3730,7 @@
       return `<div class="authoring-context">
         <p class="authoring-hint">Click stops in order to build the route. Pending: ${stops.length ? stops.map((name) => `<span class="authoring-chip">${esc(name)}</span>`).join(' ') : '<em>none</em>'}</p>
         <div class="authoring-fields">
-          <label class="field"><span class="field-label">Mode</span><select data-link-field="mode">${['rail', 'bus', 'car'].map((mode) => `<option value="${mode}"${authoring.link.mode === mode ? ' selected' : ''}>${titleCase(mode)}</option>`).join('')}</select></label>
+          <label class="field"><span class="field-label">Mode</span><select data-link-field="mode">${['rail', 'bus', 'car', 'cycle'].map((mode) => `<option value="${mode}"${authoring.link.mode === mode ? ' selected' : ''}>${titleCase(mode)}</option>`).join('')}</select></label>
           <label class="field"><span class="field-label">Speed (km/h)</span><input type="number" min="1" step="1" value="${escAttr(authoring.link.speed_kmh)}" data-link-field="speed_kmh"></label>
           <label class="field"><span class="field-label">Headway (min)</span><input type="number" min="1" step="0.5" value="${escAttr(authoring.link.headway_min)}" data-link-field="headway_min"></label>
           <label class="field"><span class="field-label">Fare (£)</span><input type="number" min="0" step="0.1" value="${escAttr(authoring.link.fare)}" data-link-field="fare"></label>

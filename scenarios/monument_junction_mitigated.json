@@ -258,6 +258,45 @@
       "capacity": 90,
       "in_base": false,
       "in_scheme": true
+    },
+    {
+      "id": "cycle-monument-bank-opt2",
+      "name": "Wand-separated cycleway - Monument to Bank (Option 2, ETMO)",
+      "mode": "cycle",
+      "stops": [
+        "st-monument",
+        "st-gracechurch",
+        "st-bank"
+      ],
+      "headway_min": 0.5,
+      "speed_kmh": 16.5,
+      "fare": 0,
+      "capacity": 300,
+      "in_base": false,
+      "in_scheme": true,
+      "policy_target": true,
+      "asl": true,
+      "cycle_gate": true,
+      "segregated": true
+    },
+    {
+      "id": "cycle-tower-bridge-opt2",
+      "name": "Cycle gate - Tower Hill to London Bridge (Option 2, ETMO)",
+      "mode": "cycle",
+      "stops": [
+        "st-tower-hill",
+        "st-monument",
+        "st-london-bridge"
+      ],
+      "headway_min": 0.5,
+      "speed_kmh": 16.5,
+      "fare": 0,
+      "capacity": 300,
+      "in_base": false,
+      "in_scheme": true,
+      "asl": true,
+      "cycle_gate": true,
+      "segregated": true
     }
   ],
   "context": {
@@ -346,9 +385,10 @@
         "leisure": 0.38
       },
       "mode_targets": {
-        "rail": 0.83,
-        "bus": 0.13,
-        "car": 0.04
+        "rail": 0.76,
+        "bus": 0.11,
+        "car": 0.05,
+        "cycle": 0.08
       },
       "max_fare_cap": 8.0
     },
