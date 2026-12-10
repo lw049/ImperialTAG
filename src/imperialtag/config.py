@@ -34,6 +34,11 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "hansen_beta": 0.08,
         "logsum_beta": 0.08,
         "nest_mu": 0.5,
+        # Stochastic assignment levers (see assignment.dial / probit).
+        "dial_theta": 1.0,
+        "probit_sigma": 0.15,
+        "probit_draws": 8,
+        "probit_seed": 2026,
         "walk_speed_kmh": 4.8,
         "car_cost_per_km": 0.35,
         "car_fixed_cost": 4.0,
@@ -278,6 +283,7 @@ def validate_scenario(sc: dict) -> list[str]:
                     ("trips_per_person_day", 0.0, True),
                     ("cycle_cost_per_km", 0.0, False), ("cycle_fixed_cost", 0.0, False),
                     ("cycle_junction_penalty_min", 0.0, False),
+                    ("dial_theta", 0.0, False), ("probit_sigma", 0.0, False),
                     ("health_gbp_per_cycle_km", 0.0, False),
                     ("cycle_casualty_gbp_per_km", 0.0, False),
                     ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
@@ -307,6 +313,19 @@ def validate_scenario(sc: dict) -> list[str]:
                     resolve_nests(values)
                 except ValueError as exc:
                     errors.append(f"'assumptions.values.nests': {exc}")
+            if "probit_draws" in values:
+                try:
+                    draws = int(values["probit_draws"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.values.probit_draws' must be an integer")
+                else:
+                    if draws < 1:
+                        errors.append("'assumptions.values.probit_draws' must be >= 1")
+            if "probit_seed" in values:
+                try:
+                    int(values["probit_seed"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.values.probit_seed' must be an integer")
             shares = values.get("purpose_shares")
             if isinstance(shares, dict):
                 for key, raw in shares.items():

@@ -129,12 +129,14 @@ TOPICS = (
                 "User equilibrium solves Beckmann's programme; system optimal minimises "
                 "total travel time, and the Price of Anarchy measures the cost of selfish "
                 "routing. Frank-Wolfe alternates an all-or-nothing direction with a line "
-                "search. Logit SUE softens route choice with scale theta using successive "
-                "averages."),
+                "search. Stochastic methods soften route choice: Dial loads the shortest-"
+                "path DAG, probit perturbs link costs and averages all-or-nothing loads, "
+                "and both use successive averages to reach equilibrium."),
             "maths": (
                 "t_a(v) = t0*(1 + alpha*(v/C)^gamma). "
                 "UE gap = (TSTT - SPTT)/TSTT; SO gap = (mc.v - mc.y)/(mc.v). "
-                "PoA = TTT(UE)/TTT(SO). SUE: P(p|od) proportional to exp(-theta*t_p)."),
+                "PoA = TTT(UE)/TTT(SO). Dial: L_a = exp(-theta*(t_a - (d_j - d_i))). "
+                "Probit: t_a_perceived = t_a*(1 + sigma*z_a), z ~ N(0,1)."),
         },
         "evidence": (("Assignment enabled", "assignment.enabled"),
                      ("Requested methods", "assignment.requested"),
@@ -144,6 +146,10 @@ TOPICS = (
                      ("UE convergence", "assignment.ue.convergence"),
                      ("UE path-share summary", "assignment.ue.path_share_summary"),
                      ("System optimal", "assignment.so"),
+                     ("Dial", "assignment.dial"),
+                     ("Dial convergence", "assignment.dial.convergence"),
+                     ("Probit SUE", "assignment.probit"),
+                     ("Probit convergence", "assignment.probit.convergence"),
                      ("Logit SUE", "assignment.sue"),
                      ("Price of Anarchy", "assignment.price_of_anarchy")),
         "trace_steps": (),

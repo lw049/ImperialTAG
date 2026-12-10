@@ -194,7 +194,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
         try:
-            from .assignment import build_od_network, frank_wolfe, price_of_anarchy
+            from .assignment import (build_od_network, dial, frank_wolfe,
+                                     price_of_anarchy,
+                                     stochastic_user_equilibrium_probit)
             # Feed the demand model's car OD into the assignment network instead
             # of the synthetic 1%-of-residents flows.
             commute_arrays = demand.purposes["commute"]["arrays"]
@@ -213,11 +215,22 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                              objective="ue", max_iter=100, tol=1e-5)
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="so", max_iter=100, tol=1e-5)
+            dial_result = dial(network["links"], network["paths"], network["od_flows"],
+                               theta=float(values.get("dial_theta", 1.0)),
+                               max_iter=50, tol=1e-4)
+            probit = stochastic_user_equilibrium_probit(
+                network["links"], network["paths"], network["od_flows"],
+                sigma=float(values.get("probit_sigma", 0.15)),
+                draws=int(values.get("probit_draws", 8)),
+                seed=int(values.get("probit_seed", 2026)), max_iter=50, tol=1e-4)
 
             def _summary(res: dict) -> dict:
                 out = {k: res.get(k) for k in
                        ("objective", "total_time", "total_cost", "iterations",
                         "gap", "converged", "objective_value")}
+                for key in ("theta", "sigma", "draws", "seed"):
+                    if key in res:
+                        out[key] = res[key]
                 raw_shares = res.get("path_shares")
                 shares = [] if raw_shares is None else [float(s) for s in raw_shares]
                 out["path_share_summary"] = {
@@ -235,6 +248,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 "links": len(network["links"]), "paths": len(network["paths"]),
                 "od_pairs": len(network.get("od_pairs", [])),
                 "ue": _summary(ue), "so": _summary(so),
+                "dial": _summary(dial_result), "probit": _summary(probit),
                 "price_of_anarchy": price_of_anarchy(ue, so),
             }
         except Exception as exc:  # parallel module may still be landing
