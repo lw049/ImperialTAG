@@ -83,6 +83,16 @@ def _aon_path_flows(P: np.ndarray, od: np.ndarray, group: int,
     return h
 
 
+def _path_shares(path_flows: np.ndarray, n_od: int, group: int) -> np.ndarray:
+    """Normalise path flows to per-OD shares (each OD row sums to one)."""
+    h = np.asarray(path_flows, dtype=float)
+    if h.size == 0 or n_od <= 0 or group <= 0:
+        return np.zeros_like(h)
+    rows = h.reshape(n_od, group)
+    totals = rows.sum(axis=1, keepdims=True)
+    return np.divide(rows, totals, out=np.zeros_like(rows), where=totals > 0).ravel()
+
+
 def _beckmann_value(v: np.ndarray, t0: np.ndarray, capacity: np.ndarray,
                     alpha: np.ndarray, gamma: np.ndarray) -> float:
     """Beckmann integral sum_a int_0^{v_a} t_a(w) dw (CIVE70120 MP1 objective)."""
@@ -124,6 +134,14 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     ``paths`` must be grouped by OD pair (all paths of OD 0, then OD 1, ...) when
     ``od_flows`` holds one demand per OD; one entry per path is also accepted
     (each path is then its own commodity).
+
+    Besides the link solution the result carries teaching traces:
+    ``path_flows`` - the convex combination of all-or-nothing path loadings
+    that reproduces ``link_flows`` (``P @ path_flows == link_flows``);
+    ``path_shares`` - those flows normalised within each OD; and
+    ``convergence`` - one ``{"iteration", "gap", "objective_value"}`` row per
+    iteration, where the gap is measured on the AON direction at the current
+    flows (the returned ``gap`` is re-evaluated on the returned flows).
     """
     if objective not in ("ue", "so"):
         raise ValueError("objective must be 'ue' or 'so'")
@@ -143,6 +161,7 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
         raise ValueError("od_flows must have one entry per path or divide the path set")
 
     v = np.zeros(len(links))
+    h = np.zeros(n_paths)
     if n_paths and od.size:
         # shortcut: fixed path set (no column generation); adequate while the
         # OD path set comes from build_od_network.
@@ -161,19 +180,26 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     it = 0
     converged = False
     gap = math.inf
+    convergence: list[dict] = []
     while it < max_iter:
         it += 1
         t = bpr_time(v, t0, cap, alpha, gamma)
         mc = bpr_marginal_time(v, t0, cap, alpha, gamma)
-        h = _aon_path_flows(P, od, group, mc if objective == "so" else t)
-        y = network_load(P, h)
+        direction = _aon_path_flows(P, od, group, mc if objective == "so" else t)
+        y = network_load(P, direction)
         gap = gap_of(t, mc, y)
+        convergence.append({
+            "iteration": it, "gap": float(gap),
+            "objective_value": float(_beckmann_value(v, t0, cap, alpha, gamma)
+                                     if objective == "ue" else float(v @ t))})
         if gap < tol:
             converged = True
             break
         delta = y - v
         s = _bisection_line_search(v, delta, t0, cap, alpha, gamma, objective)
         v = v + s * delta
+        # Keep the path decomposition consistent with the link flows.
+        h = h + s * (direction - h)
 
     # Report the gap of the returned flows, not of the pre-update iterate.
     t = bpr_time(v, t0, cap, alpha, gamma)
@@ -186,7 +212,9 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     return {"objective": objective, "link_flows": v, "link_times": t,
             "total_time": total_time, "total_cost": total_time,
             "iterations": it, "gap": float(gap), "converged": bool(converged),
-            "objective_value": objective_value}
+            "objective_value": objective_value,
+            "path_flows": h, "path_shares": _path_shares(h, od.size, group),
+            "convergence": convergence}
 
 
 def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
@@ -237,13 +265,18 @@ def _cost_array(cost_matrix, ids: list[str]) -> np.ndarray:
 
 
 def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
-                     speed_kmh: float = 30.0) -> dict:
+                     speed_kmh: float = 30.0, od_matrix=None) -> dict:
     """Derive a link network + shortest-path OD paths from zone geometry and a cost matrix.
 
     Each zone joins its ``k`` nearest neighbours (bidirectional links), then for
     every reachable OD pair ``k`` paths are produced (shortest path plus
     alternatives obtained by re-weighting the first path's links) so the
     returned paths are grouped by OD for :func:`frank_wolfe`.
+
+    ``od_matrix`` optionally supplies an ``(n, n)`` demand matrix aligned to
+    ``zones`` (for example car person-trips from ``DemandResult``).  Positive
+    cells replace the synthetic 1%-of-residents OD flows and zero cells are
+    dropped; ``od_matrix=None`` keeps the original synthetic flows exactly.
     """
     ids = [z["id"] for z in zones]
     n = len(ids)
@@ -309,8 +342,15 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
         return path[::-1]
 
     C = _cost_array(cost_matrix, ids)
+    supplied = None
+    if od_matrix is not None:
+        supplied = np.asarray(od_matrix, dtype=float)
+        if supplied.shape != (n, n):
+            raise ValueError(f"od_matrix must be ({n}, {n}), got {supplied.shape}")
+        if not np.all(np.isfinite(supplied)) or np.any(supplied < 0):
+            raise ValueError("od_matrix must be finite and non-negative")
     # shortcut: 1% of residents travelling in the modelled period keeps the
-    # BPR problem well conditioned; revisit if model.py passes observed flows.
+    # BPR problem well conditioned; used only when no od_matrix is supplied.
     OD_PER_RESIDENT = 0.01
     od_pairs: list[tuple[str, str]] = []
     od_flows: list[float] = []
@@ -326,6 +366,10 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
         for pos, j in enumerate(avail):
             if not np.isfinite(dist[j]):
                 continue
+            flow = (OD_PER_RESIDENT * float(pop[i]) * float(weights[pos])
+                    if supplied is None else float(supplied[i, j]))
+            if flow <= 0:
+                continue
             first = path_to(i, j, prev, prev_link)
             if not first:
                 continue
@@ -337,7 +381,7 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
             while len(group) < kk:  # pad so every OD owns exactly k paths
                 group.append(first)
             od_pairs.append((ids[i], ids[j]))
-            od_flows.append(OD_PER_RESIDENT * float(pop[i]) * float(weights[pos]))
+            od_flows.append(flow)
             paths.extend(group)
     return {"links": links, "paths": paths,
             "od_flows": np.asarray(od_flows, dtype=float), "od_pairs": od_pairs}

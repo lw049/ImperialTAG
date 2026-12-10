@@ -195,20 +195,43 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     else:
         try:
             from .assignment import build_od_network, frank_wolfe, price_of_anarchy
+            # Feed the demand model's car OD into the assignment network instead
+            # of the synthetic 1%-of-residents flows.
+            commute_arrays = demand.purposes["commute"]["arrays"]
+            car_col = MODES.index("car")
+            occupancy = max(float(values.get("car_occupancy", 1.2)), 1e-9)
+            od_vehicles = np.nan_to_num(
+                commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col] / occupancy,
+                nan=0.0, posinf=0.0, neginf=0.0)
+            od_source = "demand.commute.car"
+            if float(od_vehicles.sum()) <= 0:
+                od_vehicles, od_source = None, "synthetic"
             network = build_od_network(base_zones, C1, k=2,
-                                       speed_kmh=float(values.get("car_speed_kmh", 30.0)))
+                                       speed_kmh=float(values.get("car_speed_kmh", 30.0)),
+                                       od_matrix=od_vehicles)
             ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="ue", max_iter=100, tol=1e-5)
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="so", max_iter=100, tol=1e-5)
 
             def _summary(res: dict) -> dict:
-                return {k: res.get(k) for k in
-                        ("objective", "total_time", "total_cost", "iterations",
-                         "gap", "converged", "objective_value")}
+                out = {k: res.get(k) for k in
+                       ("objective", "total_time", "total_cost", "iterations",
+                        "gap", "converged", "objective_value")}
+                raw_shares = res.get("path_shares")
+                shares = [] if raw_shares is None else [float(s) for s in raw_shares]
+                out["path_share_summary"] = {
+                    "paths": len(shares),
+                    "max": round(max(shares), 6) if shares else 0.0,
+                    "mean": round(sum(shares) / len(shares), 6) if shares else 0.0,
+                    "top": [round(s, 6) for s in sorted(shares, reverse=True)[:5]],
+                }
+                out["convergence"] = res.get("convergence")
+                return out
 
             assignment_block = {
                 "enabled": True, "requested": assignment_mode,
+                "od_source": od_source,
                 "links": len(network["links"]), "paths": len(network["paths"]),
                 "od_pairs": len(network.get("od_pairs", [])),
                 "ue": _summary(ue), "so": _summary(so),
