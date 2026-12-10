@@ -7,7 +7,8 @@ import math
 import numpy as np
 
 from .config import scenario_services, scenario_zones
-from .data_pipeline import is_cached, load_dataset
+from .data_pipeline import (is_cached, load_bus_delays, load_dataset,
+                            load_observed_counts, load_stats19)
 from .distribution import _cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values)
@@ -100,6 +101,39 @@ def _lutm_transport_fn(zone_ids, cost, hansen, stations, services, trips):
 def _finite_mean(values) -> float:
     vals = [float(v) for v in (values or {}).values() if math.isfinite(float(v))]
     return float(np.mean(vals)) if vals else 0.0
+
+
+def _observed_data() -> dict:
+    """Observed counts, bus delays and a STATS19 summary for the appraisal.
+
+    Loaded with ``write_fallback=False``: a missing dataset uses the
+    deterministic in-memory fallback, so a model run never mutates data/cache.
+    The block is data only - GEH and bus-delay tests live in ``validation``.
+    """
+    counts = load_observed_counts(write_fallback=False)
+    buses = load_bus_delays(write_fallback=False)
+    stats = load_stats19(write_fallback=False)
+    by_group: dict[str, int] = {}
+    by_severity: dict[str, int] = {}
+    for casualty in stats.get("casualties") or []:
+        group = str(casualty.get("group", "Unknown"))
+        severity = str(casualty.get("severity", "unknown"))
+        by_group[group] = by_group.get(group, 0) + 1
+        by_severity[severity] = by_severity.get(severity, 0) + 1
+    return {
+        "traffic_counts": counts,
+        "bus_delays": buses,
+        "stats19": {"status": stats.get("status"), "counts": stats.get("counts"),
+                    "by_group": by_group, "by_severity": by_severity},
+        "summary": {
+            "count_sites": len(counts.get("observed") or []),
+            "bus_periods": sorted((buses.get("modelled_min") or {}).keys()),
+            "collisions": (stats.get("counts") or {}).get("collisions", 0),
+            "casualties": (stats.get("counts") or {}).get("casualties", 0),
+            "ksi": (stats.get("counts") or {}).get("ksi", 0),
+        },
+        "ready_for": ["validate_counts", "benchmark_bus_delay", "casualty_risk"],
+    }
 
 
 def run_model(scenario: dict, use_osm: bool = True) -> dict:
@@ -346,6 +380,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "healthy_streets": healthy,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
+        "observed_data": _observed_data(),
     }
 
 

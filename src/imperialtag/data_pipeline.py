@@ -1705,15 +1705,28 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
 
 
 
-def load_observed_counts(root: Path | None = None) -> dict:
+def _observed_rows(name: str, root: Path | None, write_fallback: bool):
+    """Cached observed rows, or the deterministic fallback kept in memory.
+
+    ``write_fallback=False`` never mutates ``data/cache``: a missing dataset is
+    served from the same fallback table without writing it or the manifest.
+    """
+    if write_fallback or is_cached(name, root):
+        return load_dataset(name, root)
+    return DATASETS[name]["fallback"]({})
+
+
+def load_observed_counts(root: Path | None = None,
+                         write_fallback: bool = True) -> dict:
     """Observed link counts ready for GEH validation.
 
     Returns ``{"source", "status", "links": [{"label","observed","capacity"}],
     "labels", "observed"}``; ``labels`` and ``observed`` are aligned lists for
     ``validation.validate_counts(modelled, observed, labels)``.  The
-    deterministic demo table is used when no cached dataset exists.
+    deterministic demo table is used when no cached dataset exists, and
+    ``write_fallback=False`` keeps that fallback in memory.
     """
-    rows = load_dataset("traffic_counts", root)
+    rows = _observed_rows("traffic_counts", root, write_fallback)
     entry = load_manifest(root)["datasets"].get("traffic_counts", {})
     links = [{"label": str(row.get("label") or row.get("link_id") or ""),
               "observed": float(row.get("observed_flow", 0) or 0),
@@ -1724,13 +1737,14 @@ def load_observed_counts(root: Path | None = None) -> dict:
             "observed": [row["observed"] for row in links]}
 
 
-def load_bus_delays(root: Path | None = None) -> dict:
+def load_bus_delays(root: Path | None = None, write_fallback: bool = True) -> dict:
     """Bus-delay benchmark rows: modelled and forecast minutes by period.
 
     ``modelled_min`` and ``forecast_min`` feed
     ``validation.benchmark_bus_delay(modelled_min, forecast_min)``.
+    ``write_fallback=False`` keeps a missing dataset's fallback in memory.
     """
-    rows = load_dataset("bus_delays", root)
+    rows = _observed_rows("bus_delays", root, write_fallback)
     entry = load_manifest(root)["datasets"].get("bus_delays", {})
     modelled: dict[str, float] = {}
     forecast: dict[str, float] = {}
@@ -1744,13 +1758,14 @@ def load_bus_delays(root: Path | None = None) -> dict:
             "modelled_min": modelled, "forecast_min": forecast, "rows": rows}
 
 
-def load_stats19(root: Path | None = None) -> dict:
+def load_stats19(root: Path | None = None, write_fallback: bool = True) -> dict:
     """STATS19 collisions flattened for safety analysis.
 
     Returns the collisions with their casualties/vehicles, a flat casualty list
     carrying ``group`` + ``severity`` for ``safety.casualty_risk``, and counts.
+    ``write_fallback=False`` keeps a missing dataset's fallback in memory.
     """
-    records = load_dataset("stats19", root)
+    records = _observed_rows("stats19", root, write_fallback)
     entry = load_manifest(root)["datasets"].get("stats19", {})
     collisions: list[dict] = []
     casualties: list[dict] = []

@@ -358,6 +358,7 @@ def assemble_result(run: dict) -> dict:
         "cycle": ap.get("cycle"),
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
+        "observed_data": run.get("observed_data"),
         "map": run["map"],
         "strategy": strategy_package(run),
         "tables": {

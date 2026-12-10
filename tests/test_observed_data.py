@@ -1,5 +1,7 @@
 """Observed-data loaders: traffic counts, bus delays and STATS19 records."""
 
+import json
+
 import pytest
 
 from imperialtag.data_pipeline import (DATASETS, ensure_dataset, fallback_bus_delays,
@@ -72,3 +74,43 @@ def test_observed_manifest_entries_verify(cache_root):
         assert is_cached(name, cache_root)
     ok, problems = verify_cache(cache_root)
     assert ok, problems
+
+
+def test_read_only_loading_does_not_write_the_cache(cache_root):
+    data = load_observed_counts(cache_root, write_fallback=False)
+    assert data["status"] == "fallback"
+    assert data["observed"]
+    cache = cache_root / "data" / "cache"
+    assert not (cache / "traffic_counts.csv").exists()
+    assert not (cache / "manifest.json").exists()
+
+
+def test_model_and_assembled_result_include_observed_data(toy_scenario):
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+
+    run = run_model(toy_scenario, use_osm=False)
+    block = run["observed_data"]
+    assert block["traffic_counts"]["observed"]
+    assert set(block["bus_delays"]["modelled_min"]) == {"peak", "off_peak"}
+    assert block["stats19"]["counts"]["collisions"] > 0
+    assert block["stats19"]["by_group"]
+    assert block["summary"]["count_sites"] == len(block["traffic_counts"]["observed"])
+    result = assemble_result(run)
+    assert result["observed_data"]["stats19"]["counts"]["ksi"] >= 0
+    json.dumps(result)  # the public result stays JSON-safe
+
+
+def test_teaching_topics_read_observed_data(toy_scenario):
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+    from imperialtag.teaching import lesson
+
+    result = assemble_result(run_model(toy_scenario, use_osm=False))
+    validation = {item["path"]: item for item in
+                  lesson("validation", "practitioner", result=result)["evidence"]}
+    safety = {item["path"]: item for item in
+              lesson("safety", "practitioner", result=result)["evidence"]}
+    assert validation["observed_data.traffic_counts"]["available"] is True
+    assert validation["observed_data.bus_delays"]["available"] is True
+    assert safety["observed_data.stats19"]["available"] is True
