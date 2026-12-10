@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
-from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
+from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, teaching, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
@@ -573,6 +573,31 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._error(400, str(exc))
                 return self._json(200, trace)
+            if path == "/api/teaching":
+                return self._json(200, teaching.catalogue())
+            if path.startswith("/api/teaching/"):
+                topic = unquote(path[len("/api/teaching/"):]).strip("/")
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                if not slug:
+                    return self._error(400, "Query parameter 'scenario' is required")
+                level = (query.get("level", ["foundation"])[0] or "foundation").strip()
+                purpose = (query.get("purpose", ["commute"])[0] or "commute").strip()
+                result = evaluate(slug, {})
+                pair = ((result.get("advanced") or {}).get("inspector") or {}).get("default_pair") or {}
+                origin = (query.get("origin", [pair.get("origin", "")])[0] or "").strip()
+                destination = (query.get("destination", [pair.get("destination", "")])[0] or "").strip()
+                trace = None
+                if origin and destination:
+                    try:
+                        trace = trace_od(result["_run"], origin, destination, purpose)
+                    except ValueError as exc:
+                        return self._error(400, str(exc))
+                try:
+                    lesson = teaching.lesson(topic, level, result=result, trace=trace)
+                except ValueError as exc:
+                    return self._error(404, str(exc))
+                return self._json(200, lesson)
             if path.startswith("/api/research/"):
                 tool = path[len("/api/research/"):].strip("/")
                 query = parse_qs(urlparse(self.path).query)

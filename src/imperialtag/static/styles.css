@@ -3075,3 +3075,137 @@ details.chart-data .table-wrap + .table-wrap {
 .hs-preset-row .field {
   min-width: 260px;
 }
+
+/* Teaching layer ---------------------------------------------------------- */
+.teach-levels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0 16px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--grey);
+}
+
+.teach-level {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--slate-ink);
+  font-family: var(--font-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.teach-level:hover {
+  color: var(--navy);
+}
+
+.teach-level.is-active {
+  background: var(--blue);
+  color: var(--white);
+}
+
+.teach-topics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.teach-topic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--white);
+  color: var(--charcoal);
+  font-family: var(--font-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.teach-topic:hover {
+  border-color: var(--blue);
+  color: var(--navy);
+}
+
+.teach-topic.is-active {
+  border-color: var(--blue);
+  box-shadow: inset 3px 0 0 var(--blue);
+}
+
+.teach-gap {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: rgba(0, 0, 205, 0.08);
+  color: var(--blue);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.teach-narrative {
+  max-width: 78ch;
+  margin: 0 0 20px;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.teach-evidence code {
+  font-size: 0.75rem;
+  color: var(--slate-ink);
+  word-break: break-all;
+}
+
+.teach-value summary {
+  color: var(--blue);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.teach-value pre {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-s);
+  background: var(--grey);
+  font-size: 0.75rem;
+}
+
+.teach-maths {
+  margin-top: 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-m);
+  background: var(--cream);
+}
+
+.teach-maths summary {
+  color: var(--navy);
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.teach-formulas {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding-left: 18px;
+}
+
+.teach-formulas code {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}

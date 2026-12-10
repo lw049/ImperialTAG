@@ -75,6 +75,7 @@
       highlight: null,
     },
     derive: { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null },
+    teaching: { catalogue: null, topic: null, level: 'foundation', lesson: null, loading: false, error: null, seq: 0 },
     studio: defaultStudio(),
   };
 
@@ -323,6 +324,7 @@
     state.evalError = null;
     state.map = { ...state.map, x: 0, y: 0, k: 1, selected: null, highlight: null, view: null };
     state.derive = { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null };
+    state.teaching = { ...state.teaching, topic: null, lesson: null, loading: false, error: null };
     renderAll();
     try {
       const data = await getJSON(`/api/scenario/${encodeURIComponent(slug)}`);
@@ -434,6 +436,22 @@
       loadDerivation();
     });
 
+    // Teaching layer: level and topic switch without recalculating the model.
+    document.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const level = target?.closest('[data-teach-level]');
+      if (level) {
+        state.teaching.level = level.dataset.teachLevel;
+        loadTeachingLesson();
+        return;
+      }
+      const topic = target?.closest('[data-teach-topic]');
+      if (topic) {
+        state.teaching.topic = topic.dataset.teachTopic;
+        loadTeachingLesson();
+      }
+    });
+
     const reset = $('#reset-overrides');
     if (reset) {
       reset.addEventListener('click', () => {
@@ -507,6 +525,7 @@
     $$('.tab-panel').forEach((panel) => {
       panel.hidden = panel.id !== `panel-${name}`;
     });
+    if (name === 'teaching' && !state.teaching.catalogue) loadTeachingCatalogue();
     if (name === 'map') {
       positionStationTooltip();
       setTimeout(() => {
@@ -791,6 +810,7 @@
     renderAppraisal();
     renderHealthyStreets();
     renderCurriculum();
+    renderTeaching();
     renderDistribution();
     renderStrategy();
     renderSensitivity();
@@ -2189,6 +2209,118 @@
       ${curriculumFuture(result.future_mobility)}
       ${curriculumStakeholders(result.stakeholders || {})}
       ${curriculumFiveCases(result.five_cases, result.cases)}
+    </div>`;
+  }
+
+  /* ---------------------------------------------------------------------- *
+   * Teaching layer: progressive lessons over the appraisal contracts
+   * ---------------------------------------------------------------------- */
+  async function loadTeachingCatalogue() {
+    if (!state.slug) return;
+    try {
+      const data = await getJSON('/api/teaching');
+      state.teaching.catalogue = data;
+      if (!state.teaching.topic) state.teaching.topic = data.topics?.[0]?.id || null;
+      renderTeaching();
+      await loadTeachingLesson();
+    } catch (error) {
+      state.teaching.error = error?.message || 'Could not load the teaching catalogue.';
+      renderTeaching();
+    }
+  }
+
+  async function loadTeachingLesson() {
+    if (!state.slug || !state.teaching.topic) return;
+    const seq = ++state.teaching.seq;
+    state.teaching.loading = true;
+    state.teaching.error = null;
+    renderTeaching();
+    try {
+      const query = new URLSearchParams({ scenario: state.slug, level: state.teaching.level });
+      const data = await getJSON(`/api/teaching/${encodeURIComponent(state.teaching.topic)}?${query.toString()}`);
+      if (seq !== state.teaching.seq) return;
+      state.teaching.lesson = data;
+    } catch (error) {
+      if (seq !== state.teaching.seq) return;
+      state.teaching.lesson = null;
+      state.teaching.error = error?.message || 'Could not load this lesson.';
+    } finally {
+      if (seq === state.teaching.seq) {
+        state.teaching.loading = false;
+        renderTeaching();
+      }
+    }
+  }
+
+  function teachValue(value) {
+    if (value === null || value === undefined) return '<span class="muted">Not in this run</span>';
+    if (typeof value === 'number') return esc(fmtNumAuto(value));
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+    if (typeof value === 'string') return esc(value);
+    const json = JSON.stringify(value, null, 2);
+    const label = Array.isArray(value) ? `${value.length} items` : `${Object.keys(value).length} fields`;
+    return `<details class="teach-value"><summary>${esc(label)}</summary><pre>${esc(json)}</pre></details>`;
+  }
+
+  function teachLessonMarkup(lesson) {
+    const evidenceRows = (lesson.evidence || []).map((row) => `<tr>
+      <th scope="row">${esc(row.label)}</th>
+      <td><code>${esc(row.path)}</code></td>
+      <td>${teachValue(row.value)}</td>
+    </tr>`).join('');
+    const formulas = (lesson.formulas || []).map((formula) => `<li><code>${esc(formula)}</code></li>`).join('');
+    const steps = (lesson.maths || []).map((step) => `<li class="trace-step">
+      <div class="trace-head"><span class="trace-n">${esc(step.n)}</span><h3>${esc(step.title)}</h3><span class="trace-unit">${esc(step.units || '')}</span></div>
+      <code class="trace-formula">${esc(step.formula)}</code>
+      <p class="trace-result">${esc(step.result)}</p>
+    </li>`).join('');
+    const trace = lesson.trace || {};
+    const summary = trace.summary || {};
+    const od = trace.available
+      ? `O-D ${trace.origin?.name || trace.origin?.id || '?'} to ${trace.destination?.name || trace.destination?.id || '?'} (${trace.purpose || 'commute'})${summary.pv_m !== undefined ? ` · PV ${fmtMoney(summary.pv_m)}` : ''}`
+      : '';
+    return `<section class="card teach-lesson" aria-labelledby="teach-lesson-title">
+      <div class="card-head"><div>
+        <p class="eyebrow">${esc(lesson.topic?.gap || '')} · ${esc(lesson.level?.label || '')}</p>
+        <h2 id="teach-lesson-title">${esc(lesson.topic?.title || '')}</h2>
+        <p class="card-sub">${esc(lesson.topic?.question || '')}</p>
+      </div></div>
+      <p class="teach-narrative">${esc(lesson.narrative || '')}</p>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Live evidence from the appraisal result">
+        <table class="data-table teach-evidence">
+          <caption>Live evidence read from the current result by dotted path; no number is recomputed.</caption>
+          <thead><tr><th scope="col">Evidence</th><th scope="col">Path</th><th scope="col">Value</th></tr></thead>
+          <tbody>${evidenceRows || '<tr><td colspan="3" class="muted">No evidence paths registered.</td></tr>'}</tbody>
+        </table>
+      </div>
+      <details class="teach-maths">
+        <summary>Show the Maths</summary>
+        ${formulas ? `<div class="section-head"><h3 class="section-title">Formulas</h3></div><ul class="teach-formulas">${formulas}</ul>` : ''}
+        ${od ? `<p class="card-sub">${esc(od)}</p>` : ''}
+        ${steps ? `<ol class="trace-list">${steps}</ol>` : '<p class="muted">No live trace step is registered for this topic in the current run.</p>'}
+      </details>
+    </section>`;
+  }
+
+  function renderTeaching() {
+    const element = $('#panel-teaching');
+    if (!element || gatePanel(element, 'teaching')) return;
+    const teaching = state.teaching;
+    const levels = teaching.catalogue?.levels || [];
+    const topics = teaching.catalogue?.topics || [];
+    const levelButtons = levels.map((level) => `<button type="button" class="teach-level${level.id === teaching.level ? ' is-active' : ''}" data-teach-level="${escAttr(level.id)}" aria-pressed="${level.id === teaching.level}">${esc(level.label)}</button>`).join('');
+    const topicButtons = topics.map((topic) => `<button type="button" class="teach-topic${topic.id === teaching.topic ? ' is-active' : ''}" data-teach-topic="${escAttr(topic.id)}" aria-pressed="${topic.id === teaching.topic}"><span class="teach-gap">${esc(topic.gap)}</span>${esc(topic.title)}</button>`).join('');
+    let body;
+    if (teaching.error) body = stateBlock('error', 'Teaching layer unavailable', teaching.error);
+    else if (!teaching.lesson) body = `<section class="card">${stateBlock(teaching.loading ? 'loading' : 'empty', teaching.loading ? 'Loading lesson' : 'Pick a topic', teaching.loading ? 'Fetching the lesson from the local server…' : 'Choose one of the eight topics above to start.')}</section>`;
+    else body = teachLessonMarkup(teaching.lesson);
+    element.innerHTML = `<div class="stack">
+      <section class="card">
+        ${cardHead('Teaching', 'WebTAG for Dummies', 'teaching-title', 'Three levels of depth over the same appraisal numbers. Switching level or topic never recalculates the model.')}
+        <div class="teach-levels" role="group" aria-label="Teaching level">${levelButtons || '<span class="muted">Loading levels…</span>'}</div>
+        <div class="teach-topics" role="group" aria-label="Teaching topics">${topicButtons || '<span class="muted">Loading topics…</span>'}</div>
+      </section>
+      ${body}
     </div>`;
   }
 
