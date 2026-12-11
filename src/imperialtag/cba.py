@@ -16,6 +16,8 @@ from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
 from .distributional import screen_impacts, severity_label, user_group_casualty_risk
 from .healthy_streets import appraisal_summary, cycle_safety_factor
+from .sdi import (GROUP_SENSITIVITY, SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, clip7,
+                  sdi_a42)
 
 HORIZON_DEFAULT = 60
 
@@ -158,33 +160,8 @@ def ramp_profile(n_years: int, ramp: list[float]) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# SDI 7-point matrix
+# SDI 7-point matrix - TAG A4.2 workflow lives in sdi.py
 # ---------------------------------------------------------------------------
-SDI_SCALE = {-3: "Large adverse", -2: "Moderate adverse", -1: "Slight adverse",
-             0: "Neutral", 1: "Slight beneficial", 2: "Moderate beneficial",
-             3: "Large beneficial"}
-SDI_GROUPS = ["Low income", "Car-free households", "Disabled people", "Young people",
-              "Older people", "Minoritised ethnic groups", "Women"]
-SDI_IMPACTS = ["User benefits", "Affordability", "Accessibility", "Severance",
-               "Accidents", "Physical activity", "Noise"]
-
-_SDI_WEIGHTS = {
-    "Low income": [1.2, 1.5, 1.2, 1.3, 1.0, 1.0, 1.1],
-    "Car-free households": [1.1, 1.3, 1.4, 1.3, 1.0, 1.2, 1.0],
-    "Disabled people": [1.0, 1.2, 1.5, 1.2, 1.1, 0.8, 1.1],
-    "Young people": [0.9, 1.3, 1.0, 1.0, 1.2, 1.1, 0.9],
-    "Older people": [1.0, 1.1, 1.2, 1.1, 1.4, 0.9, 1.2],
-    "Minoritised ethnic groups": [1.1, 1.2, 1.1, 1.1, 1.0, 1.0, 1.1],
-    "Women": [1.0, 1.1, 1.2, 1.1, 1.1, 1.0, 1.1],
-}
-
-
-def _clip7(x: float) -> int:
-    if not math.isfinite(x):
-        return 3 if x > 0 else (-3 if x < 0 else 0)
-    return int(max(-3, min(3, round(x))))
-
-
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
               equity_flags: list[dict], healthy_streets: dict | None = None,
@@ -192,16 +169,16 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               safety: dict | None = None) -> dict:
     """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3.
 
+    Runs the TAG A4.2 workflow in :mod:`imperialtag.sdi` (screening, scoping,
+    significance assessment, distributional analysis, mitigation) and returns
+    its matrix under the legacy keys plus the full workflow as ``a42``.
     ``cycle`` is the WebTAG A5.1 cycle appraisal block: its health and safety
     benefits move Physical activity and Accidents, and a positive cycle-km
     change with falling car-km improves Accessibility and Severance.
-
-    TAG A4.2 post-processing is additive: ``screening`` tests each impact on
-    group spread and magnitude, ``severity`` labels the continuous group
-    scores, and ``user_group_casualty_risk`` prefers observed casualty records
+    ``group_screening``/``severity`` add a continuous-score view, and
+    ``user_group_casualty_risk`` prefers observed casualty records
     (``safety``, the ``safety.casualty_risk`` shape) over the aggregate
-    ``collisions`` context.  ``groups/impacts/matrix/scale/equity_flags`` keep
-    their existing values and keys.
+    ``collisions`` context.
     """
     major = sum(1 for f in equity_flags if f["severity"] == "major")
     moderate = sum(1 for f in equity_flags if f["severity"] == "moderate")
@@ -216,7 +193,7 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
         "Physical activity": 2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0.0),
         "Noise": 2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0.0),
     }
-    base = {impact: _clip7(value) for impact, value in raw.items()}
+    base = {impact: clip7(value) for impact, value in raw.items()}
 
     def shift(impact: str, delta: int) -> None:
         """Apply one integer adjustment to both the matrix and the A4.2 view."""
@@ -241,27 +218,26 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
             shift("Accessibility", 1)
             if car_vkm_change_pct < 0:
                 shift("Severance", 1)
-    matrix = []
-    group_raw: dict[str, dict[str, float]] = {}
-    for group in SDI_GROUPS:
-        weights = _SDI_WEIGHTS[group]
-        group_raw[group] = {impact: raw[impact] * weight
-                            for impact, weight in zip(SDI_IMPACTS, weights)}
-        matrix.append([_clip7(base[impact] * weight)
-                       for impact, weight in zip(SDI_IMPACTS, weights)])
-    screening = screen_impacts(
-        {impact: [group_raw[group][impact] for group in SDI_GROUPS]
-         for impact in SDI_IMPACTS})
-    severity = {
-        group: {impact: severity_label(group_raw[group][impact], SDI_SCALE)
-                for impact in SDI_IMPACTS}
+    a42 = sdi_a42(base, fare_change_pct=fare_change_pct,
+                  access_change_pct=access_change_pct,
+                  car_vkm_change_pct=car_vkm_change_pct,
+                  trips_change_pct=trips_change_pct,
+                  equity_flags=equity_flags, healthy_streets=healthy_streets,
+                  cycle=cycle)
+    group_raw: dict[str, dict[str, float]] = {
+        group: {impact: raw[impact] * weight
+                for impact, weight in zip(SDI_IMPACTS, GROUP_SENSITIVITY[group])}
         for group in SDI_GROUPS}
-    return {"groups": SDI_GROUPS, "impacts": SDI_IMPACTS, "matrix": matrix,
+    return {"groups": SDI_GROUPS, "impacts": SDI_IMPACTS, "matrix": a42["matrix"],
             "scale": {str(k): v for k, v in SDI_SCALE.items()},
-            "equity_flags": equity_flags,
-            "tag_unit": "A4.2",
-            "screening": screening,
-            "severity": severity,
+            "equity_flags": equity_flags, "a42": a42,
+            "group_screening": screen_impacts(
+                {impact: [group_raw[group][impact] for group in SDI_GROUPS]
+                 for impact in SDI_IMPACTS}),
+            "severity": {
+                group: {impact: severity_label(group_raw[group][impact], SDI_SCALE)
+                        for impact in SDI_IMPACTS}
+                for group in SDI_GROUPS},
             "user_group_casualty_risk": user_group_casualty_risk(
                 collisions=collisions, cycle=cycle, safety=safety)}
 
@@ -737,6 +713,22 @@ def _leg_matrix(model, attr: str, fill: float, purpose: str = "commute") -> np.n
     return out
 
 
+def _match_mode_axis(arr: np.ndarray, width: int) -> np.ndarray:
+    """Pad or trim a (..., mode) array to the demand mode axis.
+
+    The opt-in nested-active demand adds walk as an extra alternative after the
+    core modes, so fare/distance matrices built from ``MODES`` need zero padding
+    before they are multiplied by demand arrays.
+    """
+    arr = np.asarray(arr, dtype=float)
+    if arr.shape[-1] == width:
+        return arr
+    if arr.shape[-1] > width:
+        return arr[..., :width]
+    pad = np.zeros(arr.shape[:-1] + (width - arr.shape[-1],))
+    return np.concatenate([arr, pad], axis=-1)
+
+
 def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
              equity_flags: list[dict] | None = None) -> dict:
     equity_flags = equity_flags or []
@@ -806,8 +798,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         cs = arr["cs_ij"]
         user_by_purpose_daily[purpose] = float(cs.sum())
         # Revenue: transit fares only (car costs are private running costs).
-        rev0 = T0m * fare0[purpose]
-        rev1 = T1m * fare1[purpose]
+        rev0 = T0m * _match_mode_axis(fare0[purpose], T0m.shape[2])
+        rev1 = T1m * _match_mode_axis(fare1[purpose], T1m.shape[2])
         rev0_p = float(rev0[:, :, rail_col].sum() + rev0[:, :, bus_col].sum())
         rev1_p = float(rev1[:, :, rail_col].sum() + rev1[:, :, bus_col].sum())
         revenue_base_daily += rev0_p

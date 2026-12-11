@@ -9,14 +9,14 @@ import numpy as np
 from .config import scenario_services, scenario_zones
 from .data_pipeline import (is_cached, load_bus_delays, load_dataset,
                             load_observed_counts, load_stats19)
-from .distribution import _cost_stack, build_demand
+from .distribution import _cost_stack, _extended_cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
 from .cba import appraise
-from . import consensus, data_fusion, inspector, nested_logit, wei
+from . import consensus, cycling, data_fusion, inspector, nested_logit, wei
 
 
 def build_walk_network(scenario: dict, use_osm: bool = True) -> WalkNetwork:
@@ -101,6 +101,44 @@ def _lutm_transport_fn(zone_ids, cost, hansen, stations, services, trips):
 def _finite_mean(values) -> float:
     vals = [float(v) for v in (values or {}).values() if math.isfinite(float(v))]
     return float(np.mean(vals)) if vals else 0.0
+
+
+def _specialist_reports(scenario: dict) -> dict:
+    """Optional junction, validation and safety engines from scenario blocks.
+
+    Each block runs only when the scenario supplies its inputs, so the default
+    appraisal is unchanged.  A malformed block records its error in the block
+    instead of aborting the appraisal.
+    """
+    out: dict = {"junction": None, "validation": None, "safety": None}
+    if scenario.get("junction"):
+        try:
+            from .junction import analyse_junction, junction_from_dict
+
+            block = scenario["junction"]
+            out["junction"] = analyse_junction(
+                junction_from_dict(block),
+                window_h=float(block.get("window_h", 1.0)))
+        except Exception as exc:  # noqa: BLE001 - surfaced in the result
+            out["junction"] = {"error": f"{type(exc).__name__}: {exc}"}
+    if scenario.get("validation"):
+        try:
+            from .validation import validation_report
+
+            payload = scenario["validation"]
+            out["validation"] = validation_report(
+                counts=payload.get("counts"), bus_delay=payload.get("bus_delay"),
+                capacities=payload.get("capacities"))
+        except Exception as exc:  # noqa: BLE001
+            out["validation"] = {"error": f"{type(exc).__name__}: {exc}"}
+    if scenario.get("safety"):
+        try:
+            from .safety import safety_report
+
+            out["safety"] = safety_report(scenario["safety"])
+        except Exception as exc:  # noqa: BLE001
+            out["safety"] = {"error": f"{type(exc).__name__}: {exc}"}
+    return out
 
 
 def _observed_data() -> dict:
@@ -228,8 +266,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
         try:
-            from .assignment import (build_od_network, dial, frank_wolfe,
-                                     price_of_anarchy,
+            from .assignment import (build_od_network, dial, displaced_car_traffic,
+                                     frank_wolfe, price_of_anarchy,
+                                     stochastic_user_equilibrium,
                                      stochastic_user_equilibrium_probit)
             # Feed the demand model's car OD into the assignment network instead
             # of the synthetic 1%-of-residents flows.
@@ -257,6 +296,11 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 sigma=float(values.get("probit_sigma", 0.15)),
                 draws=int(values.get("probit_draws", 8)),
                 seed=int(values.get("probit_seed", 2026)), max_iter=50, tol=1e-4)
+            # 500 MSA iterations no longer converge on the demand-coupled OD;
+            # 2000 reaches the 1e-3 fixed-point tolerance on the benchmark set.
+            sue = stochastic_user_equilibrium(
+                network["links"], network["paths"], network["od_flows"],
+                theta=float(values.get("sue_theta", 1.0)), max_iter=2000, tol=1e-3)
 
             def _summary(res: dict) -> dict:
                 out = {k: res.get(k) for k in
@@ -265,6 +309,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 for key in ("theta", "sigma", "draws", "seed"):
                     if key in res:
                         out[key] = res[key]
+                if "expected_min_cost" in res:
+                    out["expected_min_cost"] = res["expected_min_cost"]
                 raw_shares = res.get("path_shares")
                 shares = [] if raw_shares is None else [float(s) for s in raw_shares]
                 out["path_share_summary"] = {
@@ -283,8 +329,20 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 "od_pairs": len(network.get("od_pairs", [])),
                 "ue": _summary(ue), "so": _summary(so),
                 "dial": _summary(dial_result), "probit": _summary(probit),
+                "sue": _summary(sue),
                 "price_of_anarchy": price_of_anarchy(ue, so),
+                "sue_vs_ue_total_time_pct": (
+                    round((sue["total_time"] - ue["total_time"]) / ue["total_time"] * 100.0, 4)
+                    if ue["total_time"] > 0 else 0.0),
             }
+            # Displaced traffic: reassign the car share of the demand OD matrices
+            # on the base and scheme networks and diff the link flows.
+            assignment_block["displaced_traffic"] = displaced_car_traffic(
+                base_zones, C0, C1,
+                commute_arrays["T0"] * commute_arrays["p0"][:, :, car_col],
+                commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col], k=2,
+                speed_kmh=float(values.get("car_speed_kmh", 30.0)),
+                occupancy=float(values.get("car_occupancy", 1.0)))
         except Exception as exc:  # parallel module may still be landing
             assignment_block = {"enabled": True, "requested": assignment_mode,
                                 "error": f"{type(exc).__name__}: {exc}"}
@@ -360,6 +418,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                           "in_scheme": bool(sv.get("in_scheme", True)),
                           "policy_target": bool(sv.get("policy_target", False))})
 
+    specialists = _specialist_reports(scenario)
     return {
         "scenario": scenario,
         "demand": demand,
@@ -381,6 +440,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "curriculum": curriculum_block,
         "assignment": assignment_block,
         "observed_data": _observed_data(),
+        "junction": specialists["junction"],
+        "validation": specialists["validation"],
+        "safety": specialists["safety"],
     }
 
 
@@ -391,12 +453,18 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
     mu = float(values.get("nest_mu", 0.5))
     lam = float(values["logit_lambda"])
     nests = nested_logit.resolve_nests(values)
+    # The opt-in nested-active demand carries walk, so mirror its alternative
+    # set here; the default demand has the core modes only.
+    modes = list(demand.modes)
+    extended = "walk" in modes
     keys = ("mnl_base", "mnl_scheme", "nl_base", "nl_scheme")
-    acc = {k: np.zeros(len(MODES)) for k in keys}
+    acc = {k: np.zeros(len(modes)) for k in keys}
     cv_mnl = cv_nl = weight_total = 0.0
     for purpose in PURPOSES:
-        c0 = _cost_stack(base_model, purpose)
-        c1 = _cost_stack(scheme_model, purpose)
+        c0 = (_extended_cost_stack(base_model, purpose) if extended
+              else _cost_stack(base_model, purpose))
+        c1 = (_extended_cost_stack(scheme_model, purpose) if extended
+              else _cost_stack(scheme_model, purpose))
         T0 = demand.purposes[purpose]["arrays"]["T0"]
         for i in range(c0.shape[0]):
             for j in range(c0.shape[1]):
@@ -406,9 +474,9 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                 weight = float(T0[i, j])
                 if weight <= 0:
                     continue
-                v0 = {m: -lam * float(row0[k]) for k, m in enumerate(MODES)
+                v0 = {m: -lam * float(row0[k]) for k, m in enumerate(modes)
                       if np.isfinite(row0[k])}
-                v1 = {m: -lam * float(row1[k]) for k, m in enumerate(MODES)
+                v1 = {m: -lam * float(row1[k]) for k, m in enumerate(modes)
                       if np.isfinite(row1[k])}
                 comparison = nested_logit.compare_models(v0, v1, nests, mu, lam)
                 weight_total += weight
@@ -416,16 +484,16 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                                     ("mnl_scheme", comparison["mnl"]["shares_scheme"]),
                                     ("nl_base", comparison["nested"]["shares_base"]),
                                     ("nl_scheme", comparison["nested"]["shares_scheme"])):
-                    for k, mode in enumerate(MODES):
+                    for k, mode in enumerate(modes):
                         acc[key][k] += weight * shares.get(mode, 0.0)
                 cv_mnl += weight * comparison["mnl"]["cv"]
                 cv_nl += weight * comparison["nested"]["cv"]
 
     def shares(key: str) -> dict[str, float]:
         if weight_total <= 0:
-            return {mode: 0.0 for mode in MODES}
+            return {mode: 0.0 for mode in modes}
         return {mode: round(float(acc[key][k] / weight_total), 6)
-                for k, mode in enumerate(MODES)}
+                for k, mode in enumerate(modes)}
 
     mnl_scheme, nl_scheme = shares("mnl_scheme"), shares("nl_scheme")
     return {
@@ -435,7 +503,7 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                 "cv_gbp_weighted": round(cv_mnl / weight_total, 6) if weight_total else 0.0},
         "nested": {"shares_base": shares("nl_base"), "shares_scheme": nl_scheme,
                    "cv_gbp_weighted": round(cv_nl / weight_total, 6) if weight_total else 0.0},
-        "share_difference_scheme": {m: round(nl_scheme[m] - mnl_scheme[m], 6) for m in MODES},
+        "share_difference_scheme": {m: round(nl_scheme[m] - mnl_scheme[m], 6) for m in modes},
         "cv_difference_pct": (round((cv_nl - cv_mnl) / abs(cv_mnl) * 100.0, 4)
                               if cv_mnl else 0.0),
         "red_bus_blue_bus": nested_logit.red_bus_blue_bus(mu),
@@ -517,6 +585,42 @@ def _fusion_report(demand, base_zones) -> dict:
             "attribute_means": attribute_means, "privacy": privacy}
 
 
+def _latent_cycling_report(demand, base_model, scheme_model, values: dict) -> dict:
+    """Latent cycling demand for the base and scheme OD matrices (WebTAG A5.1).
+
+    Cycle is already an alternative when enabled, so this is an independent
+    suppressed-demand estimate: a binary logit between cycling and the best
+    motorised alternative, tapered by distance propensity.
+    """
+    zone_ids = demand.zone_ids
+    lam = float(values.get("logit_lambda", 0.08))
+    report: dict = {}
+    for label, model, matrix in (
+            ("base", base_model, demand.purposes["commute"]["arrays"]["T0"]),
+            ("scheme", scheme_model, demand.purposes["commute"]["arrays"]["T1"])):
+        cost_matrix = model.cost_matrix("commute")
+        cycle_costs = {key: value for key, value in cost_matrix.get("cycle", {}).items()
+                       if math.isfinite(value)}
+        alternative: dict = {}
+        for mode in ("rail", "bus", "car"):
+            for key, value in cost_matrix.get(mode, {}).items():
+                if math.isfinite(value) and value < alternative.get(key, math.inf):
+                    alternative[key] = value
+        trips = {(o, d): float(matrix[i, j])
+                 for i, o in enumerate(zone_ids) for j, d in enumerate(zone_ids)
+                 if i != j}
+        legs = model.legs.get("commute", {}).get("cycle", {})
+        segregated = sum(1 for leg in legs.values()
+                         if leg.services or float(getattr(leg, "ivt_weight", 1.0)) < 1.0)
+        quality = 0.4 + 0.6 * segregated / len(legs) if legs else 0.0
+        report[label] = cycling.latent_cycling_demand(
+            model.zones, cycle_costs, alternative, trips, lam=lam, quality=quality)
+    report["delta_latent_trips"] = round(
+        report["scheme"]["latent_trips"] - report["base"]["latent_trips"], 3)
+    report["unit"] = "latent cycle trips per modelled day"
+    return report
+
+
 def _inspector_report(run_like: dict, wei_result: dict) -> dict:
     reconciliation = inspector.reconcile_od_traces(run_like)
     cs = run_like["demand"].purposes["commute"]["arrays"]["cs_ij"]
@@ -547,6 +651,7 @@ def _advanced_appraisal(scenario, demand, base_model, scheme_model,
         "nested_logit": _nested_logit_report(demand, base_model, scheme_model, values),
         "wei": wei_result,
         "fusion": _fusion_report(demand, base_zones),
+        "latent_cycling": _latent_cycling_report(demand, base_model, scheme_model, values),
         "consensus": consensus.analyse(),
         "inspector": _inspector_report(run_like, wei_result),
     }

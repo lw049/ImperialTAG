@@ -1984,7 +1984,7 @@
 
   function curriculumAssignment(assignment) {
     const title = 'WP1 / WP2 assignment';
-    const head = cardHead('Methods', title, 'cur-assignment-title', 'User equilibrium against system optimal on the commute OD network, with the Price of Anarchy.');
+    const head = cardHead('Methods', title, 'cur-assignment-title', 'User equilibrium, system optimal and logit stochastic user equilibrium on the commute OD network, with the Price of Anarchy.');
     if (!assignment || !Object.keys(assignment).length) {
       return `<section class="card" aria-labelledby="cur-assignment-title">${head}${stateBlock('empty', 'No assignment results', 'The server did not return an assignment block.')}</section>`;
     }
@@ -1996,20 +1996,33 @@
     }
     const ue = assignment.ue || {};
     const so = assignment.so || {};
+    const sue = assignment.sue || {};
     const poa = assignment.price_of_anarchy || {};
     const rows = [
       ['WP1 · User equilibrium', fmtNum(ue.total_time, 1), fmtNum(ue.gap, 6), fmtNum(ue.iterations, 0), ue.converged ? 'Yes' : 'No'],
       ['WP2 · System optimal', fmtNum(so.total_time, 1), fmtNum(so.gap, 6), fmtNum(so.iterations, 0), so.converged ? 'Yes' : 'No'],
     ];
+    if (Object.keys(sue).length) {
+      rows.push([`SUE · Logit stochastic (θ ${fmtNum(sue.theta, 2)})`, fmtNum(sue.total_time, 1), fmtNum(sue.gap, 6), fmtNum(sue.iterations, 0), sue.converged ? 'Yes' : 'No']);
+    }
+    const displaced = assignment.displaced_traffic || {};
+    const displacedRows = (displaced.top_links || []).map((row) => [
+      row.link, fmtNum(row.base_flow, 1), fmtNum(row.scheme_flow, 1),
+      fmtNum(row.displaced_vkm, 1), fmtNum(row.induced_vkm, 1),
+    ]);
     return `<section class="card" aria-labelledby="cur-assignment-title">
       ${head}
-      ${arrayTable('Assignment totals in vehicle-minutes; the gap is the relative equilibrium gap.', ['Objective', 'Total time (veh-min)', 'Gap', 'Iterations', 'Converged'], rows)}
+      ${arrayTable('Assignment totals in vehicle-minutes; the gap is the relative equilibrium gap (SUE: relative fixed-point error).', ['Objective', 'Total time (veh-min)', 'Gap', 'Iterations', 'Converged'], rows)}
       ${statStrip([
         ['Price of Anarchy', fmtNum(poa.poa, 4)],
         ['Efficiency loss', fmtPct(poa.efficiency_loss_pct, 2)],
         ['UE total time', fmtNum(poa.ue_total_time, 0)],
         ['SO total time', fmtNum(poa.so_total_time, 0)],
+        ['SUE vs UE', fmtSignedPct(assignment.sue_vs_ue_total_time_pct)],
+        ['Displaced car-km', fmtNum(displaced.displaced_vkm, 0)],
+        ['Induced car-km', fmtNum(displaced.induced_vkm, 0)],
       ])}
+      ${displacedRows.length ? arrayTable('Link-level displaced car traffic (vehicle-km per modelled period).', ['Link', 'Base flow', 'Scheme flow', 'Displaced vkm', 'Induced vkm'], displacedRows) : ''}
       <p class="card-sub">${esc(`${fmtNum(assignment.links, 0)} links, ${fmtNum(assignment.paths, 0)} paths and ${fmtNum(assignment.od_pairs, 0)} OD pairs are assigned.`)}</p>
     </section>`;
   }
@@ -2190,6 +2203,7 @@
     const assignment = result.assignment || {};
     const chips = [
       ['Deterrence', humanise(settings.deterrence || 'exponential')],
+      ['Mode choice', humanise(settings.mode_choice || 'mnl')],
       ['Accessibility', ACCESS_METHOD_LABELS[curriculum.accessibility_method] || humanise(curriculum.accessibility_method || 'hansen')],
       ['LUTM', settings.lutm_enabled ? `On · ${fmtNum(settings.lutm_years, 0)} years` : 'Off'],
       ['Assignment', humanise(String(assignment.requested || settings.assignment || 'both'))],
@@ -2367,6 +2381,28 @@
     </tr>`).join('');
     const legend = [-3, -2, -1, 0, 1, 2, 3].map((score) => `<span><i class="${sdiCellClass(score)}"></i>${score > 0 ? '+' : ''}${score} · ${esc(scale[String(score)] || SDI_LABELS[String(score)])}</span>`).join('');
 
+    const a42 = sdi.a42 || {};
+    const a42Summary = a42.summary || {};
+    const screening = a42.screening || {};
+    const distributional = a42.distributional || {};
+    const mitigation = Array.isArray(a42.mitigation) ? a42.mitigation : [];
+    const flaggedImpacts = Array.isArray(distributional.impacts_with_disproportionate_effect)
+      ? distributional.impacts_with_disproportionate_effect : [];
+    const a42Card = a42.unit ? `<section class="card" aria-labelledby="sdi-a42-title">
+      <div class="card-head"><div><p class="eyebrow">TAG A4.2</p><h2 id="sdi-a42-title">Distributional workflow</h2><p class="card-sub">${esc(screening.note || 'Screening, scoping, significance and mitigation.')}</p></div></div>
+      ${statStrip([
+        ['Proportionality', titleCase(screening.proportionality || '–')],
+        ['Triggers', fmtNum((screening.triggers || []).length, 0)],
+        ['Overall rating', titleCase(a42Summary.overall_rating || '–')],
+        ['Significant adverse cells', fmtNum(a42Summary.significant_adverse_cells, 0)],
+        ['Mitigation actions', fmtNum(a42Summary.mitigation_actions, 0)],
+      ])}
+      ${flaggedImpacts.length ? arrayTable('Impacts with a disproportionate adverse effect.', ['Impact', 'Groups affected'],
+        flaggedImpacts.map((impact) => [impact, ((distributional.by_impact || {})[impact]?.disproportionate_groups || []).join(', ')])) : ''}
+      ${mitigation.length ? arrayTable('Mitigation for the adverse distributional effects.', ['Impact', 'Groups', 'Action'],
+        mitigation.map((row) => [row.impact, (row.groups || []).join(', '), row.action])) : ''}
+    </section>`;
+
     element.innerHTML = `<div class="stack">
       <section class="card" aria-labelledby="sdi-title">
         <div class="card-head"><div><p class="eyebrow">Distribution</p><h2 id="sdi-title">Social distributional impact</h2><p class="card-sub">Population groups by impact. Scores run from −3 (large adverse) to +3 (large beneficial).</p></div></div>
@@ -2379,6 +2415,7 @@
         </div>
         <div class="sdi-legend" aria-label="SDI score legend">${legend}</div>
       </section>
+      ${a42Card}
     </div>`;
   }
 
@@ -2784,6 +2821,7 @@
         <p class="muted">Nested logit, wider economic impacts, thick+thin data fusion, multi-stakeholder consensus and a glass-box derivation viewer.</p>
       </div>
       ${nestedLogitCard(advanced.nested_logit || {})}
+      ${latentCyclingCard(advanced.latent_cycling || {})}
       ${weiCard(advanced.wei || {})}
       ${fusionCard(advanced.fusion || {})}
       ${consensusCard(advanced.consensus || {})}
@@ -2819,6 +2857,27 @@
       <div class="section-head"><h3 class="section-title">Red-bus / blue-bus IIA bias</h3></div>
       ${arrayTable('Classic bus-correlation example.', ['Model', 'Before', 'After'], redRows)}
       <p class="adv-note">The nested model diverts ${fmtNum(red.iia_bias_pct, 1)}% more demand from the red bus than MNL, which treats every bus line as independent.</p>`);
+  }
+
+  function latentCyclingCard(data) {
+    const base = data.base || {};
+    const scheme = data.scheme || {};
+    const bands = scheme.by_distance_band || {};
+    const rows = Object.entries(bands).map(([band, row]) => [
+      band, fmtNum(row.trips, 0), fmtNum(row.latent, 1),
+      fmtPct((row.latent_share || 0) * 100, 2),
+    ]);
+    const delta = Number(data.delta_latent_trips) || 0;
+    const chips = `<div class="adv-chips">
+      ${metricChip('Base latent trips', fmtNum(base.latent_trips, 1))}
+      ${metricChip('Scheme latent trips', fmtNum(scheme.latent_trips, 1))}
+      ${metricChip('Change', `${delta >= 0 ? '+' : ''}${fmtNum(delta, 1)}`)}
+      ${metricChip('Scheme share', fmtPct((scheme.share_of_trips || 0) * 100, 2))}
+      ${metricChip('Cycle quality', fmtNum(scheme.quality, 2))}
+    </div>`;
+    return advCard('Latent cycling demand', 'Suppressed cycle trips the choice set cannot represent: a binary logit against the best motorised alternative, tapered by distance propensity.', `${chips}
+      ${rows.length ? arrayTable('Scheme latent demand by distance band.', ['Distance band', 'Trips', 'Latent', 'Share'], rows) : ''}
+      <p class="adv-note">Health potential ${fmtNum(scheme.met_minutes, 0)} MET-minutes per modelled day; mean latent trip ${fmtNum(scheme.mean_distance_km, 2)} km.</p>`);
   }
 
   function weiCard(wei) {

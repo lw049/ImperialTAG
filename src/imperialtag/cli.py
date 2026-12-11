@@ -114,6 +114,41 @@ def cmd_research(args: argparse.Namespace) -> int:
         return int(exc.code or 0)
 
 
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    from .calibration import calibrate_counts, load_count_file
+
+    try:
+        scenario = load_scenario(args.scenario)
+        counts = load_count_file(args.counts)
+        report = calibrate_counts(scenario, counts, use_osm=not args.no_osm,
+                                  scale=args.scale, geh_pass=args.geh_pass)
+    except (ScenarioError, ValueError, OSError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        v = report["validation"]
+        print(f"\nCalibration: {report['scenario']}  "
+              f"({report['links_matched']} links matched)")
+        print(f"  {'link':<28}{'modelled':>12}{'observed':>12}{'GEH':>8}  pass")
+        for row in v["rows"][:20]:
+            print(f"  {str(row['label']):<28}{row['modelled']:>12.1f}"
+                  f"{row['observed']:>12.1f}{row['geh']:>8.2f}"
+                  f"  {'yes' if row['passed'] else 'NO'}")
+        print(f"  {v['count_passing']}/{v['count']} links pass "
+              f"GEH < {v['geh_pass_threshold']:g} · RMSE {v['rmse']:.1f} · "
+              f"%RMSE {v['pct_rmse']:.1f} · R2 {v['r2']:.2f}")
+        if report["links_unmatched"]:
+            print(f"  unmatched: {', '.join(report['links_unmatched'])}")
+        if "scale" in report:
+            s = report["scale"]
+            print(f"  scale factor {s['factor']:.4f} -> "
+                  f"{s['validation']['count_passing']}/{s['validation']['count']} pass · "
+                  f"RMSE {s['validation']['rmse']:.1f}")
+    return 0 if report["validation"]["passed"] else 1
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     ok, problems = verify_cache()
     manifest = load_manifest()
@@ -164,6 +199,20 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--online", action="store_true", help="refresh cached datasets from source")
     r.add_argument("--json", action="store_true", help="print the full result JSON")
     r.set_defaults(func=cmd_run)
+
+    c = sub.add_parser("calibrate",
+                       help="validate assigned link flows against observed counts")
+    c.add_argument("--scenario", required=True, help="scenario JSON path or slug")
+    c.add_argument("--counts", required=True,
+                   help="counts JSON: a list or {'counts': [...]} with link_id/count")
+    c.add_argument("--scale", action="store_true",
+                   help="also report the least-squares scale factor")
+    c.add_argument("--geh-pass", type=float, default=5.0,
+                   help="GEH pass threshold (default 5, the TAG convention)")
+    c.add_argument("--no-osm", action="store_true",
+                   help="use the deterministic walk network")
+    c.add_argument("--json", action="store_true", help="print the full report JSON")
+    c.set_defaults(func=cmd_calibrate)
 
     d = sub.add_parser("data", help="download/cache the UK evidence base")
     d.add_argument("--online", action="store_true", help="try live sources before fallbacks")

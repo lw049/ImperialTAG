@@ -217,6 +217,101 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
             "convergence": convergence}
 
 
+def _logit_path_flows(P: np.ndarray, od: np.ndarray, group: int,
+                      times: np.ndarray, theta: float) -> np.ndarray:
+    """Stochastic loading: each OD spreads demand over paths by logit.
+
+    P(path) proportional to exp(-theta * path_time), so unlike
+    :func:`_aon_path_flows` every feasible path carries some flow.  Rows with
+    no feasible path keep zero demand.
+    """
+    h = np.zeros(P.shape[1])
+    if od.size == 0 or group <= 0 or not math.isfinite(theta) or theta <= 0:
+        return h
+    path_times = (P.T @ times).reshape(od.size, group)
+    with np.errstate(invalid="ignore"):
+        z = np.where(np.isfinite(path_times), -theta * path_times, -np.inf)
+    top = np.max(z, axis=1, keepdims=True)
+    top = np.where(np.isfinite(top), top, 0.0)
+    weights = np.exp(z - top)
+    totals = weights.sum(axis=1, keepdims=True)
+    weights = np.divide(weights, totals, out=np.zeros_like(weights), where=totals > 0)
+    return (weights * od[:, None]).ravel()
+
+
+def _expected_min_cost(P: np.ndarray, od: np.ndarray, group: int,
+                       times: np.ndarray, theta: float) -> np.ndarray:
+    """Expected minimum perceived path cost per OD: logit log-sum in cost units."""
+    path_times = (P.T @ times).reshape(od.size, group)
+    out = np.zeros(od.size)
+    for i in range(od.size):
+        costs = path_times[i][np.isfinite(path_times[i])]
+        if costs.size == 0:
+            continue
+        low = float(costs.min())
+        out[i] = low - math.log(float(np.sum(np.exp(-theta * (costs - low))))) / theta
+    return out
+
+
+def stochastic_user_equilibrium(links: list[Link], paths: list[list[str]], od_flows,
+                                theta: float = 1.0, max_iter: int = 1000,
+                                tol: float = 1e-4) -> dict:
+    """Logit Stochastic User Equilibrium by the method of successive averages.
+
+    Path choice is multinomial logit with scale ``theta`` (larger = closer to
+    deterministic user equilibrium; smaller = more dispersion).  The reported
+    ``gap`` is the relative fixed-point error of the logit loading,
+    ``sum_a |y_a - v_a| / sum_a v_a``, which tends to zero at the SUE solution;
+    ``expected_min_cost`` reports the log-sum expected minimum perceived cost.
+    """
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    n_paths = P.shape[1]
+    if od.size == n_paths:
+        group = 1
+    elif od.size > 0 and n_paths % od.size == 0:
+        group = n_paths // od.size
+    else:
+        raise ValueError("od_flows must have one entry per path or divide the path set")
+    if not math.isfinite(theta) or theta <= 0:
+        raise ValueError("theta must be positive")
+
+    v = np.zeros(len(links))
+    if n_paths and od.size:
+        v = network_load(P, _logit_path_flows(
+            P, od, group, bpr_time(v, t0, cap, alpha, gamma), theta))
+
+    def gap_of(t: np.ndarray) -> float:
+        """Relative fixed-point error of the logit loading at current costs."""
+        y = network_load(P, _logit_path_flows(P, od, group, t, theta))
+        total = float(v.sum())
+        return float(np.abs(y - v).sum() / total) if total > 0 else 0.0
+
+    it = 0
+    converged = False
+    for it in range(1, max_iter + 1):
+        t = bpr_time(v, t0, cap, alpha, gamma)
+        y = network_load(P, _logit_path_flows(P, od, group, t, theta))
+        if gap_of(t) < tol:
+            converged = True
+            break
+        v = v + (y - v) / (it + 1)
+
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    sptt = float(np.dot(od, _expected_min_cost(P, od, group, t, theta)))
+    tstt = float(v @ t)
+    return {"objective": "sue", "theta": float(theta), "link_flows": v,
+            "link_times": t, "total_time": tstt, "total_cost": tstt,
+            "expected_min_cost": sptt, "iterations": it,
+            "gap": float(gap_of(t)), "converged": bool(converged),
+            "objective_value": sptt}
+
+
 def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
     """Price of Anarchy UE/SO (CIVE70120 inefficiency of selfish routing).
 
@@ -490,6 +585,27 @@ def _cost_array(cost_matrix, ids: list[str]) -> np.ndarray:
     return arr
 
 
+def _demand_array(od_matrix, ids: list[str]) -> np.ndarray:
+    """Coerce an OD matrix to (n, n); missing pairs and non-finite values are zero."""
+    n = len(ids)
+    if isinstance(od_matrix, dict):
+        index = {z: i for i, z in enumerate(ids)}
+        arr = np.zeros((n, n))
+        for key, value in od_matrix.items():
+            if isinstance(key, tuple) and len(key) == 2:
+                a, b = key
+                if a in index and b in index:
+                    arr[index[a], index[b]] = float(value)
+    else:
+        arr = np.asarray(od_matrix, dtype=float)
+        if arr.shape != (n, n):
+            raise ValueError(f"od_matrix must be ({n}, {n}) or a dict keyed by zone pairs")
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if np.any(arr < 0):
+        raise ValueError("od_matrix must be non-negative")
+    return arr
+
+
 def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
                      speed_kmh: float = 30.0, od_matrix=None) -> dict:
     """Derive a link network + shortest-path OD paths from zone geometry and a cost matrix.
@@ -499,10 +615,11 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
     alternatives obtained by re-weighting the first path's links) so the
     returned paths are grouped by OD for :func:`frank_wolfe`.
 
-    ``od_matrix`` optionally supplies an ``(n, n)`` demand matrix aligned to
-    ``zones`` (for example car person-trips from ``DemandResult``).  Positive
-    cells replace the synthetic 1%-of-residents OD flows and zero cells are
-    dropped; ``od_matrix=None`` keeps the original synthetic flows exactly.
+    ``od_matrix`` optionally supplies an ``(n, n)`` array or
+    ``{(origin, destination): trips}`` mapping aligned to ``zones`` (for example
+    car person-trips from ``DemandResult``).  Positive cells replace the
+    synthetic 1%-of-residents OD flows and zero cells are dropped;
+    ``od_matrix=None`` keeps the original synthetic flows exactly.
     """
     ids = [z["id"] for z in zones]
     n = len(ids)
@@ -515,6 +632,7 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
     emp = np.array([float(z.get("employment", 0.0)) for z in zones])
     if emp.sum() <= 0:
         emp = pop.copy()
+    demand = None if od_matrix is None else _demand_array(od_matrix, ids)
 
     kk = max(1, min(int(k), n - 1))
     edges = set()
@@ -568,15 +686,8 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
         return path[::-1]
 
     C = _cost_array(cost_matrix, ids)
-    supplied = None
-    if od_matrix is not None:
-        supplied = np.asarray(od_matrix, dtype=float)
-        if supplied.shape != (n, n):
-            raise ValueError(f"od_matrix must be ({n}, {n}), got {supplied.shape}")
-        if not np.all(np.isfinite(supplied)) or np.any(supplied < 0):
-            raise ValueError("od_matrix must be finite and non-negative")
     # shortcut: 1% of residents travelling in the modelled period keeps the
-    # BPR problem well conditioned; used only when no od_matrix is supplied.
+    # BPR problem well conditioned; used only when no OD matrix is supplied.
     OD_PER_RESIDENT = 0.01
     od_pairs: list[tuple[str, str]] = []
     od_flows: list[float] = []
@@ -585,15 +696,18 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
         avail = [j for j in range(n) if j != i and np.isfinite(C[i, j])]
         if not avail:
             continue
-        weights = emp[avail] * np.exp(-0.1 * np.minimum(C[i, avail], 700.0))
-        weights = np.maximum(weights, 1e-12)
-        weights = weights / weights.sum()
+        if demand is None:
+            weights = emp[avail] * np.exp(-0.1 * np.minimum(C[i, avail], 700.0))
+            weights = np.maximum(weights, 1e-12)
+            weights = weights / weights.sum()
+        else:
+            weights = demand[i, avail]
         dist, prev, prev_link = shortest(i, {})
         for pos, j in enumerate(avail):
             if not np.isfinite(dist[j]):
                 continue
             flow = (OD_PER_RESIDENT * float(pop[i]) * float(weights[pos])
-                    if supplied is None else float(supplied[i, j]))
+                    if demand is None else float(demand[i, j]))
             if flow <= 0:
                 continue
             first = path_to(i, j, prev, prev_link)
@@ -611,6 +725,74 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
             paths.extend(group)
     return {"links": links, "paths": paths,
             "od_flows": np.asarray(od_flows, dtype=float), "od_pairs": od_pairs}
+
+
+def link_lengths_km(links: list[Link], speed_kmh: float) -> np.ndarray:
+    """Link length in km from free-flow time at the network's free-flow speed."""
+    return np.array([link.t0 / 60.0 * max(float(speed_kmh), 1.0) for link in links],
+                    dtype=float)
+
+
+def displaced_car_traffic(zones: list[dict], cost_base, cost_scheme,
+                          base_od, scheme_od, k: int = 2, speed_kmh: float = 30.0,
+                          occupancy: float = 1.0, top: int = 10) -> dict:
+    """Reassign base and scheme car demand and report link-level displaced car-km.
+
+    ``base_od``/``scheme_od`` are car person-trip matrices (n x n or
+    ``{(origin, destination): trips}``); they are divided by ``occupancy`` to
+    get vehicle demand.  ``cost_base``/``cost_scheme`` are the matching
+    generalised-cost matrices, so each case is assigned on its own network while
+    the zone-centroid link geometry stays shared and comparable.
+
+    ``displaced_vkm`` is the sum of per-link decreases (car traffic removed or
+    displaced), ``induced_vkm`` the sum of increases, and
+    ``net_vkm = scheme - base = induced - displaced``.  ``top_links`` ranks
+    links by displaced vehicle-km.
+    """
+    ids = [z["id"] for z in zones]
+    occupancy = max(float(occupancy), 1e-9)
+    base_arr = _demand_array(base_od, ids) / occupancy
+    scheme_arr = _demand_array(scheme_od, ids) / occupancy
+    base_net = build_od_network(zones, cost_base, k=k, speed_kmh=speed_kmh,
+                                od_matrix=base_arr)
+    scheme_net = build_od_network(zones, cost_scheme, k=k, speed_kmh=speed_kmh,
+                                  od_matrix=scheme_arr)
+    base_ids = [link.id for link in base_net["links"]]
+    if base_ids != [link.id for link in scheme_net["links"]]:
+        raise ValueError("base and scheme networks must share link geometry")
+
+    ue_base = frank_wolfe(base_net["links"], base_net["paths"], base_net["od_flows"],
+                          objective="ue", max_iter=200, tol=1e-6)
+    ue_scheme = frank_wolfe(scheme_net["links"], scheme_net["paths"],
+                            scheme_net["od_flows"], objective="ue",
+                            max_iter=200, tol=1e-6)
+    lengths = link_lengths_km(base_net["links"], speed_kmh)
+    base_flow = np.asarray(ue_base["link_flows"], dtype=float)
+    scheme_flow = np.asarray(ue_scheme["link_flows"], dtype=float)
+    delta = scheme_flow - base_flow
+    displaced = np.maximum(-delta, 0.0)
+    induced = np.maximum(delta, 0.0)
+    rows = [{"link": link_id, "length_km": round(float(lengths[i]), 6),
+             "base_flow": round(float(base_flow[i]), 4),
+             "scheme_flow": round(float(scheme_flow[i]), 4),
+             "delta_flow": round(float(delta[i]), 4),
+             "displaced_vkm": round(float(displaced[i] * lengths[i]), 4),
+             "induced_vkm": round(float(induced[i] * lengths[i]), 4)}
+            for i, link_id in enumerate(base_ids)]
+    rows.sort(key=lambda row: (-row["displaced_vkm"], row["link"]))
+    base_vkm = float(base_flow @ lengths)
+    scheme_vkm = float(scheme_flow @ lengths)
+    return {
+        "unit": "vehicle-km per modelled period",
+        "base_vkm": round(base_vkm, 4), "scheme_vkm": round(scheme_vkm, 4),
+        "net_vkm": round(scheme_vkm - base_vkm, 4),
+        "displaced_vkm": round(float(displaced @ lengths), 4),
+        "induced_vkm": round(float(induced @ lengths), 4),
+        "n_links": len(rows),
+        "top_links": rows[:max(1, int(top))],
+        "converged": bool(ue_base["converged"] and ue_scheme["converged"]),
+        "gap": round(max(float(ue_base["gap"]), float(ue_scheme["gap"])), 6),
+    }
 
 
 # ---------------------------------------------------------------------------
