@@ -1,5 +1,11 @@
 """Phase 1 wiring: junction, validation and safety blocks in the model result."""
 
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from imperialtag.model import run_model
 from imperialtag.reporting import assemble_result
 from imperialtag.teaching import lesson
@@ -66,12 +72,38 @@ def test_assembled_result_and_teaching_see_specialist_blocks(toy_scenario):
     assert result["junction"]["id"] == "monument"
     assert result["validation"]["counts"]["passed"] is True
     assert result["safety"]["before_after"]
+    areas = {row[0] for row in result["ast"]["rows"]}
+    assert {"Social - Junction safety and delay", "Management - Model validation",
+            "Social - Accidents (Empirical Bayes)",
+            "Social - Casualty risk by user group"} <= areas
     evidence = {topic: {item["path"]: item for item in
                         lesson(topic, "practitioner", result=result)["evidence"]}
                 for topic in ("junction", "safety", "validation")}
     assert evidence["junction"]["junction"]["available"] is True
     assert evidence["safety"]["safety"]["available"] is True
     assert evidence["validation"]["validation"]["available"] is True
+
+
+def test_methods_tab_renders_specialist_cards():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "src" / "imperialtag" / "static" / "app.js").read_text(encoding="utf-8")
+    for marker in ("curriculumJunction(result.junction)",
+                   "curriculumValidation(result.validation)",
+                   "curriculumSafety(result.safety)",
+                   "function curriculumJunction",
+                   "function curriculumValidation",
+                   "function curriculumSafety"):
+        assert marker in js, marker
+
+
+def test_frontend_javascript_parses():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    root = Path(__file__).resolve().parents[1]
+    script = root / "src" / "imperialtag" / "static" / "app.js"
+    proc = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_bad_specialist_block_is_reported_not_raised(toy_scenario):

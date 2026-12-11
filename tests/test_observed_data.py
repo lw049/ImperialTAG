@@ -8,7 +8,8 @@ from imperialtag.data_pipeline import (DATASETS, ensure_dataset, fallback_bus_de
                                       fallback_stats19, fallback_traffic_counts,
                                       is_cached, load_bus_delays, load_dataset,
                                       load_manifest, load_observed_counts,
-                                      load_stats19, verify_cache)
+                                      load_stats19, verify_cache,
+                                      verify_observed_data)
 
 
 @pytest.fixture
@@ -99,6 +100,36 @@ def test_model_and_assembled_result_include_observed_data(toy_scenario):
     result = assemble_result(run)
     assert result["observed_data"]["stats19"]["counts"]["ksi"] >= 0
     json.dumps(result)  # the public result stays JSON-safe
+
+
+def test_verify_observed_data_accepts_fallbacks(cache_root):
+    ok, problems = verify_observed_data(cache_root)
+    assert ok, problems
+
+
+def test_verify_observed_data_accepts_cached_files(cache_root):
+    for name in ("traffic_counts", "bus_delays", "stats19"):
+        ensure_dataset(name, root=cache_root)
+    ok, problems = verify_observed_data(cache_root)
+    assert ok, problems
+
+
+def test_verify_observed_data_reports_a_corrupt_cache(cache_root):
+    ensure_dataset("bus_delays", root=cache_root)
+    path = cache_root / "data" / "cache" / DATASETS["bus_delays"]["filename"]
+    path.write_text("period,modelled_min,forecast_min\npeak,not-a-number,3\n",
+                    encoding="utf-8")
+    ok, problems = verify_observed_data(cache_root)
+    assert not ok
+    assert any("bus_delays" in problem for problem in problems)
+
+
+def test_verify_cli_reports_observed_data(cache_root, monkeypatch, capsys):
+    from imperialtag.cli import main
+
+    monkeypatch.setenv("IMPERIALTAG_DATA", str(cache_root / "data"))
+    assert main(["verify"]) == 0
+    assert "Observed data: OK" in capsys.readouterr().out
 
 
 def test_teaching_topics_read_observed_data(toy_scenario):

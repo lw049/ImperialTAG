@@ -17,7 +17,8 @@ from pathlib import Path
 from . import __version__
 from .config import (PROJECT_ROOT, ScenarioError, load_scenario, save_scenario,
                      scenarios_dir, template_scenario)
-from .data_pipeline import DATASETS, ensure_all, load_manifest, verify_cache
+from .data_pipeline import (DATASETS, ensure_all, load_manifest, verify_cache,
+                            verify_observed_data)
 from .model import run_model
 from .reporting import assemble_result, write_outputs
 
@@ -158,7 +159,11 @@ def cmd_verify(args: argparse.Namespace) -> int:
         print(f"  {name:<22}{entry.get('status', '?'):<10}{entry.get('records', 0):>10}")
     for p in problems:
         print(f"  ! {p}")
-    if not ok:
+    observed_ok, observed_problems = verify_observed_data()
+    print(f"Observed data: {'OK' if observed_ok else 'PROBLEMS'}")
+    for p in observed_problems:
+        print(f"  ! {p}")
+    if not ok or not observed_ok:
         return 1
     if args.scenarios:
         failures = 0

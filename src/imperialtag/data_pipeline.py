@@ -1461,6 +1461,9 @@ OBSERVED_STATS19 = (
 )
 
 
+OBSERVED_DATASETS = ("traffic_counts", "bus_delays", "stats19")
+
+
 def fallback_traffic_counts(ctx: dict) -> list[dict]:
     """Deterministic demo link counts (offline fallback)."""
     return [dict(row) for row in OBSERVED_TRAFFIC_COUNTS]
@@ -1788,6 +1791,47 @@ def load_stats19(root: Path | None = None, write_fallback: bool = True) -> dict:
             "collisions": collisions, "casualties": casualties,
             "counts": {"collisions": len(collisions),
                        "casualties": len(casualties), "ksi": ksi}}
+
+
+def verify_observed_data(root: Path | None = None) -> tuple[bool, list[str]]:
+    """Check the observed-data datasets and their loaders.
+
+    A dataset with a manifest entry must still match its checksum; a missing
+    dataset is allowed because every loader has a deterministic fallback.  The
+    loaders are then exercised in read-only mode so a malformed cached file is
+    reported instead of silently falling back.
+    """
+    problems: list[str] = []
+    manifest = load_manifest(root)["datasets"]
+    for name in OBSERVED_DATASETS:
+        if manifest.get(name) and not is_cached(name, root):
+            problems.append(
+                f"{name}: cached file is missing or does not match its manifest checksum")
+    try:
+        counts = load_observed_counts(root, write_fallback=False)
+        if not counts["observed"] or len(counts["observed"]) != len(counts["labels"]):
+            problems.append("traffic_counts: no aligned count pairs")
+        elif any(value < 0 for value in counts["observed"]):
+            problems.append("traffic_counts: negative observed count")
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        problems.append(f"traffic_counts: {type(exc).__name__}: {exc}")
+    try:
+        buses = load_bus_delays(root, write_fallback=False)
+        if not buses["modelled_min"]:
+            problems.append("bus_delays: no modelled periods")
+        elif any(value < 0 for value in buses["modelled_min"].values()):
+            problems.append("bus_delays: negative modelled delay")
+    except Exception as exc:  # noqa: BLE001
+        problems.append(f"bus_delays: {type(exc).__name__}: {exc}")
+    try:
+        stats = load_stats19(root, write_fallback=False)
+        if stats["counts"]["collisions"] <= 0:
+            problems.append("stats19: no collisions")
+        if stats["counts"]["ksi"] > stats["counts"]["casualties"]:
+            problems.append("stats19: KSI exceeds casualties")
+    except Exception as exc:  # noqa: BLE001
+        problems.append(f"stats19: {type(exc).__name__}: {exc}")
+    return (not problems, problems)
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:

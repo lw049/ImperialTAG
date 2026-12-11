@@ -2193,6 +2193,109 @@
     </section>`;
   }
 
+  function curriculumJunction(junction) {
+    const head = cardHead('Methods', 'Signalised junction', 'cur-junction-title', 'Webster timing, queues, buses, pedestrian crossings and conflict exposure from the scenario junction block.');
+    if (!junction) {
+      return `<section class="card" aria-labelledby="cur-junction-title">${head}<p class="card-sub">No junction block in this scenario. Add one under <code>junction</code> in the scenario JSON to analyse a signal plan.</p></section>`;
+    }
+    if (junction.error) {
+      return `<section class="card" aria-labelledby="cur-junction-title">${head}${stateBlock('error', 'Junction unavailable', junction.error)}</section>`;
+    }
+    const timing = junction.timing || {};
+    const sim = junction.simulation || {};
+    const bus = junction.bus || {};
+    const crossing = junction.crossing || {};
+    const conflicts = junction.conflicts || {};
+    const rows = Object.entries(sim.approaches || {}).map(([id, row]) => [
+      id, fmtNum(row.flow_vph, 0), fmtNum(row.capacity_vph, 0),
+      fmtNum(row.degree_of_saturation, 2), fmtNum(row.delay_s, 1),
+      fmtNum(row.queue_avg_veh, 1), row.los,
+    ]);
+    const crossingRows = (crossing.crossings || []).map((row) => [
+      row.approach, fmtNum(row.width_m, 1), fmtNum(row.walk_s, 1),
+      fmtNum(row.average_wait_s, 1), fmtNum(row.max_total_s, 1),
+    ]);
+    const conflictNote = `${(conflicts.ranked || []).length} conflicting movement pairs ranked; `
+      + `${(conflicts.loading_conflicts || []).length} loading conflict(s) inside stages.`;
+    return `<section class="card" aria-labelledby="cur-junction-title">
+      ${head}
+      ${statStrip([
+        ['Cycle', `${fmtNum(timing.cycle_s, 0)} s`],
+        ['Y', fmtNum(timing.y_total, 2)],
+        ['Junction LOS', sim.junction_los],
+        ['Average delay', `${fmtNum(sim.average_delay_s, 1)} s/veh`],
+        ['Bus delay', `${fmtNum(bus.average_bus_delay_s, 1)} s`],
+        ['Pedestrian wait', `${fmtNum(crossing.max_average_wait_s, 1)} s`],
+      ])}
+      ${rows.length ? arrayTable('Approach performance: demand, capacity, degree of saturation, Webster delay, average queue and HCM level of service.', ['Approach', 'Flow', 'Capacity', 'v/c', 'Delay s', 'Queue', 'LOS'], rows) : ''}
+      ${crossingRows.length ? arrayTable('Pedestrian crossings: red wait against walk and clearance time.', ['Approach', 'Width m', 'Walk s', 'Average wait s', 'Max total s'], crossingRows) : ''}
+      <p class="card-sub">${esc(conflictNote)}</p>
+    </section>`;
+  }
+
+  function curriculumValidation(validation) {
+    const head = cardHead('Methods', 'Model validation', 'cur-validation-title', 'GEH count comparison, TfL bus-delay benchmark and a capacity screen.');
+    if (!validation) {
+      return `<section class="card" aria-labelledby="cur-validation-title">${head}<p class="card-sub">No validation block in this scenario. Add one under <code>validation</code> to compare counts and bus delays.</p></section>`;
+    }
+    if (validation.error) {
+      return `<section class="card" aria-labelledby="cur-validation-title">${head}${stateBlock('error', 'Validation unavailable', validation.error)}</section>`;
+    }
+    const counts = validation.counts || {};
+    const bus = validation.bus_delay || {};
+    const caps = validation.capacities || {};
+    const countRows = (counts.rows || []).map((row) => [
+      row.label, fmtNum(row.modelled, 1), fmtNum(row.observed, 1),
+      fmtNum(row.geh, 2), row.passed ? 'Pass' : 'Fail',
+    ]);
+    const busRows = Object.entries(bus.periods || {}).map(([period, row]) => [
+      period, fmtNum(row.modelled, 2), fmtNum(row.forecast, 2),
+      `${row.difference > 0 ? '+' : ''}${fmtNum(row.difference, 2)}`,
+      row.passed ? 'Pass' : 'Fail',
+    ]);
+    return `<section class="card" aria-labelledby="cur-validation-title">
+      ${head}
+      ${statStrip([
+        ['GEH pass', `${fmtNum(counts.count_passing, 0)}/${fmtNum(counts.count, 0)}`],
+        ['%RMSE', fmtNum(counts.pct_rmse, 1)],
+        ['R²', fmtNum(counts.r2, 2)],
+        ['Bus benchmark', bus.passed ? 'Pass' : 'Fail'],
+        ['Overloaded links', fmtNum((caps.overloaded || []).length, 0)],
+      ])}
+      ${countRows.length ? arrayTable('Modelled against observed counts; GEH below 5 is a good match.', ['Label', 'Modelled', 'Observed', 'GEH', 'Result'], countRows) : ''}
+      ${busRows.length ? arrayTable('Bus delay against the TfL forecast (minutes).', ['Period', 'Modelled', 'Forecast', 'Difference', 'Result'], busRows) : ''}
+    </section>`;
+  }
+
+  function curriculumSafety(safety) {
+    const head = cardHead('Methods', 'Safety and casualty risk', 'cur-safety-title', 'Empirical Bayes before-after, near misses and casualty risk by road-user group.');
+    if (!safety) {
+      return `<section class="card" aria-labelledby="cur-safety-title">${head}<p class="card-sub">No safety block in this scenario. Add one under <code>safety</code> to run the EB and casualty analyses.</p></section>`;
+    }
+    if (safety.error) {
+      return `<section class="card" aria-labelledby="cur-safety-title">${head}${stateBlock('error', 'Safety unavailable', safety.error)}</section>`;
+    }
+    const eb = safety.before_after || {};
+    const risk = safety.casualty_risk || {};
+    const riskRows = Object.entries(risk.groups || {}).map(([group, row]) => [
+      group, fmtNum(row.casualties, 0), fmtNum(row.ksi, 0),
+      fmtNum(row.casualty_rate, 4), fmtNum(row.risk_ratio, 2),
+      fmtNum(row.ksi_share, 3),
+    ]);
+    return `<section class="card" aria-labelledby="cur-safety-title">
+      ${head}
+      ${Object.keys(eb).length ? statStrip([
+        ['EB weight', fmtNum(eb.eb_weight, 3)],
+        ['Expected before', fmtNum(eb.expected_before, 2)],
+        ['Expected after', fmtNum(eb.expected_after, 2)],
+        ['Reduction', fmtPct(eb.reduction_pct, 1)],
+        ['95% CI', `${fmtNum(eb.ci95_low, 2)}–${fmtNum(eb.ci95_high, 2)}`],
+        ['p-value', fmtNum(eb.p_value, 4)],
+      ]) : ''}
+      ${riskRows.length ? arrayTable('Casualty and KSI rates by road-user group, with risk ratios against the pooled rate.', ['Group', 'Casualties', 'KSI', 'Casualty rate', 'Risk ratio', 'KSI share'], riskRows) : ''}
+    </section>`;
+  }
+
   function renderCurriculum() {
     const element = $('#panel-curriculum');
     if (!element || gatePanel(element, 'curriculum')) return;
@@ -2218,6 +2321,9 @@
       ${curriculumAccessibility(curriculum)}
       ${curriculumLutm(curriculum)}
       ${curriculumAssignment(assignment)}
+      ${curriculumJunction(result.junction)}
+      ${curriculumValidation(result.validation)}
+      ${curriculumSafety(result.safety)}
       ${curriculumWelfare(result.cv)}
       ${curriculumEmdss(emdss)}
       ${curriculumFuture(result.future_mobility)}
@@ -2401,7 +2507,7 @@
         flaggedImpacts.map((impact) => [impact, ((distributional.by_impact || {})[impact]?.disproportionate_groups || []).join(', ')])) : ''}
       ${mitigation.length ? arrayTable('Mitigation for the adverse distributional effects.', ['Impact', 'Groups', 'Action'],
         mitigation.map((row) => [row.impact, (row.groups || []).join(', '), row.action])) : ''}
-    </section>`;
+    </section>` : '';
 
     element.innerHTML = `<div class="stack">
       <section class="card" aria-labelledby="sdi-title">

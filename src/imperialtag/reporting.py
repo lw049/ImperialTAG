@@ -204,6 +204,57 @@ def build_ast(run: dict) -> dict:
             None, "Beneficial" if stake_summary.get("alignment_score", 0) > 0 else "Adverse",
             "Moderate" if abs(stake_summary.get("alignment_score", 0)) >= 10 else "Slight")
 
+    # Optional specialist engines (scenario junction / validation / safety blocks).
+    junction = run.get("junction") or {}
+    if junction and "error" not in junction:
+        sim = junction.get("simulation") or {}
+        bus = junction.get("bus") or {}
+        crossing = junction.get("crossing") or {}
+        oversaturated = bool(sim.get("oversaturated"))
+        add("Social - Junction safety and delay",
+            f"Signalised junction {junction.get('id', '')}: LOS "
+            f"{sim.get('junction_los', 'A')}, average delay "
+            f"{(sim.get('average_delay_s') or 0.0):.1f} s/veh, worst approach "
+            f"{sim.get('worst_approach') or 'n/a'}, bus delay "
+            f"{(bus.get('average_bus_delay_s') or 0.0):.1f} s, pedestrian max "
+            f"average wait {(crossing.get('max_average_wait_s') or 0.0):.1f} s"
+            f"{' (oversaturated)' if oversaturated else ''}.",
+            None, "Adverse" if oversaturated else "Beneficial",
+            "Moderate" if oversaturated else "Slight")
+    validation = run.get("validation") or {}
+    if validation and "error" not in validation:
+        counts = validation.get("counts") or {}
+        bus = validation.get("bus_delay") or {}
+        caps = validation.get("capacities") or {}
+        add("Management - Model validation",
+            f"GEH: {counts.get('count_passing', 0)}/{counts.get('count', 0)} count pairs "
+            f"pass (threshold {counts.get('geh_pass_threshold', 5):g}); bus-delay "
+            f"benchmark {'pass' if bus.get('passed') else 'fail'}; capacity screen "
+            f"{len(caps.get('overloaded') or [])} overloaded link(s).",
+            None, "Neutral", "Moderate" if validation.get("passed") else "Slight")
+    safety = run.get("safety") or {}
+    if safety and "error" not in safety:
+        eb = safety.get("before_after") or {}
+        reduction = eb.get("reduction_pct")
+        if reduction is not None:
+            add("Social - Accidents (Empirical Bayes)",
+                f"EB before-after: {reduction:+.1f}% change in collisions (index "
+                f"{(eb.get('index_of_effectiveness') or 0):.3f}, 95% CI "
+                f"{(eb.get('ci95_low') or 0):.2f}-{(eb.get('ci95_high') or 0):.2f}, "
+                f"p = {(eb.get('p_value') or 0):.4f}).",
+                None, "Beneficial" if reduction > 0 else "Adverse",
+                "Moderate" if abs(reduction) >= 20 else "Slight")
+        risk = safety.get("casualty_risk") or {}
+        groups = risk.get("groups") or {}
+        if groups:
+            worst = max(groups, key=lambda name: groups[name].get("risk_ratio") or 0.0)
+            add("Social - Casualty risk by user group",
+                f"{len(groups)} road-user groups; highest risk ratio {worst} "
+                f"{(groups[worst].get('risk_ratio') or 0):.2f}; KSI Gini "
+                f"{(risk.get('ksi_gini') or 0):.3f}.",
+                None, "Adverse" if (groups[worst].get("risk_ratio") or 0) > 1 else "Neutral",
+                "Moderate" if (risk.get("ksi_gini") or 0) >= 0.4 else "Slight")
+
     return {"caption": f"Appraisal Summary Table - {scenario['name']}",
             "columns": ["Impact area", "Assessment", "Monetised (£m PV)", "Direction", "Scale"],
             "rows": rows}
