@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from imperialtag.assignment import (Link, frank_wolfe, network_load,
-                                   path_link_incidence, price_of_anarchy)
+                                   path_link_incidence, price_of_anarchy,
+                                   stochastic_user_equilibrium)
 from imperialtag.cba import (ahp_weights, log_sum_cv, rule_of_half_comparison,
                             smarter_weights)
 from imperialtag.data_pipeline import conditional_mean_imputation
@@ -61,6 +62,48 @@ def test_wp2_system_optimal_beats_wp1_and_price_of_anarchy():
     assert poa["poa"] >= 1.0
     assert poa["efficiency_loss_pct"] >= 0.0
     assert poa["so_total_time"] <= poa["ue_total_time"]
+
+
+def test_sue_spreads_demand_and_conserves_flow():
+    links, paths, od = _parallel_network()
+    sue = stochastic_user_equilibrium(links, paths, od, theta=1.0,
+                                      max_iter=5000, tol=1e-5)
+    assert sue["objective"] == "sue" and sue["theta"] == 1.0
+    assert sue["converged"] and sue["gap"] < 1e-4
+    # Demand is conserved and both parallel routes carry flow (unlike AON).
+    assert sue["link_flows"].sum() == pytest.approx(sum(od), rel=1e-9)
+    assert np.all(sue["link_flows"] > 0)
+    ue = frank_wolfe(links, paths, od, objective="ue", max_iter=500, tol=1e-8)
+    assert not np.allclose(sue["link_flows"], ue["link_flows"])
+
+
+def test_sue_approaches_user_equilibrium_as_theta_grows():
+    links, paths, od = _parallel_network()
+    ue = frank_wolfe(links, paths, od, objective="ue", max_iter=500, tol=1e-8)
+    dispersed = stochastic_user_equilibrium(links, paths, od, theta=0.1,
+                                            max_iter=5000, tol=1e-5)
+    sharp = stochastic_user_equilibrium(links, paths, od, theta=100.0,
+                                        max_iter=5000, tol=1e-5)
+    assert abs(sharp["link_flows"][0] - ue["link_flows"][0]) < abs(
+        dispersed["link_flows"][0] - ue["link_flows"][0])
+    assert abs(sharp["total_time"] - ue["total_time"]) < abs(
+        dispersed["total_time"] - ue["total_time"])
+
+
+def test_sue_is_invalid_for_non_positive_theta():
+    links, paths, od = _parallel_network()
+    with pytest.raises(ValueError):
+        stochastic_user_equilibrium(links, paths, od, theta=0.0)
+
+
+def test_run_model_reports_sue_assignment(toy_scenario):
+    from imperialtag.model import run_model
+    block = run_model(toy_scenario, use_osm=False)["assignment"]
+    assert block["enabled"]
+    assert block["sue"]["objective"] == "sue"
+    assert block["sue"]["theta"] == pytest.approx(1.0)
+    assert block["sue"]["gap"] <= 1e-2
+    assert "sue_vs_ue_total_time_pct" in block
 
 
 # ---------------------------------------------------------------------------

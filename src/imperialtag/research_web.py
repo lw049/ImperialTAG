@@ -7,6 +7,11 @@ Serves an Imperial-branded page from ``static/research`` and a small JSON API:
 * ``POST /api/research/abm``          -- six-dimension matrix + tour emissions
 * ``POST /api/research/bid-rent``     -- endogenous land-market clearing
 * ``POST /api/research/governance``   -- Flyvbjerg profile + Five Case matrix
+* ``POST /api/research/validation``   -- GEH counts, TfL bus-delay benchmark, capacity
+* ``POST /api/research/junction``     -- signal timing, queues, bus, crossing, conflicts
+* ``POST /api/research/safety``       -- EB before-after, near misses, casualty risk
+* ``POST /api/research/observations`` -- observed-data schema normalisation
+* ``POST /api/research/cycling``     -- latent cycling demand
 
 The main ImperialTAG web app is untouched: this server only adds new files.
 Run it with ``python -m imperialtag.research_cli serve`` or
@@ -24,12 +29,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .bid_rent import Bidder, Zone, clear_market
+from .cycling import latent_cycling_demand
 from .flyvbjerg_audit import (FAILURE_MODES_BY_MODE, FIVE_CASES,
                              GOVERNANCE_ITEMS, STAGES, governance_gaps,
                              governance_matrix, profile_forecast)
+from .junction import analyse_junction, junction_from_dict
+from .observations import normalise_observations
+from .safety import safety_report
 from .tour_abm import (DIMENSION_INDICATORS, FOUR_STAGE_BASELINE, POLLUTANTS,
                        SIX_DIMENSIONS, TourLeg, compare_tour_vs_trips,
                        evaluate_policy)
+from .validation import TFL_BUS_DELAY_FORECAST_MIN, validation_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 RESEARCH_DIR = STATIC_DIR / "research"
@@ -144,10 +154,60 @@ def api_governance(payload: dict) -> dict:
     }
 
 
+def api_validation(payload: dict) -> dict:
+    """Count/GEH validation, TfL bus-delay benchmarking and a capacity screen."""
+    report = validation_report(counts=payload.get("counts"),
+                               bus_delay=payload.get("bus_delay"),
+                               capacities=payload.get("capacities"))
+    report["tfl_bus_delay_forecast_min"] = dict(TFL_BUS_DELAY_FORECAST_MIN)
+    return report
+
+
+def api_junction(payload: dict) -> dict:
+    """Signal timing, queues, bus, pedestrian and conflict analysis for one junction."""
+    data = payload.get("junction", payload)
+    return analyse_junction(junction_from_dict(data),
+                            bus_share=payload.get("bus_share"),
+                            window_h=float(payload.get("window_h", 1.0)))
+
+
+def api_safety(payload: dict) -> dict:
+    """EB before-after, near-miss, casualty-risk and STATS19 analysis."""
+    return safety_report(payload)
+
+
+def api_observations(payload: dict) -> dict:
+    """Validate and normalise one observed-data record set."""
+    kind = str(payload.get("kind", ""))
+    records = payload.get("records") or []
+    if not isinstance(records, list):
+        raise ValueError("records must be a list of objects")
+    return normalise_observations(kind, records)
+
+
+def api_cycling(payload: dict) -> dict:
+    """Latent cycling demand from zone pairs, costs and trip totals."""
+    cycle_costs, alternative_costs, trips = {}, {}, {}
+    for pair in payload.get("pairs") or []:
+        key = (str(pair["origin"]), str(pair["destination"]))
+        cycle_costs[key] = float(pair.get("cycle_cost", float("inf")))
+        alternative_costs[key] = float(pair.get("alternative_cost", float("inf")))
+        trips[key] = float(pair.get("trips", 0.0))
+    return latent_cycling_demand(
+        payload.get("zones") or [], cycle_costs, alternative_costs, trips,
+        lam=float(payload.get("lam", 0.08)),
+        quality=float(payload.get("quality", 0.5)))
+
+
 POST_ROUTES = {
     "/api/research/abm": api_abm,
     "/api/research/bid-rent": api_bid_rent,
     "/api/research/governance": api_governance,
+    "/api/research/validation": api_validation,
+    "/api/research/junction": api_junction,
+    "/api/research/safety": api_safety,
+    "/api/research/observations": api_observations,
+    "/api/research/cycling": api_cycling,
 }
 
 

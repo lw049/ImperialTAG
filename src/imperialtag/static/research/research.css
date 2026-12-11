@@ -251,6 +251,22 @@ input[type="range"] {
 .status { min-height: 1.25rem; margin: 12px 0 0; font-size: 0.8125rem; color: var(--imperial-slate); }
 .status.is-error { color: var(--crimson); font-weight: 600; }
 
+.json-input {
+  width: 100%; min-height: 220px; padding: 12px; margin: 8px 0 12px;
+  border: 1px solid rgb(112 128 144 / 45%); border-radius: var(--radius-card);
+  background: #fff; color: var(--imperial-charcoal);
+  font: 400 12px/1.5 Consolas, "Liberation Mono", monospace;
+  resize: vertical;
+}
+.json-output {
+  min-height: 220px; max-height: 560px; overflow: auto; margin: 0;
+  padding: 12px; border-radius: var(--radius-card);
+  background: var(--imperial-light-grey); color: var(--imperial-charcoal);
+  font: 400 12px/1.5 Consolas, "Liberation Mono", monospace;
+  white-space: pre-wrap; word-break: break-word;
+}
+.json-input:focus, .json-output:focus { outline: 2px solid var(--imperial-blue); outline-offset: 2px; }
+
 .gap-row { font-size: 0.8125rem; padding: 6px 0; border-bottom: 1px solid rgb(112 128 144 / 20%); }
 .gap-row.ok strong { color: var(--dark-green); }
 .gap-row.warn strong { color: var(--crimson); }

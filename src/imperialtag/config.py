@@ -31,6 +31,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "interchange_penalty_min": 8.0,
         "logit_lambda": 0.08,
         "gravity_lambda": 0.10,
+        "sue_theta": 1.0,
         "hansen_beta": 0.08,
         "logsum_beta": 0.08,
         "nest_mu": 0.5,
@@ -53,7 +54,9 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "cycle_casualty_gbp_per_km": 0.06,
         "trips_per_person_day": 1.8,
         "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
-        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55, "cycle": 0.0},
+        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55, "cycle": 0.0,
+                         # walk is only used by the opt-in nested-active choice.
+                         "walk": 0.15},
         "max_fare_cap": 8.0,
         # Productive in-vehicle time: Wi-Fi/USB-equipped vehicles and real-time
         # passenger information.  Both apply only to equipped legs.
@@ -73,6 +76,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "category_analysis": False,
         "telework_share": 0.0,
         "deterrence": "exponential",       # exponential | power | tanner
+        "mode_choice": "mnl",             # mnl | nested (adds walk + active nest)
         "assignment": "both",             # ue | so | both | off
         "accessibility": "log_sum",       # log_sum | cumulative | hansen
         "access_threshold_min": 30.0,

@@ -24,6 +24,11 @@
         <button class="tab is-active" id="tab-abm" role="tab" aria-selected="true" aria-controls="panel-abm" data-tab="abm" type="button">Tour ABM</button>
         <button class="tab" id="tab-bidrent" role="tab" aria-selected="false" aria-controls="panel-bidrent" data-tab="bidrent" type="button">Bid-rent market</button>
         <button class="tab" id="tab-governance" role="tab" aria-selected="false" aria-controls="panel-governance" data-tab="governance" type="button">Forecast governance</button>
+        <button class="tab" id="tab-validation" role="tab" aria-selected="false" aria-controls="panel-validation" data-tab="validation" type="button">Validation</button>
+        <button class="tab" id="tab-junction" role="tab" aria-selected="false" aria-controls="panel-junction" data-tab="junction" type="button">Junction</button>
+        <button class="tab" id="tab-safety" role="tab" aria-selected="false" aria-controls="panel-safety" data-tab="safety" type="button">Safety</button>
+        <button class="tab" id="tab-observations" role="tab" aria-selected="false" aria-controls="panel-observations" data-tab="observations" type="button">Observations</button>
+        <button class="tab" id="tab-cycling" role="tab" aria-selected="false" aria-controls="panel-cycling" data-tab="cycling" type="button">Cycling</button>
       </nav>
     </div>
   </header>
@@ -174,6 +179,171 @@
           <h2>Evidence gaps</h2>
           <div id="governance-gaps"></div>
           <p class="status" id="status-governance" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 4: validation -->
+    <section class="panel" id="panel-validation" role="tabpanel" aria-labelledby="tab-validation" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 4</p>
+        <h1>Calibration, validation &amp; benchmarking</h1>
+        <p class="lede">GEH count validation, the TfL bus-delay forecast benchmark and a capacity screen, from one JSON payload.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Input</h2>
+          <p class="muted">counts.modelled/observed, bus_delay.modelled_min, capacities.flows/capacities.</p>
+          <textarea class="json-input" id="input-validation" spellcheck="false">{
+  "counts": {"modelled": [105, 210, 330, 90], "observed": [100, 200, 300, 100],
+             "labels": ["A", "B", "C", "D"]},
+  "bus_delay": {"modelled_min": {"peak": 3.2, "off_peak": 1.6}},
+  "capacities": {"flows": [900, 1200, 400], "capacities": [1000, 1000, 500]}
+}</textarea>
+          <button class="btn btn-secondary" id="run-validation" type="button">Run validation</button>
+          <p class="status" id="status-validation" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card results-card">
+          <h2>Report</h2>
+          <pre class="json-output" id="output-validation">Run to see the validation report.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 5: junction -->
+    <section class="panel" id="panel-junction" role="tabpanel" aria-labelledby="tab-junction" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 5</p>
+        <h1>Signalised junction analysis</h1>
+        <p class="lede">Webster timing, queues, bus delay, pedestrian crossing time and conflict exposure for one junction.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Junction</h2>
+          <p class="muted">Approaches with flow, saturation flow, lanes, bus share and crossing width; stages list the movements served.</p>
+          <textarea class="json-input" id="input-junction" spellcheck="false">{
+  "id": "monument",
+  "lost_time_s": 5.0,
+  "approaches": [
+    {"id": "kw_n", "flow_vph": 650, "saturation_vph": 1800, "lanes": 2,
+     "bus_share": 0.08, "pedestrian_crossing_m": 12.0,
+     "conflicting_with": ["kw_s", "fish_e"]},
+    {"id": "kw_s", "flow_vph": 600, "saturation_vph": 1800, "lanes": 2,
+     "bus_share": 0.10, "pedestrian_crossing_m": 12.0,
+     "conflicting_with": ["kw_n"]},
+    {"id": "fish_e", "flow_vph": 300, "saturation_vph": 1600, "lanes": 1,
+     "bus_share": 0.05, "pedestrian_crossing_m": 9.0,
+     "conflicting_with": ["kw_n"]}
+  ],
+  "stages": [
+    {"id": "kw", "movements": ["kw_n", "kw_s"], "min_green_s": 12},
+    {"id": "fish", "movements": ["fish_e"], "min_green_s": 8}
+  ]
+}</textarea>
+          <button class="btn btn-secondary" id="run-junction" type="button">Run junction</button>
+          <p class="status" id="status-junction" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card results-card">
+          <h2>Report</h2>
+          <pre class="json-output" id="output-junction">Run to see the junction report.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 6: safety -->
+    <section class="panel" id="panel-safety" role="tabpanel" aria-labelledby="tab-safety" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 6</p>
+        <h1>Safety &amp; equity analysis</h1>
+        <p class="lede">Empirical Bayes before-after, near-miss rates, casualty risk by road-user group and STATS19 normalisation.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Input</h2>
+          <p class="muted">Any of before_after, near_misses/collisions, casualties/exposure_by_group, stats19.</p>
+          <textarea class="json-input" id="input-safety" spellcheck="false">{
+  "before_after": {"site_before": 10, "site_after": 6, "comparison_before": 100,
+                   "comparison_after": 110, "spf_before": 10.0,
+                   "overdispersion_k": 0.1},
+  "near_misses": [{"type": "cycle_car", "severity": "severe"},
+                  {"type": "ped_car", "severity": "moderate"}],
+  "collisions": [{"severity": "serious"}, {"severity": "slight"}],
+  "exposure_vkm": 2000000,
+  "casualties": [{"group": "cyclist", "severity": 2},
+                 {"group": "pedestrian", "severity": 1}],
+  "exposure_by_group": {"cyclist": 500000, "pedestrian": 1000000}
+}</textarea>
+          <button class="btn btn-secondary" id="run-safety" type="button">Run safety</button>
+          <p class="status" id="status-safety" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card results-card">
+          <h2>Report</h2>
+          <pre class="json-output" id="output-safety">Run to see the safety report.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 7: observations -->
+    <section class="panel" id="panel-observations" role="tabpanel" aria-labelledby="tab-observations" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 7</p>
+        <h1>Observed-data schemas</h1>
+        <p class="lede">Validate and normalise LTDS, stated-preference, turning-count, signal-timing, conflict-sensor, iBus AVL, GPS and active-count records.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Input</h2>
+          <p class="muted">kind is one of ltds, stated_preference, turning_counts, signal_timings, conflict_sensor, ibus_avl, gps, active_counts.</p>
+          <textarea class="json-input" id="input-observations" spellcheck="false">{
+  "kind": "conflict_sensor",
+  "records": [
+    {"sensor_id": "c1", "timestamp": "2026-12-10T08:00:00Z",
+     "road_user_a": "cycle", "road_user_b": "car", "proximity_m": 6.0,
+     "speed_a_kmh": 18, "speed_b_kmh": 25, "conflict_type": "crossing"},
+    {"sensor_id": "c1", "timestamp": "2026-12-10T08:01:00Z",
+     "road_user_a": "pedestrian", "road_user_b": "bus", "proximity_m": 2.0,
+     "speed_a_kmh": 5, "speed_b_kmh": 20, "conflict_type": "turning"}
+  ]
+}</textarea>
+          <button class="btn btn-secondary" id="run-observations" type="button">Normalise records</button>
+          <p class="status" id="status-observations" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card results-card">
+          <h2>Report</h2>
+          <pre class="json-output" id="output-observations">Run to see the normalised records.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Module 8: cycling -->
+    <section class="panel" id="panel-cycling" role="tabpanel" aria-labelledby="tab-cycling" hidden>
+      <div class="panel-heading">
+        <p class="eyebrow">Module 8</p>
+        <h1>Latent cycling demand</h1>
+        <p class="lede">The cycle share the current mode-choice set cannot represent, from cycle versus motorised cost, distance propensity and a network-quality score.</p>
+      </div>
+      <div class="workbench">
+        <div class="card">
+          <h2>Input</h2>
+          <p class="muted">One entry per zone pair with cycle cost, alternative cost and trip total (GBP costs).</p>
+          <textarea class="json-input" id="input-cycling" spellcheck="false">{
+  "zones": [{"id": "a", "lon": -0.30, "lat": 51.50},
+            {"id": "b", "lon": -0.28, "lat": 51.50},
+            {"id": "c", "lon": -0.20, "lat": 51.50}],
+  "pairs": [
+    {"origin": "a", "destination": "b", "cycle_cost": 1.0,
+     "alternative_cost": 2.5, "trips": 120},
+    {"origin": "b", "destination": "c", "cycle_cost": 3.0,
+     "alternative_cost": 3.5, "trips": 80}
+  ],
+  "quality": 0.7
+}</textarea>
+          <button class="btn btn-secondary" id="run-cycling" type="button">Estimate latent demand</button>
+          <p class="status" id="status-cycling" role="status" aria-live="polite"></p>
+        </div>
+        <div class="card results-card">
+          <h2>Report</h2>
+          <pre class="json-output" id="output-cycling">Run to see the latent cycling demand.</pre>
         </div>
       </div>
     </section>

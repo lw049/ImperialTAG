@@ -27,6 +27,14 @@ import numpy as np
 
 from .generalised_cost import (MODES, PURPOSES, TransportModel, incremental_logit,
                                composite_cost, vot_gbp_per_hour)
+from .nested_logit import DEFAULT_NESTS, nested_logit_shares, nested_logsum
+from .spatial import DETOUR_FACTOR, haversine_m
+
+# Extra alternative used only by the opt-in nested-active mode choice.  Cycle is
+# already in MODES; walk is appended last so every existing mode index (rail 0,
+# bus 1, car 2, cycle 3) is preserved for the appraisal.
+ACTIVE_MODES: tuple[str, ...] = ("walk",)
+NESTED_MODES: tuple[str, ...] = MODES + ACTIVE_MODES
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +445,87 @@ def _car_extra(zones: list[dict]) -> np.ndarray:
     return extra
 
 
+def _pad_last_axis(arr: np.ndarray, width: int, fill: float = 0.0) -> np.ndarray:
+    """Pad or trim the last axis to ``width`` (mode axis for walk-inclusive arrays)."""
+    arr = np.asarray(arr, dtype=float)
+    if arr.shape[-1] == width:
+        return arr
+    if arr.shape[-1] > width:
+        return arr[..., :width]
+    pad = np.full(arr.shape[:-1] + (width - arr.shape[-1],), fill)
+    return np.concatenate([arr, pad], axis=-1)
+
+
+def _walk_cost_column(model: TransportModel, purpose: str) -> np.ndarray:
+    """(n, n) walk generalised cost in GBP, as the last alternative.
+
+    Uses network distance from the scenario walk network; where the synthetic
+    network is disconnected it falls back to the same 1.3 great-circle detour
+    factor the network construction uses.
+    """
+    zids = [z["id"] for z in model.zones]
+    coords = {z["id"]: (float(z["lon"]), float(z["lat"])) for z in model.zones}
+    out = np.full((len(zids), len(zids)), np.inf)
+    vot_min = vot_gbp_per_hour(model.values, purpose) / 60.0
+    speed = float(model.values["walk_speed_kmh"])
+    w_walk = float(model.values["walk_weight"])
+    for i, origin in enumerate(zids):
+        distances = model.network.distances_from(origin)
+        for j, destination in enumerate(zids):
+            if i == j:
+                continue
+            metres = distances.get(destination, math.inf)
+            if not math.isfinite(metres):
+                metres = haversine_m(*coords[origin], *coords[destination]) * DETOUR_FACTOR
+            out[i, j] = vot_min * w_walk * (metres / 1000.0 / speed * 60.0)
+    return out
+
+
+def _extended_cost_stack(model: TransportModel, purpose: str) -> np.ndarray:
+    """(n, n, len(NESTED_MODES)) cost stack: the core modes plus walk."""
+    core = _cost_stack(model, purpose)
+    walk = _walk_cost_column(model, purpose)
+    return np.concatenate([core, walk[..., None]], axis=2)
+
+
+def nested_mode_choice(costs: np.ndarray, asc: np.ndarray, extra: np.ndarray | None,
+                       modes: list[str], nests: dict | None = None,
+                       mu: float = 0.5, lam: float = 0.08) -> tuple[np.ndarray, np.ndarray]:
+    """Nested-logit shares and log-sum composite cost for every OD pair.
+
+    ``costs`` is (n, n, modes), ``asc`` and ``extra`` are indexed by the same
+    mode order (``extra`` is flattened row-major as i*n+j).  Returns
+    ``(probabilities, composite_cost_gbp)``; the composite cost is
+    ``-logsum / lam`` because utilities are ``-lam * cost``.
+    """
+    costs = np.asarray(costs, dtype=float)
+    nests = DEFAULT_NESTS if nests is None else nests
+    n_i, n_j, n_m = costs.shape
+    probs = np.zeros_like(costs)
+    composite = np.full((n_i, n_j), np.inf)
+    for i in range(n_i):
+        for j in range(n_j):
+            cost_row = costs[i, j]
+            usable = np.isfinite(cost_row)
+            if not usable.any():
+                continue
+            row = i * n_j + j
+            utilities = {
+                modes[k]: (-lam * float(cost_row[k]) + float(asc[k])
+                           + (float(extra[row, k]) if extra is not None else 0.0))
+                for k in range(n_m) if usable[k]}
+            shares = nested_logit_shares(utilities, nests, mu)
+            # Match the MNL composite-cost convention: ASCs and path-size
+            # corrections shape the shares, not the logsum impedance.
+            cost_utilities = {modes[k]: -lam * float(cost_row[k])
+                              for k in range(n_m) if usable[k]}
+            logsum = nested_logsum(cost_utilities, nests, mu)
+            for k in range(n_m):
+                probs[i, j, k] = shares.get(modes[k], 0.0)
+            composite[i, j] = -logsum / lam
+    return probs, composite
+
+
 @dataclass
 class DemandResult:
     zone_ids: list[str]
@@ -479,6 +568,12 @@ def build_demand(scenario: dict, base_model: TransportModel,
     det_kind = str(curriculum.get("deterrence", "exponential"))
     det_alpha = float(curriculum.get("deterrence_alpha", 1.0))
     det_gamma = float(curriculum.get("deterrence_gamma", 1.0))
+    # Opt-in nested-active mode choice: adds walk to the alternative set and
+    # evaluates the active (cycle/walk), public-transport and car nests.
+    use_nested = str(curriculum.get("mode_choice", "mnl")).lower() == "nested"
+    choice_modes = list(NESTED_MODES if use_nested else MODES)
+    nests = DEFAULT_NESTS
+    mu = float(values.get("nest_mu", 0.5))
 
     asc: dict[str, np.ndarray] = {}
     purposes: dict = {}
@@ -487,13 +582,26 @@ def build_demand(scenario: dict, base_model: TransportModel,
     cs_total = 0.0
 
     for purpose in PURPOSES:
-        c0 = _cost_stack(base_model, purpose)
-        c1 = _cost_stack(scheme_model, purpose)
-        # Path Size Logit: beta*ln(PS_k) corrects the MNL IIA bias where a
-        # mode's corridor overlaps another mode's corridor.
-        ps0 = base_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
-        ps1 = scheme_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
-        extra_p = extra + ps0.reshape(-1, len(MODES))
+        if use_nested:
+            c0 = _extended_cost_stack(base_model, purpose)
+            c1 = _extended_cost_stack(scheme_model, purpose)
+            width = c0.shape[2]
+            # Path Size Logit correction stays on the core modes; walk has one
+            # route per OD so its path-size factor is 1.
+            ps0 = _pad_last_axis(
+                base_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES)), width)
+            ps1 = _pad_last_axis(
+                scheme_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES)), width)
+            extra0 = _pad_last_axis(extra, width) + ps0.reshape(-1, width)
+            extra1 = _pad_last_axis(_car_extra(scheme_zones), width) + ps1.reshape(-1, width)
+        else:
+            c0 = _cost_stack(base_model, purpose)
+            c1 = _cost_stack(scheme_model, purpose)
+            # Path Size Logit: beta*ln(PS_k) corrects the MNL IIA bias where a
+            # mode's corridor overlaps another mode's corridor.
+            ps0 = base_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
+            ps1 = scheme_model.path_size_extra(purpose, beta_ps).reshape(n, n, len(MODES))
+            extra_p = extra + ps0.reshape(-1, len(MODES))
         O0, D0 = trip_ends(base_zones, purpose, values)
         O1, D1 = trip_ends(scheme_zones, purpose, values)
         cat0 = cat1 = None
@@ -508,13 +616,21 @@ def build_demand(scenario: dict, base_model: TransportModel,
             if D1.sum() > 0:
                 D1 = D1 * (O1.sum() / D1.sum())
         row_weights = np.outer(O0, D0).ravel()
-        asc_p = calibrate_asc_matrix(c0.reshape(-1, len(MODES)), list(MODES), targets,
-                                     lam, extra_p, weights=row_weights)
-        asc[purpose] = asc_p
-        p0 = logit_share_matrix(c0.reshape(-1, len(MODES)), lam, asc_p, extra_p).reshape(n, n, len(MODES))
-        p1 = incremental_logit_matrix(p0, c0, c1, lam, extra0=ps0, extra1=ps1)
-        C0 = composite_cost_matrix(c0, lam, beta)
-        C1 = composite_cost_matrix(c1, lam, beta)
+        if use_nested:
+            asc_p = calibrate_asc_matrix(
+                c0.reshape(-1, width), choice_modes, targets, lam, extra0,
+                weights=row_weights)
+            asc[purpose] = asc_p
+            p0, C0 = nested_mode_choice(c0, asc_p, extra0, choice_modes, nests, mu, lam)
+            p1, C1 = nested_mode_choice(c1, asc_p, extra1, choice_modes, nests, mu, lam)
+        else:
+            asc_p = calibrate_asc_matrix(c0.reshape(-1, len(MODES)), list(MODES), targets,
+                                         lam, extra_p, weights=row_weights)
+            asc[purpose] = asc_p
+            p0 = logit_share_matrix(c0.reshape(-1, len(MODES)), lam, asc_p, extra_p).reshape(n, n, len(MODES))
+            p1 = incremental_logit_matrix(p0, c0, c1, lam, extra0=ps0, extra1=ps1)
+            C0 = composite_cost_matrix(c0, lam, beta)
+            C1 = composite_cost_matrix(c1, lam, beta)
 
         # IPF tolerance is relative to the trip total: an absolute 1e-10 is
         # unreachable at UK trip counts and burns all 2000 iterations.
@@ -532,13 +648,13 @@ def build_demand(scenario: dict, base_model: TransportModel,
         cs_ij = np.where(np.isfinite(cs_ij), cs_ij, 0.0)
         f0 = np.where(np.isfinite(C0), T0.matrix, 0.0)
         f1 = np.where(np.isfinite(C1), T1.matrix, 0.0)
-        share0 = np.divide(T0m.sum(axis=(0, 1)), f0.sum(), out=np.zeros(len(MODES)),
+        share0 = np.divide(T0m.sum(axis=(0, 1)), f0.sum(), out=np.zeros(len(choice_modes)),
                            where=f0.sum() > 0)
-        share1 = np.divide(T1m.sum(axis=(0, 1)), f1.sum(), out=np.zeros(len(MODES)),
+        share1 = np.divide(T1m.sum(axis=(0, 1)), f1.sum(), out=np.zeros(len(choice_modes)),
                            where=f1.sum() > 0)
         weight = max(f0.sum(), 1e-9)
-        share0_list.append(dict(zip(MODES, share0.tolist())))
-        share1_list.append(dict(zip(MODES, share1.tolist())))
+        share0_list.append(dict(zip(choice_modes, share0.tolist())))
+        share1_list.append(dict(zip(choice_modes, share1.tolist())))
         weight_list.append(weight)
         total_base += float(T0.matrix.sum())
         total_scheme += float(T1.matrix.sum())
@@ -548,8 +664,8 @@ def build_demand(scenario: dict, base_model: TransportModel,
             "O": O0.round(3).tolist(), "D": D0.round(3).tolist(),
             "trips_base": round(float(T0.matrix.sum()), 3),
             "trips_scheme": round(float(T1.matrix.sum()), 3),
-            "share_base": {m: round(float(s), 6) for m, s in zip(MODES, share0)},
-            "share_scheme": {m: round(float(s), 6) for m, s in zip(MODES, share1)},
+            "share_base": {m: round(float(s), 6) for m, s in zip(choice_modes, share0)},
+            "share_scheme": {m: round(float(s), 6) for m, s in zip(choice_modes, share1)},
             "consumer_surplus_gbp_day": round(float(np.nansum(cs_ij)), 2),
             "furness_iterations": {"base": T0.iterations, "scheme": T1.iterations},
             "furness_error": {"base": T0.max_error, "scheme": T1.max_error},
@@ -563,9 +679,9 @@ def build_demand(scenario: dict, base_model: TransportModel,
     # Weight each purpose by its trip total when aggregating mode shares.
     def weighted(shares: list[dict]) -> dict:
         total = sum(weight_list) or 1.0
-        agg = {m: 0.0 for m in MODES}
+        agg = {m: 0.0 for m in choice_modes}
         for s, w in zip(shares, weight_list):
-            for m in MODES:
+            for m in choice_modes:
                 agg[m] += s.get(m, 0.0) * w
         return {m: round(float(v / total), 6) for m, v in agg.items()}
 
@@ -575,8 +691,8 @@ def build_demand(scenario: dict, base_model: TransportModel,
         "trips_delta_daily": round(total_scheme - total_base, 3),
         "consumer_surplus_gbp_day": round(cs_total, 2),
     }
-    return DemandResult(zone_ids=zids, modes=list(MODES), purposes=purposes, totals=totals,
+    return DemandResult(zone_ids=zids, modes=choice_modes, purposes=purposes, totals=totals,
                         mode_share_base=weighted(share0_list),
                         mode_share_scheme=weighted(share1_list),
-                        asc={p: {m: round(float(v), 6) for m, v in zip(MODES, a)}
+                        asc={p: {m: round(float(v), 6) for m, v in zip(choice_modes, a)}
                              for p, a in asc.items()})

@@ -8,7 +8,9 @@ import requests
 from imperialtag.cli import main as app_main
 from imperialtag.research_cli import main
 from imperialtag.research_web import (Handler, api_abm, api_bid_rent,
-                                      api_governance, meta)
+                                      api_cycling, api_governance, api_junction,
+                                      api_observations, api_safety,
+                                      api_validation, meta)
 from imperialtag.web import Handler as AppHandler
 
 
@@ -42,6 +44,53 @@ def test_cli_governance_gap_output(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["gaps"]["strategic"]["complete"] is False
     assert "oar" in payload["gaps"]["strategic"]["missing"]["stage_1"]
+
+
+def test_cli_validation_json(capsys):
+    assert main(["validation", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["counts"]["count"] == 4
+    assert payload["bus_delay"]["periods"]["peak"]["forecast"] == 3.0
+    # The demo has one over-capacity link, so the combined report fails.
+    assert payload["passed"] is False
+
+
+def test_cli_junction_json(capsys):
+    assert main(["junction", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["timing"]["cycle_s"] > 0
+    assert set(payload["simulation"]["approaches"]) == {"kw_n", "kw_s", "fish_e"}
+    assert payload["bus"]["average_bus_delay_s"] > 0
+    assert payload["crossing"]["crossings"]
+    assert payload["conflicts"]["ranked"]
+    assert payload["conflicts"]["loading_conflicts"]  # kw_n/kw_s share a stage
+
+
+def test_cli_junction_writes_sumo_documents(tmp_path, capsys):
+    assert main(["junction", "--sumo-dir", str(tmp_path), "--json"]) == 0
+    for suffix in (".nod.xml", ".edg.xml", ".con.xml", ".tll.xml", ".rou.xml",
+                   ".netccfg", ".sumocfg"):
+        assert (tmp_path / f"junction{suffix}").is_file(), suffix
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["timing"]["cycle_s"] > 0
+
+
+def test_cli_junction_writes_vissim_documents(tmp_path, capsys):
+    assert main(["junction", "--vissim-dir", str(tmp_path), "--json"]) == 0
+    for suffix in (".xml", ".demand.csv", "_vissim_com.py"):
+        assert (tmp_path / f"junction{suffix}").is_file(), suffix
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["timing"]["cycle_s"] > 0
+
+
+def test_cli_safety_json(capsys):
+    assert main(["safety", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["before_after"]["index_of_effectiveness"] < 1.0
+    assert payload["near_misses"]["near_miss_per_collision"] == 2.0
+    assert payload["near_miss_before_after"]["rate_ratio"] < 1.0
+    assert payload["casualty_risk"]["groups"]["cyclist"]["ksi"] == 2
+    assert payload["stats19"]["severity"] == "serious"
 
 
 def test_cli_invalid_policy_returns_2(capsys):
@@ -111,6 +160,66 @@ def test_api_governance():
     assert payload["gaps"]["economic"]["complete"] is False
 
 
+def test_api_validation_combines_checks():
+    payload = api_validation({
+        "counts": {"modelled": [100, 200], "observed": [100, 200]},
+        "bus_delay": {"modelled_min": {"peak": 3.0, "off_peak": 2.0}},
+        "capacities": {"flows": [500], "capacities": [1000]},
+    })
+    assert payload["counts"]["passed"] is True
+    assert payload["bus_delay"]["passed"] is True
+    assert payload["capacities"]["overloaded"] == []
+    assert payload["tfl_bus_delay_forecast_min"] == {"peak": 3.0, "off_peak": 2.0}
+    assert payload["passed"] is True
+
+
+def test_api_junction_returns_full_analysis():
+    payload = api_junction({
+        "id": "j",
+        "approaches": [
+            {"id": "n", "flow_vph": 500, "saturation_vph": 1800, "lanes": 2,
+             "bus_share": 0.1, "pedestrian_crossing_m": 10,
+             "conflicting_with": ["s"]},
+            {"id": "s", "flow_vph": 400, "saturation_vph": 1800, "lanes": 2,
+             "pedestrian_crossing_m": 10, "conflicting_with": ["n"]},
+        ],
+        "stages": [{"id": "ns", "movements": ["n", "s"]}],
+    })
+    assert payload["timing"]["green_by_stage"]["ns"] > 0
+    assert payload["simulation"]["junction_los"] in "ABCDEF"
+    assert payload["bus"]["average_bus_delay_s"] > 0
+    assert payload["conflicts"]["matrix"]["n"]["s"] > 0
+    assert payload["conflicts"]["loading_conflicts"]
+
+
+def test_api_safety_dispatches_analyses():
+    payload = api_safety({
+        "before_after": {"site_before": 10, "site_after": 6,
+                         "comparison_before": 100, "comparison_after": 110,
+                         "spf_before": 10.0, "overdispersion_k": 0.1},
+        "casualties": [{"group": "cyclist", "severity": 1}],
+        "exposure_by_group": {"cyclist": 1000.0},
+    })
+    assert payload["before_after"]["reduction_pct"] > 0
+    assert payload["casualty_risk"]["groups"]["cyclist"]["ksi"] == 1
+
+
+def test_api_observations_and_cycling():
+    obs = api_observations({"kind": "gps", "records": [
+        {"device_id": "g1", "timestamp": "2026-12-10T08:00:00Z",
+         "lon": -0.1, "lat": 51.5, "speed_kmh": 12}]})
+    assert obs["valid"] == 1 and obs["errors"] == []
+
+    cyc = api_cycling({
+        "zones": [{"id": "a", "lon": -0.30, "lat": 51.50},
+                  {"id": "b", "lon": -0.28, "lat": 51.50}],
+        "pairs": [{"origin": "a", "destination": "b", "cycle_cost": 1.0,
+                   "alternative_cost": 3.0, "trips": 100}],
+    })
+    assert 0 < cyc["latent_trips"] < 100
+    assert cyc["met_minutes"] > 0
+
+
 # ---------------------------------------------------------------------------
 # HTTP server
 # ---------------------------------------------------------------------------
@@ -149,6 +258,18 @@ def test_http_meta(server):
     assert len(r.json()["dimensions"]) == 6
 
 
+def test_http_serves_the_new_research_tools(server):
+    page = requests.get(server + "/", timeout=10).text
+    for tool in ("validation", "junction", "safety", "observations", "cycling"):
+        assert f'id="panel-{tool}"' in page
+        assert f'id="input-{tool}"' in page
+        assert f'id="run-{tool}"' in page
+    js = requests.get(server + "/static/research/research.js", timeout=10).text
+    assert "runJsonTool" in js
+    assert "/api/research/junction" in js
+    assert "/api/research/safety" in js
+
+
 def test_http_post_routes(server):
     r = requests.post(server + "/api/research/governance",
                       json={"transport_mode": "rail"}, timeout=10)
@@ -159,6 +280,21 @@ def test_http_post_routes(server):
                       json={"policy": {"agent": ["*"]}}, timeout=10)
     assert r.status_code == 200
     assert r.json()["matrix"]["scores"]["agent"] == pytest.approx(10.0)
+
+    r = requests.post(server + "/api/research/validation",
+                      json={"counts": {"modelled": [100], "observed": [100]}},
+                      timeout=10)
+    assert r.status_code == 200
+    assert r.json()["counts"]["passed"] is True
+
+    r = requests.post(server + "/api/research/junction",
+                      json={"id": "j",
+                            "approaches": [{"id": "a", "flow_vph": 100,
+                                            "saturation_vph": 1800}],
+                            "stages": [{"id": "s", "movements": ["a"]}]},
+                      timeout=10)
+    assert r.status_code == 200
+    assert r.json()["timing"]["cycle_s"] > 0
 
 
 def test_http_bad_requests(server):

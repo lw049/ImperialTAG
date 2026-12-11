@@ -213,6 +213,44 @@ function initTabs() {
 }
 
 // ---------------------------------------------------------------------------
+// JSON workbench tools (validation, junction, safety)
+// ---------------------------------------------------------------------------
+const JSON_TOOLS = {
+  validation: { path: "/api/research/validation", input: "input-validation",
+                output: "output-validation", status: "status-validation" },
+  junction: { path: "/api/research/junction", input: "input-junction",
+              output: "output-junction", status: "status-junction" },
+  safety: { path: "/api/research/safety", input: "input-safety",
+            output: "output-safety", status: "status-safety" },
+  observations: { path: "/api/research/observations", input: "input-observations",
+                  output: "output-observations", status: "status-observations" },
+  cycling: { path: "/api/research/cycling", input: "input-cycling",
+             output: "output-cycling", status: "status-cycling" },
+};
+
+async function runJsonTool(tool) {
+  const spec = JSON_TOOLS[tool];
+  if (!spec) return;
+  const input = document.getElementById(spec.input);
+  const output = document.getElementById(spec.output);
+  let payload;
+  try {
+    payload = JSON.parse(input.value);
+  } catch (err) {
+    setStatus(spec.status, `Invalid JSON: ${err.message}`, true);
+    return;
+  }
+  setStatus(spec.status, "Running…");
+  try {
+    const data = await api(spec.path, payload);
+    output.textContent = JSON.stringify(data, null, 2);
+    setStatus(spec.status, "Done.");
+  } catch (err) {
+    setStatus(spec.status, err.message, true);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Module 1: tour ABM
 // ---------------------------------------------------------------------------
 let abmSeq = 0;
@@ -646,6 +684,11 @@ function initEvents() {
   });
   $("#panel-governance").addEventListener("input", updateGovernance);
   $("#panel-governance").addEventListener("change", updateGovernance);
+
+  Object.keys(JSON_TOOLS).forEach((tool) => {
+    const button = document.getElementById(`run-${tool}`);
+    if (button) button.addEventListener("click", () => runJsonTool(tool));
+  });
 }
 
 async function boot() {
