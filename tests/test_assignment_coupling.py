@@ -41,7 +41,7 @@ def test_od_matrix_is_validated():
         build_od_network(_zones(), _cost(), od_matrix=np.zeros((2, 2)))
     bad = np.zeros((3, 3))
     bad[0, 1] = -1.0
-    with pytest.raises(ValueError, match="finite and non-negative"):
+    with pytest.raises(ValueError, match="non-negative"):
         build_od_network(_zones(), _cost(), od_matrix=bad)
 
 

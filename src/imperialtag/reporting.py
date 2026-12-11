@@ -359,6 +359,9 @@ def assemble_result(run: dict) -> dict:
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
         "observed_data": run.get("observed_data"),
+        "junction": run.get("junction"),
+        "validation": run.get("validation"),
+        "safety": run.get("safety"),
         "map": run["map"],
         "strategy": strategy_package(run),
         "tables": {

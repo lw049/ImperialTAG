@@ -87,8 +87,8 @@ def test_build_sdi_keeps_existing_keys_and_adds_a42():
                                 "serious": 10})
     for key in ("groups", "impacts", "matrix", "scale", "equity_flags"):
         assert key in res
-    assert res["tag_unit"] == "A4.2"
-    assert set(res["screening"]["impacts"]) == set(res["impacts"])
+    assert res["a42"]["unit"].startswith("DfT TAG Unit A4.2")
+    assert set(res["group_screening"]["impacts"]) == set(res["impacts"])
     assert set(res["severity"]) == set(res["groups"])
     assert res["user_group_casualty_risk"]["basis"] == "collision involvement (sketch)"
     assert len(res["matrix"]) == 7 and all(len(row) == 7 for row in res["matrix"])
