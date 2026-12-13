@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-09T09:32:44+00:00",
+  "generated": "2026-12-13T18:27:18+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -23,8 +23,8 @@
       "status": "online",
       "error": null,
       "records": 32844,
-      "bytes": 1006698,
-      "sha256": "56f4ba58935e685393cb6dd765b4674535cde5a66d4b992097bbf14e4fca4bf9",
+      "bytes": 973853,
+      "sha256": "5824b2302826626758a03243611c3a03aeaabb3ea02150219c1cf7ba7c447e2f",
       "fetched_at": "2026-12-08T13:42:42+00:00"
     },
     "naptan": {
@@ -36,8 +36,8 @@
       "status": "online",
       "error": null,
       "records": 30056,
-      "bytes": 1682703,
-      "sha256": "458ee5a054d8a16c9f5e8ca22398bb0d434e359117ff3cc55af374372a002209",
+      "bytes": 1652646,
+      "sha256": "51507d2563d3bdf30cc8fbc6e93c71ad8e6ed0d5493c76d86777c27426177ef3",
       "fetched_at": "2026-12-08T13:39:57+00:00"
     },
     "msoa": {
@@ -127,8 +127,8 @@
       "status": "online",
       "error": null,
       "records": 33,
-      "bytes": 1530,
-      "sha256": "983bd2d9c8c8dfca555727f7df17186e8888f04252addda4ca3ee7f3e898bea2",
+      "bytes": 1496,
+      "sha256": "e9f64d5bbbad9b3b39cf8cea74cfedc36eeb171b24db6601822700948cad8090",
       "fetched_at": "2026-12-08T14:51:37+00:00"
     },
     "tiles": {
@@ -183,8 +183,8 @@
       "status": "fallback",
       "error": "RuntimeError: Nomis UK census join produced 10 rows",
       "records": 73,
-      "bytes": 3799,
-      "sha256": "9be2b131fd227a04d52db3cb7da4c0030abb52eec86a67841bc841d988cc4913",
+      "bytes": 3725,
+      "sha256": "d511edaa33d38b5f2823ccaedd7a3c06b687885bbda6c52ad4fdab2894d46ec9",
       "fetched_at": "2026-12-08T23:11:45+00:00"
     },
     "imd_uk": {
@@ -196,8 +196,8 @@
       "status": "fallback",
       "error": "RuntimeError: HTTP fetch failed for https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000: 400 Client Error: Bad Request for url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000",
       "records": 73,
-      "bytes": 2830,
-      "sha256": "be593ad69f8eb1f1cd68d4f784cce8a32655234b0f498ecae5f411af22b270db",
+      "bytes": 2756,
+      "sha256": "b29deee2bf7356feae064d3552de16ff5f6fbe4456d5532313bbc0af6e805dbb",
       "fetched_at": "2026-12-08T23:12:06+00:00"
     },
     "naptan_uk": {
@@ -209,8 +209,8 @@
       "status": "online",
       "error": null,
       "records": 401681,
-      "bytes": 21876717,
-      "sha256": "4b568b91800476d1e268c00ff05a1bde738c49ff5a7986bcb9772035220fdce2",
+      "bytes": 21475035,
+      "sha256": "ffd2bf33f255c802135067280abee088807a8f6a6ec020d54b34584e030b80ac",
       "fetched_at": "2026-12-09T00:00:27+00:00"
     }
   }

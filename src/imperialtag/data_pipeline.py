@@ -142,7 +142,10 @@ def is_cached(name: str, root: Path | None = None) -> bool:
     entry = load_manifest(root)["datasets"].get(name)
     if not entry or not entry.get("sha256"):
         return False
-    return entry["sha256"] == sha256_file(p)
+    # Text datasets are committed with LF but may be checked out with native
+    # line endings; accept the CRLF-folded hash as well (verify_cache does).
+    expected = entry["sha256"]
+    return expected in (sha256_file(p), sha256_file_normalised(p))
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,19 @@ engine with a UK-wide evidence base and an interactive Imperial-branded web work
 
 Built at Imperial College London.
 
+## What's new in 2.1
+
+- **Teaching layer:** a Teaching tab with eight topics at three levels and a
+  "Show the Maths" drawer backed by the O-D inspector.
+- **TAG A4.2 SDI workflow:** screening, scoping, significance, distributional
+  analysis and mitigation, plus user-group casualty risk.
+- **Signalised junctions, safety and validation:** Webster timing, queues, bus,
+  pedestrian and conflict metrics; Empirical Bayes before-after and casualty
+  risk; GEH and TfL bus-delay benchmarks.
+- **Stochastic assignment:** Dial and probit alongside UE/SO/SUE, with path
+  shares and convergence traces.
+- **Demand-coupled assignment** and scenario-configurable nested-logit nest trees.
+
 ---
 
 ## What it does
