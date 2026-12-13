@@ -204,6 +204,60 @@ def save_scenario(scenario: dict, path: str | Path) -> Path:
     return p
 
 
+# scenario["observed"] keys: the three observed datasets plus an optional
+# exposure override for the STATS19 casualty-risk rates.
+OBSERVED_SCENARIO_KEYS = ("traffic_counts", "bus_delays", "stats19", "exposure_by_group")
+
+
+def _validate_observed(block) -> list[str]:
+    """Schema errors for the optional scenario['observed'] block."""
+    if not isinstance(block, dict):
+        return ["'observed' must be an object"]
+    errors: list[str] = []
+    for key, value in block.items():
+        if str(key).startswith("_"):
+            continue
+        if key not in OBSERVED_SCENARIO_KEYS:
+            errors.append(f"'observed.{key}' is not a recognised observed-data key "
+                          f"(expected one of {', '.join(OBSERVED_SCENARIO_KEYS)})")
+            continue
+        if key == "exposure_by_group":
+            if not isinstance(value, dict):
+                errors.append("'observed.exposure_by_group' must be an object of "
+                              "group -> exposure")
+                continue
+            for group, raw in value.items():
+                try:
+                    number = float(raw)
+                except (TypeError, ValueError):
+                    errors.append(f"'observed.exposure_by_group.{group}' must be numeric")
+                    continue
+                if number < 0:
+                    errors.append(f"'observed.exposure_by_group.{group}' must be >= 0")
+            continue
+        if isinstance(value, list):
+            records = value
+        elif isinstance(value, dict):
+            if "records" in value and "path" in value:
+                errors.append(f"'observed.{key}' must use 'records' or 'path', not both")
+                continue
+            if "records" in value:
+                records = value["records"]
+            elif "path" in value:
+                if not isinstance(value["path"], str) or not value["path"].strip():
+                    errors.append(f"'observed.{key}.path' must be a non-empty string")
+                continue
+            else:
+                errors.append(f"'observed.{key}' needs 'records' or 'path'")
+                continue
+        else:
+            errors.append(f"'observed.{key}' must be a list of records or an object")
+            continue
+        if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
+            errors.append(f"'observed.{key}.records' must be a list of objects")
+    return errors
+
+
 def validate_scenario(sc: dict) -> list[str]:
     errors: list[str] = []
     if not isinstance(sc, dict):
@@ -472,6 +526,8 @@ def validate_scenario(sc: dict) -> list[str]:
         from .healthy_streets import validate_healthy_streets
 
         errors.extend(validate_healthy_streets(sc["healthy_streets"]))
+    if "observed" in sc:
+        errors.extend(_validate_observed(sc["observed"]))
     return errors
 
 

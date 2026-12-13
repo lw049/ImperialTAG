@@ -90,7 +90,8 @@ def cmd_data(args: argparse.Namespace) -> int:
             print(f"error: unknown dataset(s): {', '.join(unknown)}", file=sys.stderr)
             return 2
     manifest = ensure_all(online=args.online, force=args.force, names=names,
-                          bbox=tuple(args.bbox) if args.bbox else None)
+                          bbox=tuple(args.bbox) if args.bbox else None,
+                          observed_online=args.online)
     print(f"{'dataset':<22}{'status':<10}{'records':>10}  source")
     for name, entry in manifest["datasets"].items():
         print(f"{name:<22}{entry['status']:<10}{entry['records']:>10}  {entry['source']}")

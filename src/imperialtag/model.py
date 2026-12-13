@@ -141,17 +141,159 @@ def _specialist_reports(scenario: dict) -> dict:
     return out
 
 
-def _observed_data(stats19: dict | None = None) -> dict:
+LINK_MATCH_RULE = ("link ids are compared case- and whitespace-insensitively as "
+                   "'origin->destination' (=> and the arrow character normalise to ->); "
+                   "a record may give link_id or origin plus destination")
+
+
+def _link_key(value) -> str:
+    """Normalised link id for matching observed counts to assigned links."""
+    text = str(value or "").strip().lower().replace("→", "->").replace("=>", "->")
+    return text.replace(" ", "")
+
+
+def _match_observed_counts(counts: dict, link_flows: dict[str, float]) -> dict:
+    """Validate observed counts against assigned link flows where ids match.
+
+    Matching follows :data:`LINK_MATCH_RULE`; records whose id is missing or
+    not in the assignment network are skipped and listed under ``unmatched``.
+    When nothing matches the block reports ``status='skipped'`` instead of
+    raising, so a scenario with unrelated count ids still appraises.
+    """
+    by_key = {_link_key(link_id): float(flow)
+              for link_id, flow in (link_flows or {}).items()}
+    modelled, observed, labels = [], [], []
+    matched: list[str] = []
+    unmatched: list[str] = []
+    for link in counts.get("links") or []:
+        link_id = str(link.get("link_id") or "")
+        key = _link_key(link_id)
+        if not key or key not in by_key:
+            unmatched.append(link_id or str(link.get("label") or "?"))
+            continue
+        modelled.append(by_key[key])
+        observed.append(float(link.get("observed") or 0.0))
+        labels.append(str(link.get("label") or link_id))
+        matched.append(link_id)
+    block: dict = {"id_rule": LINK_MATCH_RULE, "matched": matched,
+                   "unmatched": sorted(set(unmatched))}
+    if not modelled:
+        block.update({"status": "skipped",
+                      "reason": "no observed link ids match the assigned network"})
+        return block
+    from .validation import validate_counts
+
+    block.update(validate_counts(modelled, observed, labels))
+    return block
+
+
+def _observed_bus_validation(buses: dict, junction: dict | None) -> dict | None:
+    """Benchmark bus delay; a junction supplies the peak measurement.
+
+    Junction flows are a peak-hour model, so its average bus delay (queue plus
+    dwell, seconds per bus) replaces the peak row in minutes.  Observed rows
+    keep the other periods, and the TfL forecast defaults apply when no
+    forecast column was supplied.
+    """
+    modelled = dict(buses.get("modelled_min") or {})
+    forecast = dict(buses.get("forecast_min") or {})
+    junction_peak = None
+    if junction and "error" not in junction:
+        seconds = (junction.get("bus") or {}).get("average_bus_delay_s")
+        if seconds is not None:
+            junction_peak = round(float(seconds) / 60.0, 4)
+            modelled["peak"] = junction_peak
+    if not modelled:
+        return None
+    from .validation import benchmark_bus_delay
+
+    return {"modelled_min": modelled, "forecast_min": forecast,
+            "junction_peak_min": junction_peak,
+            "junction_supplied_peak": junction_peak is not None,
+            "benchmark": benchmark_bus_delay(modelled, forecast)}
+
+
+# Casualty group -> modelled mode, by substring of the group label.
+_GROUP_MODE_HINTS = (("ped", "walk"), ("walk", "walk"), ("cycl", "cycle"),
+                     ("bus", "bus"), ("rail", "rail"), ("train", "rail"),
+                     ("tube", "rail"), ("metro", "rail"))
+
+
+def _group_mode(group: str) -> str:
+    text = str(group or "").lower()
+    for hint, mode in _GROUP_MODE_HINTS:
+        if hint in text:
+            return mode
+    return "car"
+
+
+def _observed_casualty_risk(stats: dict, demand, scenario: dict) -> tuple[dict, dict | None]:
+    """Casualty risk by STATS19 user group with a documented exposure proxy.
+
+    Exposure is daily person-trips by mode in the scheme case: each casualty
+    group maps to walk/cycle/bus/rail/car, groups with no modelled mode get the
+    mean mode trips, and ``scenario['observed']['exposure_by_group']`` overrides
+    any group.  Trips are a transparent proxy for risk comparisons, not
+    vehicle-km.
+    """
+    override: dict[str, float] = {}
+    observed = (scenario or {}).get("observed")
+    if isinstance(observed, dict) and isinstance(observed.get("exposure_by_group"), dict):
+        for group, value in observed["exposure_by_group"].items():
+            try:
+                override[str(group)] = float(value)
+            except (TypeError, ValueError):
+                continue  # config validation reports this for loaded scenarios
+    shares = dict(getattr(demand, "mode_share_scheme", None) or {}) if demand is not None else {}
+    totals = dict(getattr(demand, "totals", None) or {}) if demand is not None else {}
+    trips = float(totals.get("trips_scheme_daily", 0.0) or 0.0)
+    mode_trips = {str(mode): max(float(share), 0.0) * trips
+                  for mode, share in shares.items()}
+    mean_trips = (sum(mode_trips.values()) / len(mode_trips)) if mode_trips else max(trips, 1.0)
+
+    exposure: dict[str, float] = {}
+    for casualty in stats.get("casualties") or []:
+        group = str(casualty.get("group", "Unknown"))
+        if group not in exposure:
+            exposure[group] = (mode_trips.get(_group_mode(group), mean_trips)
+                               or mean_trips or 1.0)
+    exposure.update(override)
+
+    basis = {
+        "basis": ("daily person-trips by mode in the scheme case: each casualty group "
+                  "maps to walk/cycle/bus/rail/car; groups with no modelled mode get the "
+                  "mean mode trips; scenario observed.exposure_by_group wins"),
+        "trips_scheme_daily": trips,
+        "mode_trips": {mode: round(value, 4) for mode, value in sorted(mode_trips.items())},
+        "overridden": sorted(override),
+    }
+    casualties = stats.get("casualties") or []
+    if not casualties:
+        return basis, None
+    from .safety import casualty_risk
+
+    try:
+        return basis, casualty_risk(casualties, exposure)
+    except ValueError as exc:
+        return basis, {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _observed_data(scenario: dict | None = None, demand=None,
+                   junction: dict | None = None,
+                   link_flows: dict[str, float] | None = None) -> dict:
     """Observed counts, bus delays and a STATS19 summary for the appraisal.
 
-    Loaded with ``write_fallback=False``: a missing dataset uses the
-    deterministic in-memory fallback, so a model run never mutates data/cache.
-    The block is data only - GEH and bus-delay tests live in ``validation``.
-    ``stats19`` lets the caller reuse an already-loaded STATS19 dataset.
+    Each dataset follows the documented precedence
+    ``scenario['observed'][name]`` > cached dataset > deterministic fallback.
+    Loaded with ``write_fallback=False``, so a model run never mutates
+    data/cache.  The same block auto-wires the evidence into the appraisal:
+    matched link counts into GEH validation, bus delays into the TfL benchmark
+    and STATS19 casualties into casualty risk by user group.
     """
-    counts = load_observed_counts(write_fallback=False)
-    buses = load_bus_delays(write_fallback=False)
-    stats = stats19 if stats19 is not None else load_stats19(write_fallback=False)
+    scenario = scenario or {}
+    counts = load_observed_counts(write_fallback=False, scenario=scenario)
+    buses = load_bus_delays(write_fallback=False, scenario=scenario)
+    stats = load_stats19(write_fallback=False, scenario=scenario)
     by_group: dict[str, int] = {}
     by_severity: dict[str, int] = {}
     for casualty in stats.get("casualties") or []:
@@ -159,17 +301,27 @@ def _observed_data(stats19: dict | None = None) -> dict:
         severity = str(casualty.get("severity", "unknown"))
         by_group[group] = by_group.get(group, 0) + 1
         by_severity[severity] = by_severity.get(severity, 0) + 1
+    validation_block = {"counts": _match_observed_counts(counts, link_flows or {}),
+                        "bus_delay": _observed_bus_validation(buses, junction)}
+    exposure, casualty_risk_block = _observed_casualty_risk(stats, demand, scenario)
+    bus_benchmark = (validation_block.get("bus_delay") or {}).get("benchmark") or {}
     return {
         "traffic_counts": counts,
         "bus_delays": buses,
         "stats19": {"status": stats.get("status"), "counts": stats.get("counts"),
                     "by_group": by_group, "by_severity": by_severity},
+        "validation": validation_block,
+        "casualty_risk": casualty_risk_block,
+        "exposure": exposure,
         "summary": {
             "count_sites": len(counts.get("observed") or []),
+            "count_sites_matched": len((validation_block.get("counts") or {}).get("matched") or []),
             "bus_periods": sorted((buses.get("modelled_min") or {}).keys()),
+            "bus_benchmark_passed": bus_benchmark.get("passed"),
             "collisions": (stats.get("counts") or {}).get("collisions", 0),
             "casualties": (stats.get("counts") or {}).get("casualties", 0),
             "ksi": (stats.get("counts") or {}).get("ksi", 0),
+            "casualty_groups": len((casualty_risk_block or {}).get("groups") or {}),
         },
         "ready_for": ["validate_counts", "benchmark_bus_delay", "casualty_risk"],
     }
@@ -263,6 +415,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
 
     # CIVE70120: WP1/WP2 assignment and the Price of Anarchy on the commute OD.
     assignment_mode = str(curriculum.get("assignment", "both")).lower()
+    link_flows: dict[str, float] = {}
     if assignment_mode == "off":
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
@@ -287,6 +440,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                                        od_matrix=od_vehicles)
             ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="ue", max_iter=100, tol=1e-5)
+            link_flows = {link.id: float(flow)
+                          for link, flow in zip(network["links"], ue["link_flows"])}
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="so", max_iter=100, tol=1e-5)
             dial_result = dial(network["links"], network["paths"], network["od_flows"],
@@ -443,7 +598,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "healthy_streets": healthy,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
-        "observed_data": _observed_data(observed_stats19),
+        "observed_data": _observed_data(scenario, demand=demand,
+                                         junction=specialists["junction"],
+                                         link_flows=link_flows),
         "junction": specialists["junction"],
         "validation": specialists["validation"],
         "safety": specialists["safety"],
