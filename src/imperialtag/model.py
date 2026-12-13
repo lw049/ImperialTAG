@@ -141,16 +141,17 @@ def _specialist_reports(scenario: dict) -> dict:
     return out
 
 
-def _observed_data() -> dict:
+def _observed_data(stats19: dict | None = None) -> dict:
     """Observed counts, bus delays and a STATS19 summary for the appraisal.
 
     Loaded with ``write_fallback=False``: a missing dataset uses the
     deterministic in-memory fallback, so a model run never mutates data/cache.
     The block is data only - GEH and bus-delay tests live in ``validation``.
+    ``stats19`` lets the caller reuse an already-loaded STATS19 dataset.
     """
     counts = load_observed_counts(write_fallback=False)
     buses = load_bus_delays(write_fallback=False)
-    stats = load_stats19(write_fallback=False)
+    stats = stats19 if stats19 is not None else load_stats19(write_fallback=False)
     by_group: dict[str, int] = {}
     by_severity: dict[str, int] = {}
     for casualty in stats.get("casualties") or []:
@@ -295,7 +296,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 network["links"], network["paths"], network["od_flows"],
                 sigma=float(values.get("probit_sigma", 0.15)),
                 draws=int(values.get("probit_draws", 8)),
-                seed=int(values.get("probit_seed", 2026)), max_iter=50, tol=1e-4)
+                seed=int(values.get("probit_seed", 2026)), max_iter=50, tol=1e-4,
+                method=str(values.get("probit_method", "monte_carlo")))
             # 500 MSA iterations no longer converge on the demand-coupled OD;
             # 2000 reaches the 1e-3 fixed-point tolerance on the benchmark set.
             sue = stochastic_user_equilibrium(
@@ -306,7 +308,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 out = {k: res.get(k) for k in
                        ("objective", "total_time", "total_cost", "iterations",
                         "gap", "converged", "objective_value")}
-                for key in ("theta", "sigma", "draws", "seed"):
+                for key in ("theta", "sigma", "draws", "seed", "method"):
                     if key in res:
                         out[key] = res[key]
                 if "expected_min_cost" in res:
@@ -357,6 +359,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     scenario = dict(scenario)
     scenario["_access_change_pct"] = access_change_pct
     scenario["_healthy_streets"] = healthy
+    observed_stats19 = load_stats19(write_fallback=False)
+    scenario["_observed_casualties"] = observed_stats19.get("casualties") or []
     appraisal = appraise(scenario, demand, base_model, scheme_model, equity_flags)
     appraisal["advanced"] = _advanced_appraisal(scenario, demand, base_model, scheme_model,
                                                 base_zones, scheme_zones, appraisal)
@@ -439,7 +443,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "healthy_streets": healthy,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
-        "observed_data": _observed_data(),
+        "observed_data": _observed_data(observed_stats19),
         "junction": specialists["junction"],
         "validation": specialists["validation"],
         "safety": specialists["safety"],

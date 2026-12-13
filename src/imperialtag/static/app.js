@@ -2217,6 +2217,12 @@
     ]);
     const conflictNote = `${(conflicts.ranked || []).length} conflicting movement pairs ranked; `
       + `${(conflicts.loading_conflicts || []).length} loading conflict(s) inside stages.`;
+    const exportLinks = state.slug
+      ? `<div class="chip-row">
+          <a class="btn btn-secondary btn-small" data-junction-export="sumo" href="/api/junction/export?scenario=${encodeURIComponent(state.slug)}&format=sumo" download>Export SUMO</a>
+          <a class="btn btn-secondary btn-small" data-junction-export="vissim" href="/api/junction/export?scenario=${encodeURIComponent(state.slug)}&format=vissim" download>Export VISSIM / Viswalk</a>
+        </div>`
+      : '';
     return `<section class="card" aria-labelledby="cur-junction-title">
       ${head}
       ${statStrip([
@@ -2230,6 +2236,7 @@
       ${rows.length ? arrayTable('Approach performance: demand, capacity, degree of saturation, Webster delay, average queue and HCM level of service.', ['Approach', 'Flow', 'Capacity', 'v/c', 'Delay s', 'Queue', 'LOS'], rows) : ''}
       ${crossingRows.length ? arrayTable('Pedestrian crossings: red wait against walk and clearance time.', ['Approach', 'Width m', 'Walk s', 'Average wait s', 'Max total s'], crossingRows) : ''}
       <p class="card-sub">${esc(conflictNote)}</p>
+      ${exportLinks}
     </section>`;
   }
 

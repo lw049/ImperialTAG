@@ -18,6 +18,8 @@ transparent screening aid, not a substitute for the full A4.2 evidence base.
 from __future__ import annotations
 
 import math
+from collections import Counter
+from collections.abc import Mapping
 
 # Seven-point A4.2 scale, identical to cba.SDI_SCALE (a test guards the pair).
 SEVERITY_SCALE = {-3: "Large adverse", -2: "Moderate adverse", -1: "Slight adverse",
@@ -128,11 +130,12 @@ def _observed_casualty_risk(safety: dict) -> dict:
             "ksi_share": row.get("ksi_share"),
             "source": "observed casualty records",
         }
-    return {"unit": "TAG A4.2 accidents", "basis": "observed casualty records",
+    return {"unit": "TAG A4.2 accidents",
+            "basis": safety.get("basis") or "observed casualty records",
             "groups": groups, "overall": safety.get("overall"),
             "ksi_gini": safety.get("ksi_gini"),
-            "notes": ["Casualty and KSI rates, risk ratios and the KSI Gini come "
-                      "from safety.casualty_risk on observed records."]}
+            "notes": list(safety.get("notes") or [])
+            + ["Normalised from observed casualty records for TAG A4.2."]}
 
 
 def _sketch_casualty_risk(collisions: dict, cycle: dict | None) -> dict:
@@ -184,6 +187,60 @@ def _sketch_casualty_risk(collisions: dict, cycle: dict | None) -> dict:
             "collisions are allocated by involvement share.",
             "Involvement shares overlap when one collision involves several "
             "user types; rates are shown only where exposure is modelled.",
+        ],
+    }
+
+
+def observed_casualty_block(casualties, exposure_by_group: dict | None = None) -> dict:
+    """A4.2 accident block from observed casualty records.
+
+    ``casualties`` are STATS19-style records carrying ``group`` and
+    ``severity``.  With ``exposure_by_group`` (group -> exposure in a
+    consistent unit) the block is exactly
+    :func:`imperialtag.safety.casualty_risk`: rates, risk ratios and KSI
+    shares.  Without exposure the block reports casualty/KSI counts, KSI
+    shares and the KSI Gini, and documents why rates are omitted - a rate
+    needs a denominator the records do not carry.
+    """
+    records = [dict(record) for record in (casualties or ())
+               if isinstance(record, Mapping)]
+    if not records:
+        return {"unit": "TAG A4.2 accidents", "basis": "unavailable", "groups": {},
+                "overall": None, "ksi_gini": None,
+                "notes": ["No casualty records were supplied."]}
+    if exposure_by_group:
+        from .safety import casualty_risk
+
+        return _observed_casualty_risk(casualty_risk(records, exposure_by_group))
+
+    counts: Counter[str] = Counter()
+    ksi: Counter[str] = Counter()
+    for record in records:
+        group = str(record.get("group", "Unknown"))
+        counts[group] += 1
+        if str(record.get("severity", "")).strip().lower() in (
+                "1", "2", "fatal", "serious", "killed"):
+            ksi[group] += 1
+    total = sum(counts.values())
+    total_ksi = sum(ksi.values())
+    groups = {
+        group: {"casualties": counts[group], "ksi": ksi[group],
+                "exposure": None, "casualty_rate": None, "risk_ratio": None,
+                "ksi_share": (ksi[group] / total_ksi if total_ksi else None),
+                "source": "observed casualty records"}
+        for group in sorted(counts)
+    }
+    return {
+        "unit": "TAG A4.2 accidents",
+        "basis": "observed casualty records (no exposure)",
+        "groups": groups,
+        "overall": {"casualties": total, "ksi": total_ksi, "exposure": None,
+                    "casualty_rate": None, "ksi_rate": None},
+        "ksi_gini": round(_gini([ksi[group] for group in groups]), 6),
+        "notes": [
+            "Casualty records carry no exposure denominator, so rates and risk "
+            "ratios are omitted; KSI shares are of the pooled KSI total.",
+            "Supply exposure_by_group to get casualty/KSI rates and risk ratios.",
         ],
     }
 

@@ -465,6 +465,44 @@ def research_tool(tool: str, slug: str) -> dict:
     }
 
 
+JUNCTION_EXPORT_FORMATS = frozenset({"sumo", "vissim"})
+
+
+def junction_export(slug: str, fmt: str) -> dict[str, str]:
+    """Named SUMO or VISSIM/Viswalk documents for a scenario's junction block.
+
+    Everything is generated in memory from the scenario's ``junction`` block
+    (nothing is written to disk).  Documents are named after ``junction`` so
+    the SUMO netconvert/sumo configs and the VISSIM COM template reference the
+    files in the same archive.
+    """
+    fmt = str(fmt or "").strip().lower()
+    if fmt not in JUNCTION_EXPORT_FORMATS:
+        raise ApiError(400, "Query parameter 'format' must be 'sumo' or 'vissim'")
+    _scenario_file(slug)  # reject path separators before touching the filesystem
+    scenario = load_scenario(slug)
+    block = scenario.get("junction")
+    if not isinstance(block, dict) or not block:
+        raise ApiError(404, f"Scenario '{slug}' has no junction block to export")
+    from .junction import junction_from_dict
+
+    junction = junction_from_dict(block)
+    if fmt == "sumo":
+        from .junction_sumo import (FILE_SUFFIXES, export_sumo, netconvert_config,
+                                    sumo_config)
+
+        docs = {f"junction{FILE_SUFFIXES[key]}": text
+                for key, text in export_sumo(junction).items()}
+        docs["junction.netccfg"] = netconvert_config("junction")
+        docs["junction.sumocfg"] = sumo_config("junction")
+    else:
+        from .junction_vissim import FILE_SUFFIXES, export_vissim
+
+        docs = {f"junction{FILE_SUFFIXES[key]}": text
+                for key, text in export_vissim(junction).items()}
+    return docs
+
+
 def _tile_in_uk(z: int, x: int, y: int) -> bool:
     """True when tile z/x/y overlaps the UK extent (cheap check before any download)."""
     lon0, lat0, lon1, lat1 = data_pipeline.tile_lonlat(z, x, y)
@@ -573,6 +611,13 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._error(400, str(exc))
                 return self._json(200, trace)
+            if path == "/api/junction/export":
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                fmt = (query.get("format", ["sumo"])[0] or "sumo").strip().lower()
+                if not slug:
+                    return self._error(400, "Query parameter 'scenario' is required")
+                return self._junction_export(slug, fmt)
             if path == "/api/teaching":
                 return self._json(200, teaching.catalogue())
             if path.startswith("/api/teaching/"):
@@ -701,6 +746,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
     # -- static and export --------------------------------------------------
+    def _junction_export(self, slug: str, fmt: str) -> None:
+        """ZIP the in-memory SUMO or VISSIM documents for a junction block."""
+        try:
+            documents = junction_export(slug, fmt)
+        except (KeyError, TypeError, ValueError) as exc:  # malformed junction schema
+            return self._error(400, f"Invalid junction block: {exc}")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, text in documents.items():
+                zf.writestr(f"{fmt}/{name}", text)
+        return self._send(200, buf.getvalue(), "application/zip",
+                          {"Content-Disposition":
+                           f'attachment; filename="imperialtag-{slug}-junction-{fmt}.zip"'})
+
     def _static(self, rel: str) -> None:
         rel = unquote(rel).replace("\\", "/")
         target = (STATIC_DIR / rel).resolve()

@@ -97,6 +97,18 @@ def test_sdi_a42_full_workflow_keys():
     assert out["distributional"]["by_impact"]
     assert out["summary"]["overall_rating"] in ("adverse", "beneficial", "neutral")
     assert out["summary"]["mitigation_actions"] == len(out["mitigation"])
+    assert out["casualty_risk"]["basis"] == "unavailable"
+
+
+def test_sdi_a42_carries_a_casualty_risk_block():
+    base = {impact: 0.0 for impact in SDI_IMPACTS}
+    block = {"unit": "TAG A4.2 accidents", "basis": "observed casualty records",
+             "groups": {"pedestrian": {"casualties": 2, "ksi": 1}}}
+    out = sdi_a42(base, casualty_risk=block)
+    assert out["casualty_risk"] is block
+    assert out["summary"]["casualty_risk_basis"] == "observed casualty records"
+    # The block is additive: the matrix is unchanged by it.
+    assert out["matrix"] == sdi_a42(base)["matrix"]
 
 
 def test_build_sdi_keeps_legacy_contract_and_adds_a42():

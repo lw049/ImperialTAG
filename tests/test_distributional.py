@@ -3,9 +3,9 @@
 import pytest
 
 from imperialtag.cba import SDI_SCALE, build_sdi
-from imperialtag.distributional import (SEVERITY_SCALE, screen_impacts,
-                                       severity_label, severity_score,
-                                       user_group_casualty_risk)
+from imperialtag.distributional import (SEVERITY_SCALE, observed_casualty_block,
+                                       screen_impacts, severity_label,
+                                       severity_score, user_group_casualty_risk)
 
 
 def test_severity_scale_matches_the_sdi_scale():
@@ -79,6 +79,55 @@ def test_casualty_risk_without_evidence_is_explicit():
     assert out["basis"] == "unavailable"
     assert out["groups"] == {}
     assert out["overall"] is None
+
+
+CASUALTY_RECORDS = [
+    {"group": "Cyclist", "severity": "serious"},
+    {"group": "Cyclist", "severity": "slight"},
+    {"group": "Pedestrian", "severity": "fatal"},
+    {"group": "Pedestrian", "severity": "slight"},
+]
+
+
+def test_observed_casualty_block_without_exposure_is_documented():
+    out = observed_casualty_block(CASUALTY_RECORDS)
+    assert out["basis"] == "observed casualty records (no exposure)"
+    assert out["groups"]["Cyclist"]["casualties"] == 2
+    assert out["groups"]["Cyclist"]["ksi"] == 1
+    assert out["groups"]["Pedestrian"]["ksi_share"] == pytest.approx(0.5)
+    assert out["overall"] == {"casualties": 4, "ksi": 2, "exposure": None,
+                              "casualty_rate": None, "ksi_rate": None}
+    assert 0.0 <= out["ksi_gini"] <= 1.0
+    assert any("exposure" in note for note in out["notes"])
+
+
+def test_observed_casualty_block_with_exposure_computes_rates():
+    out = observed_casualty_block(CASUALTY_RECORDS,
+                                  {"Cyclist": 1000.0, "Pedestrian": 500.0})
+    assert out["basis"] == "observed casualty records"
+    assert out["groups"]["Cyclist"]["casualty_rate"] == pytest.approx(0.002)
+    assert out["groups"]["Pedestrian"]["ksi_rate"] == pytest.approx(0.002)
+    assert out["overall"]["casualties"] == 4
+
+
+def test_observed_casualty_block_without_records_is_unavailable():
+    out = observed_casualty_block([])
+    assert out["basis"] == "unavailable"
+    assert out["groups"] == {}
+
+
+def test_build_sdi_carries_casualty_risk_into_a42():
+    sketch = build_sdi(1.2, 0.0, 0.0, 0.0, 0.0, [],
+                       collisions={"total": 4, "cycle": 2, "pedestrian": 1})
+    assert sketch["a42"]["casualty_risk"]["basis"] == "collision involvement (sketch)"
+    safety = {"groups": {"pedestrian": {"casualties": 2, "ksi": 1, "exposure": 10.0,
+                                       "casualty_rate": 0.2, "ksi_rate": 0.1,
+                                       "risk_ratio": 2.0, "ksi_share": 1.0}},
+              "overall": {"casualties": 2, "ksi": 1}, "ksi_gini": 0.0}
+    observed = build_sdi(1.2, 0.0, 0.0, 0.0, 0.0, [], safety=safety)
+    assert observed["a42"]["casualty_risk"]["basis"] == "observed casualty records"
+    assert observed["a42"]["summary"]["casualty_risk_basis"] == "observed casualty records"
+    assert observed["user_group_casualty_risk"]["basis"] == "observed casualty records"
 
 
 def test_build_sdi_keeps_existing_keys_and_adds_a42():
