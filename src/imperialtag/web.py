@@ -618,6 +618,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
+    def _discard_body(self) -> None:
+        """Consume a small request body so closing cannot reset the client."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            return
+        if 0 < length <= 2_000_000:
+            self.rfile.read(length)
+
     def _read_json(self, limit: int = 2_000_000):
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -635,9 +644,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         if not self._local_host():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Request Host is not local")
         if self._cross_origin():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
         try:
@@ -685,9 +696,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         if not self._local_host():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Request Host is not local")
         if self._cross_origin():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
         try:
