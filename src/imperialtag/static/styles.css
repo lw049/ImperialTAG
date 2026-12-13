@@ -3209,3 +3209,187 @@ details.chart-data .table-wrap + .table-wrap {
   font-size: 0.8125rem;
   line-height: 1.5;
 }
+
+/* Teaching: progress, maths blocks, checkpoints, glossary and navigation ----- */
+.teach-done {
+  margin-left: 6px;
+  font-size: 0.75rem;
+}
+
+.teach-progress {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background: var(--grey);
+  color: var(--slate-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.teach-maths-block {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.teach-maths-block .section-title {
+  margin-bottom: 6px;
+}
+
+.teach-maths-table td code {
+  font-size: 0.75rem;
+  color: var(--slate-ink);
+  word-break: break-all;
+}
+
+.teach-checkpoints {
+  margin-top: 22px;
+}
+
+.teach-checkpoint-list {
+  display: grid;
+  gap: 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.teach-checkpoint fieldset {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-m);
+  background: var(--grey);
+}
+
+.teach-checkpoint legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.teach-options {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.teach-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: var(--white);
+  cursor: pointer;
+}
+
+.teach-option:hover {
+  border-color: var(--border);
+}
+
+.teach-option input {
+  margin-top: 3px;
+  accent-color: var(--blue);
+}
+
+.teach-feedback {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--slate);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  font-size: 0.875rem;
+}
+
+.teach-feedback.is-correct {
+  border-left-color: var(--green);
+  background: rgba(0, 100, 0, 0.08);
+}
+
+.teach-feedback.is-wrong {
+  border-left-color: var(--crimson);
+  background: rgba(220, 20, 60, 0.08);
+}
+
+.teach-checkpoint-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.teach-score {
+  color: var(--navy);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.teach-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.teach-nav-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--white);
+  color: var(--charcoal);
+  font-family: var(--font-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.teach-nav-btn:hover {
+  border-color: var(--blue);
+  color: var(--navy);
+}
+
+.teach-nav-dir {
+  color: var(--slate-ink);
+  font-size: 0.6875rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.teach-nav-title {
+  font-weight: 600;
+}
+
+.teach-glossary summary {
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.teach-glossary .table-wrap {
+  margin-top: 10px;
+}
+
+.spark-figure {
+  margin: 0;
+  min-width: 220px;
+}
+
+.spark {
+  display: block;
+  width: 220px;
+  height: 44px;
+}
+
+.spark-figure figcaption {
+  margin-top: 2px;
+  color: var(--slate-ink);
+  font-size: 0.6875rem;
+}
+
+@media (max-width: 767px) {
+  .teach-nav {
+    grid-template-columns: 1fr;
+  }
+}

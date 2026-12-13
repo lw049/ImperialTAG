@@ -75,7 +75,7 @@
       highlight: null,
     },
     derive: { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null },
-    teaching: { catalogue: null, topic: null, level: 'foundation', lesson: null, loading: false, error: null, seq: 0 },
+    teaching: { catalogue: null, topic: null, level: 'foundation', lesson: null, loading: false, error: null, seq: 0, progress: {} },
     studio: defaultStudio(),
   };
 
@@ -278,6 +278,7 @@
   function init() {
     const footerDate = $('#footer-date');
     if (footerDate) footerDate.textContent = new Date().toLocaleDateString('en-GB');
+    state.teaching.progress = loadTeachingProgress();
     bindStaticEvents();
     activateTab('overview');
     state.view = location.hash === '#studio' ? 'studio' : 'appraisal';
@@ -439,6 +440,10 @@
     // Teaching layer: level and topic switch without recalculating the model.
     document.addEventListener('click', (event) => {
       const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('[data-teach-check]')) {
+        gradeTeachingCheckpoints();
+        return;
+      }
       const level = target?.closest('[data-teach-level]');
       if (level) {
         state.teaching.level = level.dataset.teachLevel;
@@ -2027,6 +2032,84 @@
     </section>`;
   }
 
+  function gapSparkline(rows, options = {}) {
+    const gaps = (Array.isArray(rows) ? rows : [])
+      .map((row) => toNum(row?.gap))
+      .filter((value) => value !== null && Number.isFinite(value) && value >= 0);
+    if (gaps.length < 2) return '<span class="muted">No convergence history.</span>';
+    const W = 220;
+    const H = 44;
+    const pad = 4;
+    const logScale = gaps.every((value) => value > 0);
+    const scaled = gaps.map((value) => (logScale ? Math.log10(Math.max(value, 1e-12)) : value));
+    const min = Math.min(...scaled);
+    const max = Math.max(...scaled);
+    const span = max - min || 1;
+    const stepX = (W - 2 * pad) / (gaps.length - 1);
+    const points = scaled.map((value, index) =>
+      `${(pad + index * stepX).toFixed(1)},${(H - pad - ((value - min) / span) * (H - 2 * pad)).toFixed(1)}`).join(' ');
+    const label = `${options.label || 'Convergence'}: gap ${fmtNumAuto(gaps[0])} to ${fmtNumAuto(gaps[gaps.length - 1])} over ${gaps.length} iterations${logScale ? ', log scale' : ''}.`;
+    return `<figure class="spark-figure">
+      <svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escAttr(label)}">
+        <line x1="${pad}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}" stroke="#708090" stroke-opacity="0.4"/>
+        <polyline points="${points}" fill="none" stroke="${options.colour || SERIES[0]}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <figcaption>${esc(label)}</figcaption>
+    </figure>`;
+  }
+
+  function curriculumStochasticAssignment(assignment) {
+    if (!assignment || !Object.keys(assignment).length || assignment.error || assignment.enabled === false) return '';
+    const head = cardHead('Methods', 'Stochastic assignment', 'cur-stochastic-title', 'Dial, probit and logit SUE soften route choice; the sparkline shows each gap falling over iterations.');
+    const methods = [
+      { key: 'dial', label: 'Dial', colour: SERIES[0],
+        params: (block) => `theta ${fmtNum(block.theta, 2)}` },
+      { key: 'probit', label: 'Probit', colour: SERIES[1],
+        params: (block) => `sigma ${fmtNum(block.sigma, 2)} · ${fmtNum(block.draws, 0)} draws · seed ${fmtNum(block.seed, 0)}` },
+      { key: 'sue', label: 'SUE logit', colour: SERIES[2],
+        params: (block) => `theta ${fmtNum(block.theta, 2)}` },
+    ];
+    const present = methods.filter((method) => assignment[method.key] && Object.keys(assignment[method.key]).length);
+    if (!present.length) {
+      return `<section class="card" aria-labelledby="cur-stochastic-title">${head}${stateBlock('empty', 'No stochastic assignment', 'This run did not return Dial, probit or SUE results.')}</section>`;
+    }
+    const rows = present.map((method) => {
+      const block = assignment[method.key] || {};
+      const summary = block.path_share_summary || {};
+      return `<tr>
+        <th scope="row">${esc(method.label)}</th>
+        <td>${esc(method.params(block))}</td>
+        <td class="num">${fmtNum(block.iterations, 0)}</td>
+        <td class="num">${fmtNumAuto(block.gap)}</td>
+        <td>${block.converged ? 'Yes' : 'No'}</td>
+        <td class="num">${summary.max === undefined ? '–' : fmtPct(summary.max * 100, 1)}</td>
+        <td>${gapSparkline(block.convergence, { label: `${method.label} gap`, colour: method.colour })}</td>
+      </tr>`;
+    }).join('');
+    const shareRows = present.map((method) => {
+      const summary = assignment[method.key]?.path_share_summary || {};
+      const top = Array.isArray(summary.top) ? summary.top : [];
+      return [method.label, fmtNum(summary.paths, 0), fmtNum(summary.max, 4), fmtNum(summary.mean, 4),
+        top.length ? top.map((share) => fmtPct(share * 100, 2)).join(' · ') : '–'];
+    });
+    const missing = methods.filter((method) => !present.includes(method)).map((method) => method.label);
+    return `<section class="card" aria-labelledby="cur-stochastic-title">
+      ${head}
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Stochastic assignment results">
+        <table class="data-table">
+          <caption>Method parameters, convergence and the largest path share (share of trips on one path).</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">Parameters</th><th scope="col" class="num">Iterations</th><th scope="col" class="num">Gap</th><th scope="col">Converged</th><th scope="col" class="num">Top path share</th><th scope="col">Gap by iteration</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      ${missing.length ? `<p class="card-sub">Not in this run: ${esc(missing.join(', '))}.</p>` : ''}
+      <details class="chart-data">
+        <summary>Path-share detail</summary>
+        ${arrayTable('Top five path shares per method (share of trips on one path).', ['Method', 'Paths', 'Max', 'Mean', 'Top five'], shareRows)}
+      </details>
+    </section>`;
+  }
+
   function curriculumWelfare(cv) {
     const title = 'Welfare: exact log-sum CV vs Rule of a Half';
     const head = cardHead('Methods', title, 'cur-cv-title', 'Log-sum compensating variation against the linear-demand trapezoid.');
@@ -2321,6 +2404,7 @@
       ${curriculumAccessibility(curriculum)}
       ${curriculumLutm(curriculum)}
       ${curriculumAssignment(assignment)}
+      ${curriculumStochasticAssignment(assignment)}
       ${curriculumJunction(result.junction)}
       ${curriculumValidation(result.validation)}
       ${curriculumSafety(result.safety)}
@@ -2372,6 +2456,55 @@
     }
   }
 
+  const TEACH_PROGRESS_KEY = 'imperialtag.teaching.progress.v1';
+
+  function loadTeachingProgress() {
+    try {
+      const raw = window.localStorage.getItem(TEACH_PROGRESS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveTeachingProgress(progress) {
+    try {
+      window.localStorage.setItem(TEACH_PROGRESS_KEY, JSON.stringify(progress));
+    } catch {
+      // Private mode or a full quota: the in-memory progress still works this session.
+    }
+  }
+
+  function teachEntry(topicId, levelId) {
+    return state.teaching.progress[`${topicId}:${levelId}`] || null;
+  }
+
+  function teachLevelDone(topicId, levelId) {
+    const entry = teachEntry(topicId, levelId);
+    return Boolean(entry && entry.total > 0 && entry.correct === entry.total);
+  }
+
+  function teachLevelsDone(topicId, levels) {
+    return levels.filter((level) => teachLevelDone(topicId, level.id)).length;
+  }
+
+  function gradeTeachingCheckpoints() {
+    const lesson = state.teaching.lesson;
+    if (!lesson) return;
+    const checkpoints = lesson.checkpoints || [];
+    const key = `${lesson.topic?.id}:${lesson.level?.id}`;
+    const answers = checkpoints.map((_, index) => {
+      const input = $(`input[name="teach-check-${index}"]:checked`);
+      return input ? Number(input.value) : null;
+    });
+    const correct = checkpoints.reduce((total, checkpoint, index) =>
+      total + (answers[index] === checkpoint.answer ? 1 : 0), 0);
+    state.teaching.progress = { ...state.teaching.progress, [key]: { answers, correct, total: checkpoints.length } };
+    saveTeachingProgress(state.teaching.progress);
+    renderTeaching();
+  }
+
   function teachValue(value) {
     if (value === null || value === undefined) return '<span class="muted">Not in this run</span>';
     if (typeof value === 'number') return esc(fmtNumAuto(value));
@@ -2382,18 +2515,149 @@
     return `<details class="teach-value"><summary>${esc(label)}</summary><pre>${esc(json)}</pre></details>`;
   }
 
-  function teachLessonMarkup(lesson) {
+  function teachMathsValue(value, format) {
+    if (value === null || value === undefined) return '<span class="muted">Not in this run</span>';
+    if (typeof value === 'boolean' || format === 'bool') return esc(value ? 'Yes' : 'No');
+    const items = Array.isArray(value) ? value : [value];
+    if (format === 'list' || format === 'share_list') {
+      if (!items.length) return '<span class="muted">No entries</span>';
+      return esc(items.map((item) => {
+        if (item !== null && typeof item === 'object') return JSON.stringify(item);
+        return format === 'share_list' ? fmtPct(asPercent(item), 2) : fmtNumAuto(item);
+      }).join(' · '));
+    }
+    if (typeof value === 'object') return teachValue(value);
+    const number = toNum(value);
+    if (number === null) return teachValue(value);
+    const precision = /^num(\d)$/.exec(String(format || ''));
+    if (precision) return esc(fmtNumAuto(number, Number(precision[1])));
+    switch (format) {
+      case 'pct': return esc(fmtPct(number, 2));
+      case 'share': return esc(fmtPct(asPercent(number), 2));
+      case 'signed_pct': return esc(fmtSignedPct(number, 2));
+      case 'gbp': return esc(fmtGbp(number, 2));
+      case 'gbp_m': return esc(fmtMoney(number, 2));
+      case 'seconds': return esc(`${fmtNum(number, 1)} s`);
+      case 'minutes': return esc(`${fmtNum(number, 1)} min`);
+      default: return esc(fmtNumAuto(number));
+    }
+  }
+
+  function teachMathsBlocks(lesson) {
+    const blocks = Array.isArray(lesson.maths_blocks) ? lesson.maths_blocks : [];
+    if (!blocks.length) return '';
+    return blocks.map((block) => {
+      const rows = (block.rows || []).map((row) => `<tr>
+        <th scope="row">${esc(row.label)}</th>
+        <td><code>${esc(row.path)}</code></td>
+        <td class="num">${teachMathsValue(row.value, row.format)}</td>
+      </tr>`).join('');
+      return `<section class="teach-maths-block" aria-label="${escAttr(block.title)}">
+        <h3 class="section-title">${esc(block.title)}</h3>
+        <code class="trace-formula">${esc(block.formula)}</code>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="${escAttr(`${block.title} live values`)}">
+          <table class="data-table teach-maths-table">
+            <caption>Live values for ${esc(block.title)}, read from the current result by dotted path.</caption>
+            <thead><tr><th scope="col">Quantity</th><th scope="col">Path</th><th scope="col" class="num">Value</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="3" class="muted">No quantities registered.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </section>`;
+    }).join('');
+  }
+
+  function teachCheckpoints(lesson) {
+    const checkpoints = Array.isArray(lesson.checkpoints) ? lesson.checkpoints : [];
+    if (!checkpoints.length) return '';
+    const entry = teachEntry(lesson.topic?.id, lesson.level?.id) || {};
+    const answers = Array.isArray(entry.answers) ? entry.answers : [];
+    const attempted = answers.some((answer) => answer !== null && answer !== undefined);
+    const score = checkpoints.reduce((total, checkpoint, index) =>
+      total + (answers[index] === checkpoint.answer ? 1 : 0), 0);
+    const items = checkpoints.map((checkpoint, index) => {
+      const chosen = answers[index];
+      const options = (checkpoint.options || []).map((option, optionIndex) => {
+        const id = `teach-cp-${index}-${optionIndex}`;
+        return `<label class="teach-option" for="${id}">
+          <input type="radio" id="${id}" name="teach-check-${index}" value="${optionIndex}"${chosen === optionIndex ? ' checked' : ''}>
+          <span>${esc(option)}</span>
+        </label>`;
+      }).join('');
+      let feedback = '';
+      if (attempted && chosen !== null && chosen !== undefined) {
+        const correct = chosen === checkpoint.answer;
+        const right = checkpoint.options?.[checkpoint.answer] ?? '';
+        feedback = `<p class="teach-feedback ${correct ? 'is-correct' : 'is-wrong'}">${correct
+          ? 'Correct.'
+          : `Not quite - the answer is “${esc(right)}”.`} ${esc(checkpoint.explanation || '')}</p>`;
+      }
+      return `<li class="teach-checkpoint">
+        <fieldset>
+          <legend>${index + 1}. ${esc(checkpoint.prompt)}</legend>
+          <div class="teach-options">${options}</div>
+          ${feedback}
+        </fieldset>
+      </li>`;
+    }).join('');
+    return `<section class="teach-checkpoints" aria-labelledby="teach-checkpoints-title">
+      <h3 class="section-title" id="teach-checkpoints-title">Checkpoints</h3>
+      <p class="card-sub">Three questions on this topic. Answers are graded in your browser and saved per topic and level.</p>
+      <ol class="teach-checkpoint-list">${items}</ol>
+      <div class="teach-checkpoint-actions">
+        <button type="button" class="btn btn-secondary btn-small" data-teach-check>Check answers</button>
+        ${attempted ? `<span class="teach-score" role="status">${score} of ${checkpoints.length} correct</span>` : ''}
+      </div>
+    </section>`;
+  }
+
+  function teachGlossary(glossary) {
+    if (!Array.isArray(glossary) || !glossary.length) return '';
+    const rows = glossary.map((item) => `<tr><th scope="row">${esc(item.term)}</th><td>${esc(item.definition)}</td></tr>`).join('');
+    return `<section class="card" aria-labelledby="teach-glossary-title">
+      ${cardHead('Teaching', 'WebTAG glossary', 'teach-glossary-title', 'Terms used across the appraisal, the Methods tab and these lessons.')}
+      <details class="teach-glossary">
+        <summary>Show the ${glossary.length} terms</summary>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="WebTAG glossary">
+          <table class="data-table">
+            <caption>Short definitions of the appraisal vocabulary.</caption>
+            <thead><tr><th scope="col">Term</th><th scope="col">Definition</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </details>
+    </section>`;
+  }
+
+  function teachNavigation(lesson, topics) {
+    const byId = Object.fromEntries((topics || []).map((topic) => [topic.id, topic]));
+    const previous = byId[lesson.previous_topic];
+    const next = byId[lesson.next_topic];
+    if (!previous && !next) return '';
+    const button = (topic, direction) => topic ? `<button type="button" class="teach-nav-btn" data-teach-topic="${escAttr(topic.id)}">
+      <span class="teach-nav-dir">${direction === 'previous' ? '← Previous' : 'Next →'}</span>
+      <span class="teach-nav-title">${esc(topic.title)}</span>
+    </button>` : '<span></span>';
+    return `<nav class="teach-nav" aria-label="Lesson navigation">${button(previous, 'previous')}${button(next, 'next')}</nav>`;
+  }
+
+  function teachLessonMarkup(lesson, topics) {
     const evidenceRows = (lesson.evidence || []).map((row) => `<tr>
       <th scope="row">${esc(row.label)}</th>
       <td><code>${esc(row.path)}</code></td>
       <td>${teachValue(row.value)}</td>
     </tr>`).join('');
     const formulas = (lesson.formulas || []).map((formula) => `<li><code>${esc(formula)}</code></li>`).join('');
-    const steps = (lesson.maths || []).map((step) => `<li class="trace-step">
-      <div class="trace-head"><span class="trace-n">${esc(step.n)}</span><h3>${esc(step.title)}</h3><span class="trace-unit">${esc(step.units || '')}</span></div>
-      <code class="trace-formula">${esc(step.formula)}</code>
-      <p class="trace-result">${esc(step.result)}</p>
-    </li>`).join('');
+    const steps = (lesson.maths || []).map((step) => {
+      const inputs = step.inputs && Object.keys(step.inputs).length
+        ? `<details class="trace-inputs"><summary>Live inputs</summary><pre>${esc(JSON.stringify(step.inputs, null, 2))}</pre></details>`
+        : '';
+      return `<li class="trace-step">
+        <div class="trace-head"><span class="trace-n">${esc(step.n)}</span><h3>${esc(step.title)}</h3><span class="trace-unit">${esc(step.units || '')}</span></div>
+        <code class="trace-formula">${esc(step.formula)}</code>
+        <p class="trace-result">${esc(step.result)}</p>
+        ${inputs}
+      </li>`;
+    }).join('');
     const trace = lesson.trace || {};
     const summary = trace.summary || {};
     const od = trace.available
@@ -2418,7 +2682,10 @@
         ${formulas ? `<div class="section-head"><h3 class="section-title">Formulas</h3></div><ul class="teach-formulas">${formulas}</ul>` : ''}
         ${od ? `<p class="card-sub">${esc(od)}</p>` : ''}
         ${steps ? `<ol class="trace-list">${steps}</ol>` : '<p class="muted">No live trace step is registered for this topic in the current run.</p>'}
+        ${teachMathsBlocks(lesson)}
       </details>
+      ${teachCheckpoints(lesson)}
+      ${teachNavigation(lesson, topics)}
     </section>`;
   }
 
@@ -2428,12 +2695,18 @@
     const teaching = state.teaching;
     const levels = teaching.catalogue?.levels || [];
     const topics = teaching.catalogue?.topics || [];
-    const levelButtons = levels.map((level) => `<button type="button" class="teach-level${level.id === teaching.level ? ' is-active' : ''}" data-teach-level="${escAttr(level.id)}" aria-pressed="${level.id === teaching.level}">${esc(level.label)}</button>`).join('');
-    const topicButtons = topics.map((topic) => `<button type="button" class="teach-topic${topic.id === teaching.topic ? ' is-active' : ''}" data-teach-topic="${escAttr(topic.id)}" aria-pressed="${topic.id === teaching.topic}"><span class="teach-gap">${esc(topic.gap)}</span>${esc(topic.title)}</button>`).join('');
+    const levelButtons = levels.map((level) => {
+      const done = teaching.topic && teachLevelDone(teaching.topic, level.id);
+      return `<button type="button" class="teach-level${level.id === teaching.level ? ' is-active' : ''}" data-teach-level="${escAttr(level.id)}" aria-pressed="${level.id === teaching.level}">${esc(level.label)}${done ? '<span class="teach-done" aria-label="completed">✓</span>' : ''}</button>`;
+    }).join('');
+    const topicButtons = topics.map((topic) => {
+      const done = teachLevelsDone(topic.id, levels);
+      return `<button type="button" class="teach-topic${topic.id === teaching.topic ? ' is-active' : ''}" data-teach-topic="${escAttr(topic.id)}" aria-pressed="${topic.id === teaching.topic}"><span class="teach-gap">${esc(topic.gap)}</span>${esc(topic.title)}${done ? `<span class="teach-progress">${done}/${levels.length}</span>` : ''}</button>`;
+    }).join('');
     let body;
     if (teaching.error) body = stateBlock('error', 'Teaching layer unavailable', teaching.error);
     else if (!teaching.lesson) body = `<section class="card">${stateBlock(teaching.loading ? 'loading' : 'empty', teaching.loading ? 'Loading lesson' : 'Pick a topic', teaching.loading ? 'Fetching the lesson from the local server…' : 'Choose one of the eight topics above to start.')}</section>`;
-    else body = teachLessonMarkup(teaching.lesson);
+    else body = teachLessonMarkup(teaching.lesson, topics);
     element.innerHTML = `<div class="stack">
       <section class="card">
         ${cardHead('Teaching', 'WebTAG for Dummies', 'teaching-title', 'Three levels of depth over the same appraisal numbers. Switching level or topic never recalculates the model.')}
@@ -2441,6 +2714,7 @@
         <div class="teach-topics" role="group" aria-label="Teaching topics">${topicButtons || '<span class="muted">Loading topics…</span>'}</div>
       </section>
       ${body}
+      ${teachGlossary(teaching.catalogue?.glossary || [])}
     </div>`;
   }
 

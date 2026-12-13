@@ -80,6 +80,110 @@ def test_frontend_exposes_the_teaching_tab():
         assert marker in js, marker
 
 
+def test_every_topic_registers_three_valid_checkpoints():
+    for topic in teaching.TOPICS:
+        checkpoints = teaching.CHECKPOINTS[topic["id"]]
+        assert len(checkpoints) == 3, topic["id"]
+        for checkpoint in checkpoints:
+            assert checkpoint["prompt"]
+            assert len(checkpoint["options"]) >= 3
+            assert 0 <= checkpoint["answer"] < len(checkpoint["options"])
+            assert checkpoint["explanation"]
+
+
+def test_checkpoint_answer_positions_are_mixed():
+    positions = {cp["answer"] for rows in teaching.CHECKPOINTS.values() for cp in rows}
+    assert positions == {0, 1, 2}
+
+
+def test_glossary_has_twenty_unique_terms():
+    terms = [row["term"] for row in teaching.GLOSSARY]
+    assert len(terms) >= 20
+    assert len(set(terms)) == len(terms)
+    assert all(row["definition"] for row in teaching.GLOSSARY)
+
+
+def test_catalogue_publishes_the_glossary():
+    cat = teaching.catalogue()
+    assert len(cat["glossary"]) == len(teaching.GLOSSARY)
+    assert cat["glossary"][0]["term"]
+
+
+def test_lesson_payload_carries_checkpoints_navigation_and_maths_blocks():
+    row = teaching.lesson("nests", "maths", result={})
+    assert [cp["prompt"] for cp in row["checkpoints"]] == [
+        cp["prompt"] for cp in teaching.CHECKPOINTS["nests"]]
+    assert row["previous_topic"] == "choice-set"
+    assert row["next_topic"] == "demand"
+    assert row["next_topics"] == ["demand", "assignment"]
+    assert row["maths_blocks"]
+    for block in row["maths_blocks"]:
+        assert block["id"] and block["title"] and block["formula"]
+        assert block["rows"]
+        for maths_row in block["rows"]:
+            assert maths_row["path"] and maths_row["format"]
+            assert maths_row["available"] is False
+
+
+def test_lesson_navigation_wraps_around_the_registry():
+    assert teaching.lesson("choice-set", result={})["previous_topic"] == "appraisal"
+    assert teaching.lesson("appraisal", result={})["next_topic"] == "choice-set"
+
+
+def test_every_topic_registers_well_formed_maths_blocks():
+    topics = {topic["id"] for topic in teaching.TOPICS}
+    assert set(teaching.MATHS_BLOCKS) == topics
+    assert set(teaching.CHECKPOINTS) == topics
+    for blocks in teaching.MATHS_BLOCKS.values():
+        assert blocks
+        for block in blocks:
+            assert block["id"] and block["title"] and block["formula"]
+            for label, path, fmt in block["rows"]:
+                assert label and fmt
+                assert "." in path
+
+
+def test_maths_rows_resolve_live_values_by_path():
+    result = {
+        "assignment": {"ue": {"gap": 0.002}, "dial": {"theta": 1.5},
+                       "price_of_anarchy": {"poa": 1.08}},
+        "junction": {"timing": {"cycle_s": 90.0}},
+        "safety": {"before_after": {"eb_weight": 0.4}},
+        "validation": {"counts": {"count_passing": 3}},
+        "cv": {"cv_m_pv": 12.5},
+        "advanced": {"nested_logit": {"mu": 0.45}},
+        "tables": {"mode_share": {"base": {"rail": 0.4}}},
+    }
+    expected = {
+        "assignment": ("assignment.ue.gap", 0.002),
+        "junction": ("junction.timing.cycle_s", 90.0),
+        "safety": ("safety.before_after.eb_weight", 0.4),
+        "validation": ("validation.counts.count_passing", 3),
+        "appraisal": ("cv.cv_m_pv", 12.5),
+        "nests": ("advanced.nested_logit.mu", 0.45),
+        "choice-set": ("tables.mode_share.base", {"rail": 0.4}),
+    }
+    for topic_id, (path, value) in expected.items():
+        row = teaching.lesson(topic_id, "maths", result=result)
+        values = {item["path"]: item for block in row["maths_blocks"] for item in block["rows"]}
+        assert values[path]["available"] is True, topic_id
+        assert values[path]["value"] == value, topic_id
+
+
+def test_frontend_exposes_the_learning_features():
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "src" / "imperialtag" / "static" / "app.js").read_text(encoding="utf-8")
+    css = (root / "src" / "imperialtag" / "static" / "styles.css").read_text(encoding="utf-8")
+    for marker in ("TEACH_PROGRESS_KEY", "localStorage", "data-teach-check",
+                   "teachCheckpoints", "teachGlossary", "teachMathsBlocks",
+                   "gapSparkline", "curriculumStochasticAssignment",
+                   "previous_topic", "next_topic"):
+        assert marker in js, marker
+    for marker in (".spark-figure", ".teach-checkpoint", ".teach-progress", ".teach-nav"):
+        assert marker in css, marker
+
+
+
 @pytest.fixture(scope="module")
 def server():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
