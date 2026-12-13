@@ -238,8 +238,15 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
             trips_change_pct: float = 0.0, equity_flags=(),
             healthy_streets: dict | None = None, cycle: dict | None = None,
             groups: list[str] | None = None, impacts: list[str] | None = None,
-            sensitivities: dict | None = None) -> dict:
-    """Run the TAG A4.2 workflow and return the matrix plus every step's output."""
+            sensitivities: dict | None = None,
+            casualty_risk: dict | None = None) -> dict:
+    """Run the TAG A4.2 workflow and return the matrix plus every step's output.
+
+    ``casualty_risk`` is an optional road-user-group casualty block (the
+    ``safety.casualty_risk`` shape, or an observed-records summary).  It is
+    carried through unchanged as the additive ``casualty_risk`` key and its
+    basis is recorded in the summary; it does not move the matrix.
+    """
     groups = list(groups or SDI_GROUPS)
     impacts = list(impacts or SDI_IMPACTS)
     screening = screen_sdi(fare_change_pct=fare_change_pct,
@@ -267,6 +274,11 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
         overall = "beneficial"
     else:
         overall = "neutral"
+    risk = casualty_risk if isinstance(casualty_risk, dict) else {
+        "unit": "TAG A4.2 accidents", "basis": "unavailable", "groups": {},
+        "overall": None, "ksi_gini": None,
+        "notes": ["No casualty records or collision context were supplied."],
+    }
     return {
         "unit": "DfT TAG Unit A4.2 - Social and Distributional Impacts",
         "groups": groups, "impacts": impacts,
@@ -277,6 +289,7 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
         "assessment": assessment,
         "distributional": distributional,
         "mitigation": mitigation,
+        "casualty_risk": risk,
         "summary": {
             "overall_rating": overall,
             "significant_adverse_cells": significant_adverse,
@@ -284,5 +297,6 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
             "impacts_flagged": distributional["impacts_with_disproportionate_effect"],
             "groups_most_affected": distributional["groups_most_affected"],
             "mitigation_actions": len(mitigation),
+            "casualty_risk_basis": risk.get("basis"),
         },
     }

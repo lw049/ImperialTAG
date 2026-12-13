@@ -84,6 +84,23 @@ def test_assembled_result_and_teaching_see_specialist_blocks(toy_scenario):
     assert evidence["validation"]["validation"]["available"] is True
 
 
+def test_casualty_records_feed_the_sdi_a42(toy_scenario):
+    result = assemble_result(run_model(_scenario_with_blocks(toy_scenario), use_osm=False))
+    risk = result["sdi"]["a42"]["casualty_risk"]
+    assert risk["basis"] == "observed casualty records"
+    assert result["sdi"]["a42"]["summary"]["casualty_risk_basis"] == "observed casualty records"
+    # The safety block's exposure turns counts into rates.
+    assert result["sdi"]["user_group_casualty_risk"]["groups"]["pedestrian"]["casualty_rate"] is not None
+
+
+def test_default_run_uses_stats19_casualties_without_exposure(toy_scenario):
+    result = assemble_result(run_model(toy_scenario, use_osm=False))
+    risk = result["sdi"]["a42"]["casualty_risk"]
+    assert risk["basis"] == "observed casualty records (no exposure)"
+    assert risk["groups"]
+    assert all(row["casualty_rate"] is None for row in risk["groups"].values())
+
+
 def test_methods_tab_renders_specialist_cards():
     root = Path(__file__).resolve().parents[1]
     js = (root / "src" / "imperialtag" / "static" / "app.js").read_text(encoding="utf-8")
@@ -92,7 +109,11 @@ def test_methods_tab_renders_specialist_cards():
                    "curriculumSafety(result.safety)",
                    "function curriculumJunction",
                    "function curriculumValidation",
-                   "function curriculumSafety"):
+                   "function curriculumSafety",
+                   "/api/junction/export",
+                   'data-junction-export="sumo"',
+                   'data-junction-export="vissim"',
+                   "format=sumo", "format=vissim"):
         assert marker in js, marker
 
 

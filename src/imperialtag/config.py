@@ -40,6 +40,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "probit_sigma": 0.15,
         "probit_draws": 8,
         "probit_seed": 2026,
+        "probit_method": "monte_carlo",
         "walk_speed_kmh": 4.8,
         "car_cost_per_km": 0.35,
         "car_fixed_cost": 4.0,
@@ -330,6 +331,10 @@ def validate_scenario(sc: dict) -> list[str]:
                     int(values["probit_seed"])
                 except (TypeError, ValueError):
                     errors.append("'assumptions.values.probit_seed' must be an integer")
+            if "probit_method" in values and str(values["probit_method"]).lower() not in (
+                    "auto", "analytical", "monte_carlo"):
+                errors.append("'assumptions.values.probit_method' must be "
+                              "'auto', 'analytical' or 'monte_carlo'")
             shares = values.get("purpose_shares")
             if isinstance(shares, dict):
                 for key, raw in shares.items():

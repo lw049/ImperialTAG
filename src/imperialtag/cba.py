@@ -14,7 +14,8 @@ import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
-from .distributional import screen_impacts, severity_label, user_group_casualty_risk
+from .distributional import (observed_casualty_block, screen_impacts, severity_label,
+                              user_group_casualty_risk)
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 from .sdi import (GROUP_SENSITIVITY, SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, clip7,
                   sdi_a42)
@@ -162,6 +163,36 @@ def ramp_profile(n_years: int, ramp: list[float]) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # SDI 7-point matrix - TAG A4.2 workflow lives in sdi.py
 # ---------------------------------------------------------------------------
+def _casualty_risk_block(scenario: dict) -> dict | None:
+    """Observed casualty risk for the A4.2 block.
+
+    ``scenario["safety"]`` casualty records (with their exposure) win; the
+    observed STATS19 casualties collected by the model come next, with
+    exposure only when the safety block supplies it.  ``None`` keeps the
+    collision-involvement sketch path in ``user_group_casualty_risk``.
+    """
+    block = scenario.get("safety")
+    if isinstance(block, dict):
+        try:
+            from .safety import safety_report
+
+            risk = safety_report(block).get("casualty_risk")
+            if isinstance(risk, dict) and risk.get("groups"):
+                return risk
+        except Exception:  # noqa: BLE001 - fall through to the STATS19 records
+            pass
+    records = scenario.get("_observed_casualties") or []
+    if not records:
+        return None
+    exposure = (block or {}).get("exposure_by_group") if isinstance(block, dict) else None
+    try:
+        risk = observed_casualty_block(records, exposure)
+    except (TypeError, ValueError):
+        # Optional block: a mismatched exposure map must not abort the appraisal.
+        risk = observed_casualty_block(records)
+    return risk if risk.get("groups") else None
+
+
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
               equity_flags: list[dict], healthy_streets: dict | None = None,
@@ -218,12 +249,13 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
             shift("Accessibility", 1)
             if car_vkm_change_pct < 0:
                 shift("Severance", 1)
+    risk = user_group_casualty_risk(collisions=collisions, cycle=cycle, safety=safety)
     a42 = sdi_a42(base, fare_change_pct=fare_change_pct,
                   access_change_pct=access_change_pct,
                   car_vkm_change_pct=car_vkm_change_pct,
                   trips_change_pct=trips_change_pct,
                   equity_flags=equity_flags, healthy_streets=healthy_streets,
-                  cycle=cycle)
+                  cycle=cycle, casualty_risk=risk)
     group_raw: dict[str, dict[str, float]] = {
         group: {impact: raw[impact] * weight
                 for impact, weight in zip(SDI_IMPACTS, GROUP_SENSITIVITY[group])}
@@ -238,8 +270,7 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
                 group: {impact: severity_label(group_raw[group][impact], SDI_SCALE)
                         for impact in SDI_IMPACTS}
                 for group in SDI_GROUPS},
-            "user_group_casualty_risk": user_group_casualty_risk(
-                collisions=collisions, cycle=cycle, safety=safety)}
+            "user_group_casualty_risk": risk}
 
 
 # ---------------------------------------------------------------------------
@@ -1026,7 +1057,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
                     trips_change_pct, equity_flags, healthy_streets=healthy,
                     cycle=cycle_block,
-                    collisions=(scenario.get("context") or {}).get("collisions"))
+                    collisions=(scenario.get("context") or {}).get("collisions"),
+                    safety=_casualty_risk_block(scenario))
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "capex": capex_stream, "opex": opex_stream,
                "optimism_bias": float(appraisal["optimism_bias_pct"]) / 100.0}

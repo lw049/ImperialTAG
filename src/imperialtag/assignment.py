@@ -490,19 +490,36 @@ def stochastic_user_equilibrium_probit(links: list[Link], paths: list[list[str]]
                                        od_flows, sigma: float = 0.15,
                                        draws: int = 8, seed: int = 2026,
                                        max_iter: int = 100,
-                                       tol: float = 1e-4) -> dict:
-    """Monte Carlo probit SUE by the method of successive averages.
+                                       tol: float = 1e-4,
+                                       method: str = "auto") -> dict:
+    """Probit Stochastic User Equilibrium by the method of successive averages.
 
-    Each draw perturbs every link time with a normal multiplicative error,
-    ``t_a * max(0, 1 + sigma * z_a)``, loads all-or-nothing on the perceived
-    times and averages the draws into a stochastic direction.  ``seed`` makes
-    the result reproducible; ``sigma = 0`` reduces to AON-MSA.  The gap is
-    ``sum|y-v|/sum v`` and ``convergence`` records it per iteration.
+    ``method`` selects the stochastic loader:
+
+    * ``"monte_carlo"`` (and ``"auto"``, the default, for backward
+      compatibility) - each draw perturbs every link time with a normal
+      multiplicative error, ``t_a * max(0, 1 + sigma * z_a)``, loads
+      all-or-nothing on the perceived times and averages the draws.
+      ``seed`` makes the result reproducible; ``sigma = 0`` reduces to
+      AON-MSA.  ``draws`` must be at least one.
+    * ``"analytical"`` - no sampling: path costs are jointly normal with the
+      shared-link covariance (:func:`path_cost_covariance`) and each OD's
+      path shares come from Clark's approximation of the minimum
+      (:func:`_clark_min`).  Deterministic by construction; ``draws`` and
+      ``seed`` are ignored.
+
+    The gap is ``sum|y-v|/sum v`` and ``convergence`` records it per
+    iteration for both methods.
     """
     sigma = float(sigma)
     if not math.isfinite(sigma) or sigma < 0:
         raise ValueError("sigma must be non-negative")
-    if int(draws) < 1:
+    method = str(method or "auto").strip().lower()
+    if method == "auto":
+        method = "monte_carlo"
+    if method not in ("monte_carlo", "analytical"):
+        raise ValueError("method must be 'auto', 'analytical' or 'monte_carlo'")
+    if method == "monte_carlo" and int(draws) < 1:
         raise ValueError("draws must be at least 1")
     link_ids = [link.id for link in links]
     P = path_link_incidence(paths, link_ids)
@@ -512,9 +529,12 @@ def stochastic_user_equilibrium_probit(links: list[Link], paths: list[list[str]]
     cap = np.array([link.capacity for link in links], dtype=float)
     alpha = np.array([link.alpha for link in links], dtype=float)
     gamma = np.array([link.gamma for link in links], dtype=float)
-    rng = np.random.default_rng(int(seed))
+    rng = np.random.default_rng(int(seed)) if method == "monte_carlo" else None
 
     def loading(times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if method == "analytical":
+            path_flow = _probit_path_flows(P, od, group, times, sigma)
+            return network_load(P, path_flow), path_flow
         link_total = np.zeros(len(links))
         path_total = np.zeros(P.shape[1])
         for _ in range(int(draws)):
@@ -547,13 +567,125 @@ def stochastic_user_equilibrium_probit(links: list[Link], paths: list[list[str]]
             h = h + (yh - h) / it
     t = bpr_time(v, t0, cap, alpha, gamma)
     total_time = float(v @ t)
-    return {"objective": "sue_probit", "sigma": sigma, "draws": int(draws),
-            "seed": int(seed), "link_flows": v, "link_times": t,
-            "total_time": total_time, "total_cost": total_time,
-            "iterations": it, "gap": float(gap), "converged": bool(converged),
-            "objective_value": total_time, "path_flows": h,
-            "path_shares": _path_shares(h, od.size, group),
-            "convergence": convergence}
+    result = {"objective": "sue_probit", "method": method, "sigma": sigma,
+              "link_flows": v, "link_times": t,
+              "total_time": total_time, "total_cost": total_time,
+              "iterations": it, "gap": float(gap), "converged": bool(converged),
+              "objective_value": total_time, "path_flows": h,
+              "path_shares": _path_shares(h, od.size, group),
+              "convergence": convergence}
+    if method == "monte_carlo":
+        result["draws"] = int(draws)
+        result["seed"] = int(seed)
+    return result
+
+
+def _norm_cdf(x: float) -> float:
+    """Standard normal CDF."""
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def path_cost_covariance(path_incidence: np.ndarray, link_times,
+                         sigma: float) -> np.ndarray:
+    """Covariance of probit path costs from shared links.
+
+    The stochastic loader perturbs each link time multiplicatively,
+    ``t_a * (1 + sigma * z_a)`` with independent standard normal ``z_a``, so
+    ``Cov(C_p, C_q) = sigma^2 * sum_{a in p and q} t_a^2``: paths that overlap
+    on a link are positively correlated.
+    """
+    P = np.asarray(path_incidence, dtype=float)
+    times = np.asarray(link_times, dtype=float)
+    variance = (float(sigma) * times) ** 2
+    return (P * variance[:, None]).T @ P
+
+
+def _clark_min(means: np.ndarray, covariance: np.ndarray) -> tuple[float, float, np.ndarray]:
+    """Clark's approximation of the minimum of correlated normals.
+
+    Alternatives are merged two at a time with the exact two-normal moment
+    formulas for the minimum.  The returned weights are the derivative of the
+    approximate expected minimum with respect to each mean, so they are
+    non-negative and sum to one; they are the approximate choice
+    probabilities.  The covariance between the merged minimum and the next
+    alternative is the mixture of the original covariances under those
+    weights.  Exact for two alternatives, a documented approximation beyond
+    that, and order dependent - hence the stable sort by mean.
+    """
+    means = np.asarray(means, dtype=float)
+    n = means.size
+    if n == 0:
+        return 0.0, 0.0, np.zeros(0)
+    order = np.argsort(means, kind="stable")
+    first = int(order[0])
+    m, v = float(means[first]), float(covariance[first, first])
+    weights = np.zeros(n)
+    weights[first] = 1.0
+    for idx in order[1:]:
+        idx = int(idx)
+        mx, vx = float(means[idx]), float(covariance[idx, idx])
+        c = float(weights @ covariance[:, idx])
+        s2 = v + vx - 2.0 * c
+        if s2 <= 1e-15:
+            # Perfectly correlated alternatives: the lower mean wins outright.
+            if mx < m - 1e-12:
+                m, v = mx, vx
+                weights = np.zeros(n)
+                weights[idx] = 1.0
+            continue
+        s = math.sqrt(s2)
+        a = (mx - m) / s
+        pa, pb = _norm_cdf(a), _norm_cdf(-a)
+        ph = math.exp(-0.5 * a * a) / math.sqrt(2.0 * math.pi)
+        new_m = m * pa + mx * pb - s * ph
+        new_v = ((v + m * m) * pa + (vx + mx * mx) * pb
+                 - (m + mx) * s * ph - new_m * new_m)
+        weights = pa * weights
+        weights[idx] += pb
+        m, v = new_m, max(new_v, 0.0)
+    return m, v, weights
+
+
+def _probit_path_flows(P: np.ndarray, od: np.ndarray, group: int,
+                       times: np.ndarray, sigma: float) -> np.ndarray:
+    """Analytical probit loading: Clark path shares instead of sampled draws.
+
+    Path costs are jointly normal with the shared-link covariance from
+    :func:`path_cost_covariance`; each OD's choice probabilities come from
+    :func:`_clark_min`.  Identical paths (the padded path sets of
+    :func:`build_od_network`) are merged into one alternative so a perfectly
+    correlated duplicate cannot make the merge singular; the first occurrence
+    carries the flow, matching the all-or-nothing tie-break.
+    """
+    h = np.zeros(P.shape[1])
+    if od.size == 0 or group <= 0:
+        return h
+    covariance = path_cost_covariance(P, times, sigma)
+    path_times = (P.T @ times).reshape(od.size, group)
+    for i in range(od.size):
+        if od[i] <= 0:
+            continue
+        costs = path_times[i]
+        reps: list[int] = []
+        seen: set[bytes] = set()
+        for p in np.flatnonzero(np.isfinite(costs)):
+            key = P[:, int(p)].tobytes()
+            if key in seen:
+                continue
+            seen.add(key)
+            reps.append(int(p))
+        if not reps:
+            continue
+        mu = costs[reps]
+        cov = covariance[np.ix_(reps, reps)]
+        _, _, probabilities = _clark_min(mu, cov)
+        probabilities = np.clip(probabilities, 0.0, None)
+        total = float(probabilities.sum())
+        if total <= 0:
+            continue
+        for rep, probability in zip(reps, probabilities):
+            h[rep] += od[i] * float(probability) / total
+    return h
 
 
 def _distance_km_matrix(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
