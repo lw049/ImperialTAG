@@ -189,7 +189,7 @@ def _png_stats(raw: bytes):
 
     img = Image.open(BytesIO(raw)).convert("RGB")
     pixels = img.tobytes()
-    colours = len(set(zip(pixels[0::3], pixels[1::3], pixels[2::3])))
+    colours = len(set(zip(pixels[0::3], pixels[1::3], pixels[2::3], strict=True)))
     stddev = [pstdev(pixels[c::3]) for c in range(3)]
     return img.size, colours, stddev
 

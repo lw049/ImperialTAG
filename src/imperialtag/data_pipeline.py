@@ -67,10 +67,9 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # Paths and manifest
 # ---------------------------------------------------------------------------
 def data_dir(root: Path | None = None) -> Path:
+    """Cache directory path.  Read paths must not create it."""
     root = root or PROJECT_ROOT
-    d = Path(os.environ.get("IMPERIALTAG_DATA", root / "data")) / "cache"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return Path(os.environ.get("IMPERIALTAG_DATA", root / "data")) / "cache"
 
 
 def _manifest_path(root: Path | None = None) -> Path:
@@ -958,7 +957,7 @@ def fetch_osm_graph(kind: str, ctx: dict):
             continue
         nodes = [n for n in el.get("nodes", []) if g.has_node(n)]
         tags = el.get("tags", {})
-        for a, b in zip(nodes[:-1], nodes[1:]):
+        for a, b in zip(nodes[:-1], nodes[1:], strict=False):
             ax, ay = g.nodes[a]["x"], g.nodes[a]["y"]
             bx, by = g.nodes[b]["x"], g.nodes[b]["y"]
             attr = {"length": round(haversine_km(ax, ay, bx, by) * 1000, 1),
@@ -1143,7 +1142,7 @@ def fallback_tile_png(z: int, x: int, y: int) -> bytes:
         if not _bbox_overlaps(box, tile_box):
             continue
         draw.polygon([(lon * scale_x + off_x, m * scale_y + off_y)
-                      for lon, m in zip(lons, mercs)], fill=TILE_LAND, outline=TILE_COAST)
+                      for lon, m in zip(lons, mercs, strict=True)], fill=TILE_LAND, outline=TILE_COAST)
         land_drawn = True
 
     lad_drawn = False
@@ -1151,7 +1150,7 @@ def fallback_tile_png(z: int, x: int, y: int) -> bytes:
         if not _bbox_overlaps(box, tile_box):
             continue
         draw.line([(lon * scale_x + off_x, m * scale_y + off_y)
-                   for lon, m in zip(lons, mercs)], fill=TILE_LAD, width=1)
+                   for lon, m in zip(lons, mercs, strict=True)], fill=TILE_LAD, width=1)
         lad_drawn = True
 
     if not land_drawn and not lad_drawn:
@@ -1317,7 +1316,7 @@ def ensure_tile_cache(online: bool = False, force: bool = False,
                 return "failed"
 
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for job, status in zip(jobs, ex.map(work, jobs)):
+            for job, status in zip(jobs, ex.map(work, jobs), strict=True):
                 key = f"{job[0]}/{job[1]}/{job[2]}"
                 if status in ("carto", "osm"):
                     providers[key] = status
@@ -1846,6 +1845,13 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         entry = manifest["datasets"][name]
         entry["status_cached"] = entry.get("status")
         return entry
+
+    if not force and path.exists() and path.stat().st_size > 0:
+        # The file exists but no longer matches its recorded checksum: it may be
+        # real user data or a corrupt cache, so never overwrite it silently.
+        raise RuntimeError(
+            f"cached dataset '{name}' does not match its manifest checksum; "
+            "rerun with --force to replace it")
 
     status, error = "fallback", None
     fetcher = spec.get("fetch") or (OBSERVED_FETCHERS.get(name) if observed_online else None)

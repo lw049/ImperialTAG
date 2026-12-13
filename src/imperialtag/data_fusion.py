@@ -151,7 +151,7 @@ def k_anonymity(counts, threshold: int = 5) -> dict:
         "below_threshold": int(below.size),
         "share_cells_below": round(float(below.size / arr.size), 4),
         "share_records_below": round(float(below.sum() / total), 4),
-        "reid_risk_mean": round(float(arr.size / total), 4),
+        "reid_risk_mean": round(float(np.mean(1.0 / arr)), 4),
         "reid_risk_max": round(float(1.0 / arr.min()), 4),
         "utility_retained": round(float(1.0 - below.sum() / total), 4),
     }

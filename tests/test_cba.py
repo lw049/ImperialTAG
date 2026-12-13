@@ -93,5 +93,5 @@ def test_appraisal_tables_are_internally_consistent(toy_scenario):
     pa_sum = sum(row["total"] for row in ap["public_accounts"]["rows"])
     assert pa_sum == pytest.approx(ap["public_accounts"]["total"]["total"], abs=0.001)
     dfs = [row["discount_factor"] for row in ap["annual"]]
-    assert all(a > b for a, b in zip(dfs, dfs[1:]))
+    assert all(a > b for a, b in zip(dfs, dfs[1:], strict=False))
     assert dfs[-1] > 0

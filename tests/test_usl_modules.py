@@ -66,7 +66,7 @@ def test_rod_weights_sum_to_one_and_are_strictly_decreasing():
         weights = rod_weights(persona["ranking"])
         assert sum(weights.values()) == pytest.approx(1.0, abs=1e-12)
         ordered = [weights[criterion] for criterion in persona["ranking"]]
-        assert all(a > b for a, b in zip(ordered, ordered[1:]))
+        assert all(a > b for a, b in zip(ordered, ordered[1:], strict=False))
     result = analyse()
     assert result["weights_sum"] == pytest.approx(1.0)
     assert len(result["compromise_ranking"]) == len(result["criteria"])

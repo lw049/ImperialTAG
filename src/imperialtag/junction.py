@@ -147,7 +147,7 @@ def webster_timing(junction: Junction) -> dict:
     available = max(cycle - lost_time, 0.0)
     mins = [max(float(stage.min_green_s), 0.0) for stage in junction.stages]
     greens = _split_green([critical_y[s.id] for s in junction.stages], available, mins)
-    green_by_stage = {stage.id: green for stage, green in zip(junction.stages, greens)}
+    green_by_stage = {stage.id: green for stage, green in zip(junction.stages, greens, strict=True)}
 
     green_by_approach = {approach.id: 0.0 for approach in junction.approaches}
     for stage in junction.stages:

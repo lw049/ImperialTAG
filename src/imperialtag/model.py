@@ -11,7 +11,7 @@ from .data_pipeline import (is_cached, load_bus_delays, load_dataset,
                             load_observed_counts, load_stats19)
 from .distribution import _cost_stack, _extended_cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
-                               healthy_streets_adjusted_values)
+                               healthy_streets_adjusted_values, mode_index)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
@@ -427,7 +427,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             # Feed the demand model's car OD into the assignment network instead
             # of the synthetic 1%-of-residents flows.
             commute_arrays = demand.purposes["commute"]["arrays"]
-            car_col = MODES.index("car")
+            car_col = mode_index("car")
             occupancy = max(float(values.get("car_occupancy", 1.2)), 1e-9)
             od_vehicles = np.nan_to_num(
                 commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col] / occupancy,
@@ -441,7 +441,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="ue", max_iter=100, tol=1e-5)
             link_flows = {link.id: float(flow)
-                          for link, flow in zip(network["links"], ue["link_flows"])}
+                          for link, flow in zip(network["links"], ue["link_flows"], strict=True)}
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="so", max_iter=100, tol=1e-5)
             dial_result = dial(network["links"], network["paths"], network["od_flows"],
@@ -484,6 +484,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 "od_source": od_source,
                 "links": len(network["links"]), "paths": len(network["paths"]),
                 "od_pairs": len(network.get("od_pairs", [])),
+                "link_flows": {link.id: float(flow) for link, flow in
+                               zip(network["links"], ue["link_flows"], strict=True)},
                 "ue": _summary(ue), "so": _summary(so),
                 "dial": _summary(dial_result), "probit": _summary(probit),
                 "sue": _summary(sue),

@@ -212,7 +212,7 @@ class LandMarket:
         endo_cs = self._consumer_surplus(rents)
         rent_gap = rents - exo_rents
         exogenous = {
-            "rents": {z.id: float(r) for z, r in zip(self.zones, exo_rents)},
+            "rents": {z.id: float(r) for z, r in zip(self.zones, exo_rents, strict=True)},
             "allocation": {
                 b.id: {z.id: float(exo_alloc[g, i])
                        for i, z in enumerate(self.zones)}

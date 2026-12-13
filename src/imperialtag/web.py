@@ -39,7 +39,8 @@ _CACHE_LOCK = threading.Lock()
 _CACHE_MAX = 8
 _STUDIO_LOCK = threading.Lock()
 _RUN_LOCK = threading.RLock()
-_SUMMARY_CACHE: dict[str, dict] = {}
+# slug -> scenario file, rebuilt only when the scenario directory changes.
+_SCENARIO_INDEX: dict = {}
 _SUGGEST_CACHE: dict[str, list] = {}
 BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -107,16 +108,38 @@ def _scenario_file(slug: str) -> Path:
     return scenarios_dir() / f"{slug}.json"
 
 
-def _find_scenario(slug: str) -> Path | None:
-    """Scenario file holding ``slug``; its file name need not match the slug."""
-    for path in sorted(scenarios_dir().glob("*.json")):
+def _scenario_index() -> dict[str, Path]:
+    """slug -> scenario file, rebuilt only when the directory changes.
+
+    Write paths clear the cache; a file edited outside the app keeps its slug,
+    so the directory mtime is enough to notice added or removed files.
+    """
+    directory = scenarios_dir()
+    try:
+        stamp = directory.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    cached = _SCENARIO_INDEX
+    if cached.get("stamp") == stamp and cached.get("dir") == str(directory):
+        return cached["by_slug"]
+    by_slug: dict[str, Path] = {}
+    for path in sorted(directory.glob("*.json")):
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(raw, dict) and raw.get("slug") == slug:
-            return path
-    return None
+        if not isinstance(raw, dict):
+            continue
+        slug = raw.get("slug")
+        if isinstance(slug, str) and slug and slug not in by_slug:
+            by_slug[slug] = path
+    _SCENARIO_INDEX.update({"stamp": stamp, "dir": str(directory), "by_slug": by_slug})
+    return by_slug
+
+
+def _find_scenario(slug: str) -> Path | None:
+    """Scenario file holding ``slug``; its file name need not match the slug."""
+    return _scenario_index().get(str(slug))
 
 
 def _existing_scenario_file(slug: str) -> Path:
@@ -162,18 +185,14 @@ def scenario_summary(slug: str) -> dict | None:
     cached = _cached(slug, {})
     if cached is not None:
         return _summary_from_result(cached)
-    if slug in _SUMMARY_CACHE:
-        return _SUMMARY_CACHE[slug]
     path = PROJECT_ROOT / "outputs" / slug / "result.json"
     if not path.is_file():
         return None
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            summary = _summary_from_result(json.load(fh))
+            return _summary_from_result(json.load(fh))
     except Exception:
         return None
-    _SUMMARY_CACHE[slug] = summary
-    return summary
 
 
 def list_scenarios() -> list[dict]:
@@ -242,7 +261,7 @@ def create_scenario(raw) -> dict:
             raise ApiError(409, f"Scenario already exists: {slug}")
         save_scenario(scenario, path)
         _evict(slug)
-        _SUMMARY_CACHE.pop(slug, None)
+        _SCENARIO_INDEX.clear()
     with _RUN_LOCK:
         result = evaluate(slug, {})
         out_dir = PROJECT_ROOT / "outputs" / slug
@@ -280,7 +299,7 @@ def clone_scenario(source_slug: str, payload: dict) -> dict:
             raise ApiError(422, "Invalid clone", [f"malformed scenario structure: {exc}"]) from None
         save_scenario(scenario, dest)
     _evict(new_slug)
-    _SUMMARY_CACHE.pop(new_slug, None)
+    _SCENARIO_INDEX.clear()
     return {"slug": new_slug, "name": new_name,
             "scenario": {k: v for k, v in scenario.items() if not k.startswith("_")}}
 
@@ -293,10 +312,12 @@ def delete_scenario(slug: str) -> dict:
         if not path.is_file():
             raise ApiError(404, f"Scenario not found: {slug}")
         path.unlink()
-        with _RUN_LOCK:  # wait for an in-flight export of this folder
+    with _RUN_LOCK:  # wait for an in-flight export of this folder
+        # A concurrent create may have re-used the slug; keep its outputs.
+        if not path.exists():
             shutil.rmtree(PROJECT_ROOT / "outputs" / slug, ignore_errors=True)
     _evict(slug)
-    _SUMMARY_CACHE.pop(slug, None)
+    _SCENARIO_INDEX.clear()
     return {"deleted": slug}
 
 
@@ -388,7 +409,7 @@ def _bid_rent_market(scenario: dict) -> dict:
     zones = [bid_rent.Zone(id=z["id"], accessibility=10.0 * w / top,
                            supply=max(1.0, float(z.get("population", 0)) / 1000.0),
                            cost=0.0, base_rent=0.0)
-             for z, w in zip(zones_raw, weights)]
+             for z, w in zip(zones_raw, weights, strict=True)]
     total_supply = sum(z.supply for z in zones)
     bidders = [bid_rent.Bidder("households", wtp_base=12.0, wtp_access=4.0,
                               demand=0.6 * total_supply),

@@ -478,10 +478,11 @@ def slide_title(prs, o1: dict, o2: dict):
     rect(s, MX, 3.32, 0.09, 1.72, fill=BLUE)
     text(s, MX + 0.28, 3.44, 8.0, 0.2, "THE PROBLEM AT MONUMENT JUNCTION", size=8.5,
          bold=True, color=SLATE)
+    coll = o1["context"]["collisions"]
     rich(s, MX + 0.28, 3.66, 11.3, 0.5,
-         [[("18 collisions", NAVY, True),
-           (" in 36 months (Mar 2023 - Mar 2026): 12 cycle, 6 pedestrian, 7 serious",
-            CHARCOAL, False)]], size=19)
+         [[(f"{coll['total']} collisions", NAVY, True),
+           (f" over the STATS19 window: {coll['cycle']} cycle, {coll['pedestrian']} "
+            f"pedestrian, {coll['serious']} serious", CHARCOAL, False)]], size=19)
     text(s, MX + 0.28, 4.2, 11.2, 0.7,
          "A dense commuter, interchange, freight and tourist junction. The scheme "
          "reallocates space to walking and cycling; the question is whether bus "
@@ -542,8 +543,11 @@ def slide_stakeholders(prs, o1: dict):
          f"7 stations, {len(o1['scenario']['services'])} services. Staggered crossings and "
          "turning conflicts; bus 11.5 km/h base vs 8.2 km/h Option 1 vs 11.2 km/h Option 2."),
         ("F · Flows", TEAL,
-         "18 collisions (12 cycle, 6 pedestrian, 7 serious). Short run: rerouting, loading "
-         "displacement, bus queueing. Long run: induced cycling."),
+         f"{o1['context']['collisions']['total']} collisions "
+         f"({o1['context']['collisions']['cycle']} cycle, "
+         f"{o1['context']['collisions']['pedestrian']} pedestrian, "
+         f"{o1['context']['collisions']['serious']} serious). Short run: rerouting, "
+         "loading displacement, bus queueing. Long run: induced cycling."),
     ]
     for i, (title, accent, body) in enumerate(cards):
         y = 1.58 + i * 1.38

@@ -25,6 +25,7 @@ concept, so it is rebuilt as ``lanes * DEFAULT_SUMO_SATURATION_VPH``; a
 from __future__ import annotations
 
 import math
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -47,6 +48,12 @@ def _attr(value) -> str:
 
 def _fmt(value: float) -> str:
     return f"{float(value):.6g}"
+
+
+def _safe_name(name: str) -> str:
+    """A file-name-safe stem: no separators or XML metacharacters."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(str(name)).name)
+    return safe or "junction"
 
 
 def _element(tag: str, attrs: dict) -> str:
@@ -82,11 +89,9 @@ def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, s
     if errors:
         raise ValueError("; ".join(errors))
     timing = webster_timing(junction)
-    cycle = timing["cycle_s"]
     signal = signal_id or junction.id
     approaches = list(junction.approaches)
     n = len(approaches)
-    ids = [a.id for a in approaches]
 
     # -- nodes -------------------------------------------------------------
     nodes = [_element("node", {"id": "center", "x": 0.0, "y": 0.0,
@@ -204,27 +209,29 @@ def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, s
 
 def netconvert_config(name: str = "junction") -> str:
     """A ``netconvert`` configuration consuming the exported XML files."""
+    stem = _attr(name)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n'
         "    <input>\n"
-        f'        <node-files value="{name}.nod.xml"/>\n'
-        f'        <edge-files value="{name}.edg.xml"/>\n'
-        f'        <connection-files value="{name}.con.xml"/>\n'
-        f'        <tllogic-files value="{name}.tll.xml"/>\n'
+        f'        <node-files value="{stem}.nod.xml"/>\n'
+        f'        <edge-files value="{stem}.edg.xml"/>\n'
+        f'        <connection-files value="{stem}.con.xml"/>\n'
+        f'        <tllogic-files value="{stem}.tll.xml"/>\n'
         "    </input>\n"
         "    <output>\n"
-        f'        <output-file value="{name}.net.xml"/>\n'
+        f'        <output-file value="{stem}.net.xml"/>\n'
         "    </output>\n"
         "</configuration>\n")
 
 
 def sumo_config(name: str = "junction") -> str:
     """A ``sumo`` configuration using the netconvert output and route file."""
+    stem = _attr(name)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n<configuration>\n'
         "    <input>\n"
-        f'        <net-file value="{name}.net.xml"/>\n'
-        f'        <route-files value="{name}.rou.xml"/>\n'
+        f'        <net-file value="{stem}.net.xml"/>\n'
+        f'        <route-files value="{stem}.rou.xml"/>\n'
         "    </input>\n"
         "    <time>\n"
         '        <begin value="0"/>\n'
@@ -243,6 +250,7 @@ def write_sumo(junction: Junction, out_dir: str | Path,
     """Write the SUMO XML documents (plus netconvert/sumo configs) to disk."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    name = _safe_name(name)
     files = export_sumo(junction)
     written = {}
     for key, text in files.items():

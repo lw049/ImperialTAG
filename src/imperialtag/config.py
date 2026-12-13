@@ -132,14 +132,11 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def scenarios_dir(root: Path | None = None) -> Path:
+    """Scenario directory path.  Write paths create it, read paths do not."""
     env = os.environ.get("IMPERIALTAG_SCENARIOS")
     if env:
-        d = Path(env)
-    else:
-        root = root or PROJECT_ROOT
-        d = root / "scenarios"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+        return Path(env)
+    return (root or PROJECT_ROOT) / "scenarios"
 
 
 def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:

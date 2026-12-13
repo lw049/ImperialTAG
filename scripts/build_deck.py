@@ -892,11 +892,12 @@ def slide_risk(prs, ctx: Ctx):
                   if crossed else
                   f"No switching value (BCR = 1) is reached inside any tested range; "
                   f"the minimum across all arms is {min_bcr:.2f}.")
+    survival_txt = ("The VfM conclusion does not survive every tested arm."
+                    if crossed else "The VfM conclusion survives every tested arm.")
     text(s, 6.6, CONTENT_TOP + 3.9, 6.02, 0.75,
          f"Top driver: {top['parameter']} (swing {top['swing']:.2f}, range "
          f"{top['range']}). {switch_txt} Monte Carlo P5 is {mc['p5']:.2f} and the "
-         f"weakest tornado arm is {min_bcr:.2f}, so the VfM conclusion survives "
-         f"every tested arm.",
+         f"weakest tornado arm is {min_bcr:.2f}. {survival_txt}",
          size=8.5, color=CHARCOAL, line_spacing=1.08)
     return s
 

@@ -30,7 +30,7 @@ def studio_env(tmp_path, monkeypatch):
     monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
     monkeypatch.setattr(web, "PROJECT_ROOT", tmp_path)
     web._CACHE.clear()
-    web._SUMMARY_CACHE.clear()
+    web._SCENARIO_INDEX.clear()
     web._SUGGEST_CACHE.clear()
     return tmp_path
 

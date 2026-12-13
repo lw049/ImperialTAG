@@ -22,6 +22,8 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
 
+from .distributional import gini
+
 SEVERITY_BY_CODE = {1: "fatal", 2: "serious", 3: "slight"}  # STATS19 codes
 SEVERITY_CODE_BY_LABEL = {v: k for k, v in SEVERITY_BY_CODE.items()}
 SEVERITY_ALIASES = {"killed": "fatal", "minor": "slight"}
@@ -86,16 +88,6 @@ def _severity_pyramid(near_total: int, collisions: Any) -> dict[str, int]:
             counts[label] += 1
     order = PYRAMID_ORDER + tuple(sorted(set(counts) - set(PYRAMID_ORDER)))
     return {label: counts[label] for label in order if label in counts}
-
-
-def _gini(values: Sequence[float]) -> float:
-    """Gini coefficient of non-negative values: 0 even, 1 fully concentrated."""
-    data = [float(value) for value in values]
-    total = sum(data)
-    if not data or total <= 0:
-        return 0.0
-    spread = sum(abs(a - b) for a in data for b in data)
-    return spread / (2.0 * len(data) * total)
 
 
 def empirical_bayes_before_after(
@@ -314,7 +306,7 @@ def casualty_risk(
             "casualties": total, "ksi": total_ksi, "exposure": total_exposure,
             "casualty_rate": overall_rate, "ksi_rate": overall_ksi_rate,
         },
-        "ksi_gini": _gini([groups[group]["ksi"] for group in groups]),
+        "ksi_gini": gini([groups[group]["ksi"] for group in groups]),
     }
 
 

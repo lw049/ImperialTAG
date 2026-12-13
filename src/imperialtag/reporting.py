@@ -13,7 +13,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import PROJECT_ROOT
 from .healthy_streets import appraisal_summary
 from .strategy import strategy_package
 
@@ -204,6 +203,15 @@ def build_ast(run: dict) -> dict:
             None, "Beneficial" if stake_summary.get("alignment_score", 0) > 0 else "Adverse",
             "Moderate" if abs(stake_summary.get("alignment_score", 0)) >= 10 else "Slight")
 
+    non_converged = [purpose for purpose, block in
+                     (getattr(run.get("demand"), "purposes", {}) or {}).items()
+                     if not all((block.get("furness_converged") or {}).values())]
+    if non_converged:
+        add("Management - IPF convergence",
+            f"Furness did not converge for {', '.join(non_converged)}; the OD "
+            "matrices may not reproduce their trip-end marginals.",
+            None, "Adverse", "Moderate")
+
     # Optional specialist engines (scenario junction / validation / safety blocks).
     junction = run.get("junction") or {}
     if junction and "error" not in junction:
@@ -308,7 +316,6 @@ def build_cases(run: dict) -> dict:
     boroughs = sorted({z.get("borough", "") for z in run["map"]["zones"] if z.get("borough")})
     bcr = ap["npv"]["bcr"]
     vfm = ap["vfm"]
-    growth = sc["assumptions"]["appraisal"]["land_use_growth"]
     new_services = [s for s in sc["services"] if s.get("in_scheme") and not s.get("in_base")]
     new_stops = [s["name"] for s in run["map"]["stations"] if s["scheme"] and not s["base"]]
     service_labels = []
@@ -656,7 +663,7 @@ def _cycle_markdown(result: dict) -> list[str]:
 
 
 def render_report_markdown(result: dict, run: dict) -> str:
-    meta, k, ap = result["meta"], result["kpis"], run["appraisal"]
+    meta, k = result["meta"], result["kpis"]
     sc = run["scenario"]
     lines = [
         f"# {meta['name']} - Appraisal Report",
@@ -740,7 +747,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "## Social and Distributional Impacts (7-point matrix)",
         "",
         _md_table([[g] + [f"{s:+d}" for s in row]
-                   for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"])],
+                   for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"], strict=True)],
                   ["Group"] + result["sdi"]["impacts"]),
         "",
         "Scale: -3 large adverse ... 0 neutral ... +3 large beneficial.",
@@ -1092,7 +1099,7 @@ def chart_map(result: dict, run: dict, out_stem: Path) -> list[Path]:
                  fontsize=12, fontweight="semibold", color=IMPERIAL_NAVY, loc="left")
     handles, labels = ax.get_legend_handles_labels()
     seen, h2, l2 = set(), [], []
-    for h, lab in zip(handles, labels):
+    for h, lab in zip(handles, labels, strict=True):
         if lab not in seen:
             seen.add(lab); h2.append(h); l2.append(lab)
     if l2:
@@ -1156,8 +1163,8 @@ def write_outputs(run: dict, result: dict, out_dir: str | Path) -> dict:
     _write_csv(out / "public_accounts.csv", result["public_accounts"]["rows"])
     _write_csv(out / "amcb.csv", result["amcb"]["rows"])
     _write_csv(out / "sdi.csv",
-               [dict(group=g, **{imp: s for imp, s in zip(result["sdi"]["impacts"], row)})
-                for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"])])
+               [dict(group=g, **{imp: s for imp, s in zip(result["sdi"]["impacts"], row, strict=True)})
+                for g, row in zip(result["sdi"]["groups"], result["sdi"]["matrix"], strict=True)])
     _write_csv(out / "sensitivity.csv", result["tornado"])
     _write_csv(out / "annual.csv", ap["annual"])
     _write_csv(out / "monte_carlo_summary.csv", [{

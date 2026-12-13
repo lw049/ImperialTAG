@@ -386,7 +386,7 @@ def _dial_link_loading(links: list[Link], od_pairs: list[tuple[str, str]],
     node_ids, outgoing, incoming = topology
     n_nodes = len(node_ids)
     flow = np.zeros(len(links))
-    for (origin_id, destination_id), demand in zip(od_pairs, od_flows):
+    for (origin_id, destination_id), demand in zip(od_pairs, od_flows, strict=True):
         demand = float(demand)
         origin = node_ids.get(origin_id)
         destination = node_ids.get(destination_id)
@@ -683,7 +683,7 @@ def _probit_path_flows(P: np.ndarray, od: np.ndarray, group: int,
         total = float(probabilities.sum())
         if total <= 0:
             continue
-        for rep, probability in zip(reps, probabilities):
+        for rep, probability in zip(reps, probabilities, strict=True):
             h[rep] += od[i] * float(probability) / total
     return h
 

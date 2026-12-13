@@ -26,6 +26,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -44,6 +45,12 @@ def _attr(value) -> str:
 
 def _fmt(value: float) -> str:
     return f"{float(value):.6g}"
+
+
+def _safe_name(name: str) -> str:
+    """A file-name-safe stem: no separators or XML/script metacharacters."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(str(name)).name)
+    return safe or "junction"
 
 
 def _element(tag: str, attrs: dict) -> str:
@@ -77,11 +84,16 @@ def _conflict_pairs(junction: Junction) -> list[tuple[str, str]]:
     return sorted(pairs)
 
 
-def export_vissim(junction: Junction) -> dict[str, str]:
-    """Export a junction as a VISSIM interchange XML, demand CSV and COM script."""
+def export_vissim(junction: Junction, name: str | None = None) -> dict[str, str]:
+    """Export a junction as a VISSIM interchange XML, demand CSV and COM script.
+
+    ``name`` is the file stem the COM template will reference; it defaults to
+    the junction id and is sanitised for use in file names and Python literals.
+    """
     errors = validate_junction(junction)
     if errors:
         raise ValueError("; ".join(errors))
+    name = _safe_name(name or junction.id)
     timing = webster_timing(junction)
     cycle = timing["cycle_s"]
     approaches = list(junction.approaches)
@@ -126,7 +138,8 @@ def export_vissim(junction: Junction) -> dict[str, str]:
         "lostTime": _fmt(junction.lost_time_s)})
 
     network = _document("VissimJunction", [
-        _fragment("Links", links + crossings, {"count": len(links)}),
+        _fragment("Links", links + crossings,
+                  {"count": len(links) + len(crossings)}),
         _fragment("ConflictAreas", conflicts, {"count": len(conflicts)}),
         controller,
     ], {"schema": "imperialtag.vissim/1", "id": junction.id})
@@ -139,7 +152,7 @@ def export_vissim(junction: Junction) -> dict[str, str]:
                          _fmt(approach.flow_vph), _fmt(approach.bus_share)])
 
     return {"network": network, "demand": buffer.getvalue(),
-            "com_script": com_script(junction.id)}
+            "com_script": com_script(name)}
 
 
 def _stage_min(junction: Junction, approach_id: str) -> float:
@@ -154,19 +167,22 @@ def com_script(name: str = "junction") -> str:
 
     Not executed by ImperialTAG: it needs Windows, a VISSIM licence and
     pywin32.  It is generated as text so the mapping from the interchange to
-    COM objects is inspectable and editable.
+    COM objects is inspectable and editable.  ``name`` is emitted through
+    ``repr`` so an unusual junction id cannot break or inject into the script.
     """
+    network_file = f"{name}.xml"
+    demand_file = f"{name}.demand.csv"
     return f'''"""VISSIM COM import template for the ImperialTAG junction connector.
 
 Requirements: Windows, VISSIM installed, pywin32 (pip install pywin32).
-Run from the directory holding {name}.xml and {name}.demand.csv.
+Run from the directory holding the interchange XML and demand CSV.
 """
 import csv
 import xml.etree.ElementTree as ET
 import win32com.client as win32
 
-NETWORK = r"{name}.xml"
-DEMAND = r"{name}.demand.csv"
+NETWORK = {network_file!r}
+DEMAND = {demand_file!r}
 
 
 def main():
@@ -227,8 +243,9 @@ def write_vissim(junction: Junction, out_dir: str | Path,
     """Write the VISSIM interchange XML, demand CSV and COM template to disk."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    name = _safe_name(name)
     written = {}
-    for key, text in export_vissim(junction).items():
+    for key, text in export_vissim(junction, name=name).items():
         path = out / f"{name}{FILE_SUFFIXES[key]}"
         path.write_text(text, encoding="utf-8")
         written[key] = path

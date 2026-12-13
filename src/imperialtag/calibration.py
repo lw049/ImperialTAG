@@ -24,7 +24,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .assignment import build_od_network, frank_wolfe
 from .observations import normalise_observations
 from .validation import calibrate_scale_factor, validate_counts
 
@@ -52,20 +51,18 @@ def load_count_file(path: str | Path) -> list[dict]:
     return out
 
 
-def modelled_link_flows(run: dict, k: int = 2) -> tuple[list[str], np.ndarray]:
-    """Re-derive a completed run's assignment network and return (link ids, UE flows).
+def modelled_link_flows(run: dict) -> tuple[list[str], np.ndarray]:
+    """Return (link ids, UE flows) from the run's own assignment block.
 
-    ``run_model`` reports only assignment summaries, so the deterministic
-    Frank-Wolfe assignment is re-run here to expose per-link flows.
+    Re-deriving the network here would duplicate the assignment and can use
+    different OD flows, so calibration reads the flows the appraisal produced.
     """
-    zones = run["base_model"].zones
-    values = run["scenario"]["assumptions"]["values"]
-    cost = run["demand"].purposes["commute"]["arrays"]["C1"]
-    network = build_od_network(zones, cost, k=k,
-                               speed_kmh=float(values.get("car_speed_kmh", 30.0)))
-    ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
-                     objective="ue", max_iter=100, tol=1e-5)
-    return [link.id for link in network["links"]], np.asarray(ue["link_flows"], dtype=float)
+    flows = (run.get("assignment") or {}).get("link_flows")
+    if not isinstance(flows, dict) or not flows:
+        raise ValueError("run has no assignment link flows; enable assignment "
+                         "before calibrating")
+    ids = list(flows)
+    return ids, np.array([flows[link] for link in ids], dtype=float)
 
 
 def calibrate_counts(scenario: dict, counts: list[dict], *, use_osm: bool = False,
@@ -81,7 +78,7 @@ def calibrate_counts(scenario: dict, counts: list[dict], *, use_osm: bool = Fals
 
     run = run_model(scenario, use_osm=use_osm)
     link_ids, flows = modelled_link_flows(run)
-    by_link = dict(zip(link_ids, flows))
+    by_link = dict(zip(link_ids, flows, strict=True))
 
     normalised = normalise_observations("link_counts", counts)
     if normalised["errors"]:

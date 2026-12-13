@@ -163,10 +163,13 @@ def assess_matrix(base_scores: dict, groups: list[str] | None = None,
     by_impact: dict[str, dict] = {impact: {"base_score": float(base_scores.get(impact, 0.0)),
                                           "groups": {}} for impact in impacts}
     for group in groups:
+        # A caller-supplied group with no sensitivity profile is assessed
+        # neutrally instead of raising KeyError.
+        profile = sensitivities.get(group) or [1.0] * len(impacts)
         row = []
         for index, impact in enumerate(impacts):
             cell = assess_impact(impact, base_scores.get(impact, 0.0),
-                                 sensitivities[group][index])
+                                 profile[index])
             row.append(cell["score"])
             by_impact[impact]["groups"][group] = cell
         matrix.append(row)
@@ -256,9 +259,18 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
                            equity_flags=equity_flags,
                            healthy_streets=healthy_streets, cycle=cycle)
     scoping = scope_sdi(screening)
-    assessment = assess_matrix(base_scores, groups, impacts, sensitivities)
-    distributional = distributional_analysis(assessment["matrix"], groups, impacts)
-    mitigation = mitigation_actions(distributional)
+    if scoping["carried_forward"]:
+        assessment = assess_matrix(base_scores, groups, impacts, sensitivities)
+        distributional = distributional_analysis(assessment["matrix"], groups, impacts)
+        mitigation = mitigation_actions(distributional)
+    else:
+        # Screening found no SDI-relevant change: do not present a matrix as if
+        # an assessment had been required.
+        groups, impacts = [], []
+        assessment = {"matrix": [], "by_impact": {}, "groups": [], "impacts": []}
+        distributional = {"by_impact": {}, "impacts_with_disproportionate_effect": [],
+                          "groups_most_affected": [], "any_adverse": False}
+        mitigation = []
 
     significant_adverse = sum(
         1 for impact in assessment["by_impact"].values()

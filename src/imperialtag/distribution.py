@@ -25,8 +25,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .generalised_cost import (MODES, PURPOSES, TransportModel, incremental_logit,
-                               composite_cost, vot_gbp_per_hour)
+from .generalised_cost import (MODES, PURPOSES, TransportModel, mode_index,
+                               vot_gbp_per_hour)
 from .nested_logit import DEFAULT_NESTS, nested_logit_shares, nested_logsum
 from .spatial import DETOUR_FACTOR, haversine_m
 
@@ -47,6 +47,7 @@ class BalanceResult:
     max_error: float
     row_factors: np.ndarray
     col_factors: np.ndarray
+    converged: bool = True
 
 
 def _logsumexp(a: np.ndarray, axis: int) -> np.ndarray:
@@ -109,7 +110,8 @@ def furness(seed: np.ndarray, row_targets: np.ndarray, col_targets: np.ndarray,
     row_factors = np.exp(np.clip(log_r - offset, -745.0, 709.0))
     col_factors = np.exp(np.clip(log_c, -745.0, 709.0))
     return BalanceResult(matrix=m, iterations=it, max_error=err,
-                         row_factors=row_factors, col_factors=col_factors)
+                         row_factors=row_factors, col_factors=col_factors,
+                         converged=bool(err < tol))
 
 
 def doubly_constrained_gravity(O: np.ndarray, D: np.ndarray, cost: np.ndarray,
@@ -438,7 +440,7 @@ def _car_extra(zones: list[dict]) -> np.ndarray:
     """(N, M) utility shift reflecting car availability from ownership."""
     n = len(zones)
     extra = np.zeros((n * n, len(MODES)))
-    car_col = MODES.index("car")
+    car_col = mode_index("car")
     for i, z in enumerate(zones):
         own = min(1.0, max(0.05, float(z["car_ownership"])))
         extra[i * n:(i + 1) * n, car_col] = math.log(own)
@@ -653,8 +655,8 @@ def build_demand(scenario: dict, base_model: TransportModel,
         share1 = np.divide(T1m.sum(axis=(0, 1)), f1.sum(), out=np.zeros(len(choice_modes)),
                            where=f1.sum() > 0)
         weight = max(f0.sum(), 1e-9)
-        share0_list.append(dict(zip(choice_modes, share0.tolist())))
-        share1_list.append(dict(zip(choice_modes, share1.tolist())))
+        share0_list.append(dict(zip(choice_modes, share0.tolist(), strict=True)))
+        share1_list.append(dict(zip(choice_modes, share1.tolist(), strict=True)))
         weight_list.append(weight)
         total_base += float(T0.matrix.sum())
         total_scheme += float(T1.matrix.sum())
@@ -664,11 +666,12 @@ def build_demand(scenario: dict, base_model: TransportModel,
             "O": O0.round(3).tolist(), "D": D0.round(3).tolist(),
             "trips_base": round(float(T0.matrix.sum()), 3),
             "trips_scheme": round(float(T1.matrix.sum()), 3),
-            "share_base": {m: round(float(s), 6) for m, s in zip(choice_modes, share0)},
-            "share_scheme": {m: round(float(s), 6) for m, s in zip(choice_modes, share1)},
+            "share_base": {m: round(float(s), 6) for m, s in zip(choice_modes, share0, strict=True)},
+            "share_scheme": {m: round(float(s), 6) for m, s in zip(choice_modes, share1, strict=True)},
             "consumer_surplus_gbp_day": round(float(np.nansum(cs_ij)), 2),
             "furness_iterations": {"base": T0.iterations, "scheme": T1.iterations},
             "furness_error": {"base": T0.max_error, "scheme": T1.max_error},
+            "furness_converged": {"base": T0.converged, "scheme": T1.converged},
             "category": _category_diagnostic(cat0, cat1),
             "deterrence": {"kind": det_kind, "beta": lam_g,
                            "alpha": det_alpha, "gamma": det_gamma},
@@ -680,7 +683,7 @@ def build_demand(scenario: dict, base_model: TransportModel,
     def weighted(shares: list[dict]) -> dict:
         total = sum(weight_list) or 1.0
         agg = {m: 0.0 for m in choice_modes}
-        for s, w in zip(shares, weight_list):
+        for s, w in zip(shares, weight_list, strict=True):
             for m in choice_modes:
                 agg[m] += s.get(m, 0.0) * w
         return {m: round(float(v / total), 6) for m, v in agg.items()}
@@ -694,5 +697,5 @@ def build_demand(scenario: dict, base_model: TransportModel,
     return DemandResult(zone_ids=zids, modes=choice_modes, purposes=purposes, totals=totals,
                         mode_share_base=weighted(share0_list),
                         mode_share_scheme=weighted(share1_list),
-                        asc={p: {m: round(float(v), 6) for m, v in zip(choice_modes, a)}
+                        asc={p: {m: round(float(v), 6) for m, v in zip(choice_modes, a, strict=True)}
                              for p, a in asc.items()})
