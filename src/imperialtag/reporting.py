@@ -255,6 +255,44 @@ def build_ast(run: dict) -> dict:
                 None, "Adverse" if (groups[worst].get("risk_ratio") or 0) > 1 else "Neutral",
                 "Moderate" if (risk.get("ksi_gini") or 0) >= 0.4 else "Slight")
 
+    # Auto-wired observed evidence (scenario / cache / fallback).
+    observed = run.get("observed_data") or {}
+    observed_validation = observed.get("validation") or {}
+    obs_counts = observed_validation.get("counts") or {}
+    if obs_counts.get("rows"):
+        add("Management - Observed counts (GEH)",
+            f"{obs_counts.get('count_passing', 0)}/{obs_counts.get('count', 0)} matched "
+            f"observed links pass GEH < {obs_counts.get('geh_pass_threshold', 5):g}; "
+            f"{len(obs_counts.get('unmatched') or [])} unmatched link id(s) skipped.",
+            None, "Neutral", "Moderate" if obs_counts.get("passed") else "Slight")
+    elif obs_counts:
+        add("Management - Observed counts (GEH)",
+            f"Observed counts not validated: {obs_counts.get('reason', 'no matching links')}.",
+            None, "Neutral", "Neutral")
+    obs_bus = observed_validation.get("bus_delay") or {}
+    obs_bench = obs_bus.get("benchmark") or {}
+    if obs_bench.get("periods"):
+        pairs = "; ".join(f"{period} {row.get('modelled', 0):.2f} vs "
+                          f"{row.get('forecast', 0):.1f} min"
+                          for period, row in obs_bench["periods"].items())
+        add("Social - Bus delay benchmark",
+            f"Bus delay ({pairs}) is {'within' if obs_bench.get('passed') else 'outside'} "
+            f"the TfL Monument tolerance ({obs_bench.get('tolerance_min', 0.5):g} min); "
+            f"junction supplied the peak value: {obs_bus.get('junction_supplied_peak')}.",
+            None, "Beneficial" if obs_bench.get("passed") else "Adverse", "Slight")
+    obs_risk = observed.get("casualty_risk") or {}
+    obs_groups = obs_risk.get("groups") or {}
+    if obs_groups:
+        worst = max(obs_groups, key=lambda name: obs_groups[name].get("ksi_risk_ratio") or 0.0)
+        overall = obs_risk.get("overall") or {}
+        add("Social - Casualty risk (STATS19)",
+            f"{overall.get('casualties', 0)} casualties ({overall.get('ksi', 0)} KSI) across "
+            f"{len(obs_groups)} road-user groups; highest KSI risk ratio {worst} "
+            f"{(obs_groups[worst].get('ksi_risk_ratio') or 0):.2f}; KSI Gini "
+            f"{(obs_risk.get('ksi_gini') or 0):.3f}.",
+            None, "Adverse" if (obs_groups[worst].get("ksi_risk_ratio") or 0) > 1 else "Neutral",
+            "Moderate" if (obs_risk.get("ksi_gini") or 0) >= 0.4 else "Slight")
+
     return {"caption": f"Appraisal Summary Table - {scenario['name']}",
             "columns": ["Impact area", "Assessment", "Monetised (£m PV)", "Direction", "Scale"],
             "rows": rows}
