@@ -12,7 +12,7 @@ Built at Imperial College London.
 | Capability | Implementation |
 | :--- | :--- |
 | Scenario-as-data | One validated JSON file per scheme: zones, stops, services, assumptions, costs |
-| Multimodal demand | Rail / bus / car network generalised costs, mode-choice logit calibrated to UK targets |
+| Multimodal demand | Rail / bus / car (and opt-in cycle) network generalised costs, mode-choice logit calibrated to UK targets |
 | Scheme impacts | WebTAG Unit M2.1 incremental logit on the change in generalised cost |
 | Spatial analysis | 400 m / 800 m network walksheds, Hansen accessibility, equity & severance audit |
 | Matrix estimation | Vectorised Furness IPF and a doubly constrained gravity model with logsum impedance |
@@ -49,7 +49,7 @@ Built at Imperial College London.
 │       ├── edinburgh_rail_reopening.json
 │       └── cardiff_metro_tod.json
 ├── src/imperialtag/
-│   ├── cli.py                  # init / run / data / serve / verify / research
+│   ├── cli.py                  # init / run / calibrate / data / serve / verify / research
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
 │   ├── data_pipeline.py        # UK evidence base download + cache + fallback
 │   ├── spatial.py              # walksheds, Hansen accessibility, equity audit, spatial index
@@ -83,7 +83,7 @@ Built at Imperial College London.
 │   ├── model.py                # orchestration
 │   ├── web.py                  # stdlib HTTP server + JSON API
 │   ├── http_common.py          # HTTP helpers shared by the two web servers
-│   ├── research_cli.py         # research subcommands: abm / bid-rent / governance / serve
+│   ├── research_cli.py         # research subcommands: abm / bid-rent / governance / validation / junction / safety / serve
 │   ├── research_web.py         # standalone research web UI
 │   └── static/                 # offline HTML/CSS/JS workspace, research UI, Imperial fonts and wordmark
 └── tests/                      # pytest suite across maths, data, CLI, web, studio API and design
@@ -265,7 +265,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 
 | Dataset | Live source | Notes |
 | :--- | :--- | :--- |
-| UK local authority districts (`lad_uk.geojson`) | ONS Open Geography (ArcGIS) | UK-wide, bbox `[-8.2, 49.9, 1.8, 60.9]` |
+| UK local authority districts (`lad_uk.geojson`) | ONS Open Geography (ArcGIS) | UK-wide, bbox `[-8.65, 49.86, 1.77, 60.86]` |
 | Census 2021 (`census_uk.csv`) | Nomis / ONS | UK-wide population, employment, car ownership |
 | IMD deciles (`imd_uk.csv`) | English Indices of Deprivation (ONS lookup) | UK-wide deciles |
 | NaPTAN stops (`naptan_uk.csv`) | DfT NaPTAN access-nodes API | UK-wide, nearest-stop index in `spatial.py` |

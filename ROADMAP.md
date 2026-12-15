@@ -1,7 +1,7 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 15 December 2026 against `v2.0.0`.
+**Status:** living document. Last updated 15 December 2026 against `v2.0.1`.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
@@ -11,15 +11,15 @@ do the slices in the order shown and stop after each release.
 
 | Evidence | Verified state |
 | :--- | :--- |
-| Version | `2.0.0` (`src/imperialtag/__init__.py`) |
+| Version | `2.0.1` (`src/imperialtag/__init__.py`, tagged `v2.0.1`) |
 | Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
 | Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest only, Python 3.10 and 3.12 |
-| Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); 785 map tiles, 61 fallback |
+| Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Branch `feat/bicycle-mode`, 18 modified files and 2 new modules (`http_common.py`, `junction_io.py`) uncommitted |
-| Docs | README, DESIGN_SPEC, AGENTS, 4 files in `docs/`; no `LICENSE`, `CHANGELOG`, `CONTRIBUTING` |
+| Working tree | Clean at `v2.0.1` on `feat/bicycle-mode` |
+| Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
 active modes A5.1, WEI A2.1, sifting A2.2, M4 uncertainty, M2.1 mode shift, UE/SO/SUE
@@ -27,8 +27,9 @@ assignment, LUTM, junctions, ABM/bid-rent research modules, calibration with GEH
 fully offline web app.
 
 **Weak:** appraisal parameters are hard-coded and dated; the evidence base is partly
-fallback data; there is no release, licence or contribution process; and TAG has moved
-since the parameters were set. Those are the roadmap's first three themes.
+fallback data; and TAG has moved since the parameters were set. Release, licence and
+contribution processes now exist (v2.0.1), but parameter currency is still the
+roadmap's first theme.
 
 ---
 
@@ -190,8 +191,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ### Engineering & release (`ENG`)
 
-- **ENG-01 Release automation** (P0, S). Tag -> build -> PyPI -> GitHub release; add
-  `CHANGELOG.md`.
+- **ENG-01 Release automation** (P0, S). Tag -> build -> PyPI -> GitHub release.
 - **ENG-02 Python support** (P0, S). Python 3.10 reached end of life in October 2026;
   drop it, test 3.11-3.14, confirm NumPy 2.x.
 - **ENG-03 Lint and types** (P1, M). Add `ruff` config and incremental type checking;
@@ -224,8 +224,8 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 - **COM-01 Governance** (P1, S). Maintainer roles, decision process, ADR log in
   `docs/adr/`.
-- **COM-02 Contribution kit** (P0, S). `LICENSE` (MIT is declared but absent),
-  `CONTRIBUTING.md`, issue/PR templates, `CODE_OF_CONDUCT.md`.
+- **COM-02 Contribution kit** (P0, S). Issue/PR templates and `CODE_OF_CONDUCT.md`
+  (`LICENSE` and `CONTRIBUTING.md` already exist).
 - **COM-03 Public roadmap** (P1, S). This document in the repo plus GitHub milestones.
 - **COM-04 Citation** (P1, S). `CITATION.cff` and workshop/hackathon cadence.
 
@@ -268,7 +268,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 | Credibility overreach ("statutory tool") | High | Limitations in README and reports; validated benchmarks; panel-defence guide |
 | Data licensing (OSM ODbL, OGL attribution, Data Book terms) | Medium | Provenance registry and licence review before redistribution |
 | Bus factor / maintenance | High | Docs, governance, CI, community kit |
-| Repo bloat (2,111 tiles, 22 MB tiles + 35 MB cache) | Medium | Release assets / download-on-demand |
+| Repo bloat (2,111 tiles, ~54 MB tiles + ~35 MB cache) | Medium | Release assets / download-on-demand |
 | Numerical regressions in the maths | High | Golden fixtures, property tests, `verify --scenarios` |
 | Web exposure beyond localhost | Medium | Keep localhost binding; auth before any remote deployment |
 
@@ -285,20 +285,19 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ---
 
-## 10. Next ten actions (Now)
+## 10. Next actions
 
-1. Land `feat/bicycle-mode`: commit the 18 modified files and `http_common.py` /
-   `junction_io.py`, run the full suite.
-2. Add `LICENSE` (MIT), `CHANGELOG.md`, `CONTRIBUTING.md`.
-3. Create `params.py` with a provenance schema and migrate the discount defaults into it.
-4. Adopt the HMT 2026 discount schedule behind `discount.vintage`, with golden tests.
-5. Update VfM to the 2024 framework plus the single-BCR presentation.
-6. Write `docs/TAG_COVERAGE.md` (TAG-07).
-7. Truth-up the README: it says "over 200 tests" (399 exist), and its discount and VfM
-   text is now outdated.
-8. Tag `v2.0.1`.
-9. Regenerate the five fallback datasets online, update the manifest and verify the cache.
-10. Create GitHub milestones and issues for the v2.1 backlog.
+Done in v2.0.1: landed `feat/bicycle-mode`, added `LICENSE`, `CHANGELOG.md` and
+`CONTRIBUTING.md`, trued up the README, tagged `v2.0.1`.
+
+Now (v2.1):
+
+1. Create `params.py` with a provenance schema and migrate the discount defaults into it.
+2. Adopt the HMT 2026 discount schedule behind `discount.vintage`, with golden tests.
+3. Update VfM to the 2024 framework plus the single-BCR presentation.
+4. Write `docs/TAG_COVERAGE.md` (TAG-07).
+5. Regenerate the five fallback datasets online, update the manifest and verify the cache.
+6. Create GitHub milestones and issues for the v2.1 backlog.
 
 ---
 

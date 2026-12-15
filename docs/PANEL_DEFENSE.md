@@ -30,7 +30,8 @@ stage-2 test.** Do not defend a sketch model as if it were a statutory one.
 | Central Government net (£m) | -1,327.1 | +90.5 |
 
 Price base 2026 · 60-year appraisal · 3.5% discount to year 30, 3.0% thereafter ·
-300 days/year · Monte Carlo seed 20261208.
+300 days/year · Monte Carlo seed 20261208. Figures above are from the deterministic
+`use_osm=False` run; the default OSM-network run differs slightly (WLO BCR 13.52).
 
 ---
 

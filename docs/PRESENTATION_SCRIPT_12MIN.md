@@ -29,7 +29,7 @@ appraisal suite that takes a scheme from a JSON scenario to a WebTAG-style
 five-case result in seconds."
 
 **[0:20-0:50] The problem.**
-"We studied the West London Orbital and the Silvertown Link. Both add
+"We studied the West London Orbital and the Superloop SL11. Both add
 capacity. Both change the peak. And both raise the same question: is the
 benefit real, or is it an artefact of a model that assumes every new route is
 independent of the ones beside it?"
@@ -131,7 +131,7 @@ business, commute and leisure values of time - 35, 7 and 7 pounds an hour.
 Externalities are valued per car vehicle-kilometre: greenhouse gases, air
 quality, noise, congestion and accidents. The output is the standard family:
 TEE, Public Accounts, AMCB, BCR and VfM rating. On the West London Orbital the
-BCR is comfortably above one; on Silvertown it is around 2.3."
+BCR is comfortably above one; on SL11 it is around 2.3."
 
 **[6:55-7:35] Where the risk is.**
 "A BCR is a point estimate, so we attack it. Tornado analysis ranks the
@@ -222,7 +222,7 @@ generated together. Thank you - we are happy to take questions."
 ## Speaker briefs
 
 ### S1 - Context and Manheim
-- **Must say:** London peak capacity, WLO and Silvertown, Manheim demand/supply/loading.
+- **Must say:** London peak capacity, WLO and SL11, Manheim demand/supply/loading.
 - **Slide 1:** title and one-line product statement.
 - **Slide 2:** the two schemes and their maps.
 - **Slide 3:** Manheim diagram with the three failure points circled.

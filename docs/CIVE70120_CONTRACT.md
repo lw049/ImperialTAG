@@ -1,9 +1,10 @@
 # CIVE70120 curriculum upgrade — shared API contract
 
-All work happens in this git worktree (`ImperialTAG-cive70120`, branch
-`feat/cive70120-curriculum`).  Each subagent owns EXCLUSIVE files; never edit a
-file owned by another subagent, and never run git commands that change state
-(no commit, checkout, stash, reset).
+This contract was written for the parallel CIVE70120 curriculum work (branch
+`feat/cive70120-curriculum`); the current checkout is `feat/bicycle-mode` at
+`v2.0.1`.  The API rules below still apply.  During that parallel work each
+subagent owned EXCLUSIVE files: never edit a file owned by another subagent, and
+never run git commands that change state (no commit, checkout, stash, reset).
 
 ## Conventions
 
@@ -177,7 +178,7 @@ def run_lutm(zones: list[dict], transport_fn, years: int = 5,
 ### `data_pipeline.py` additions
 
 ```python
-UK_BBOX = (-8.65, 49.90, 1.77, 60.86)   # web.py already references this
+UK_BBOX = (-8.65, 49.86, 1.77, 60.86)   # web.py already references this
 
 def suggest_location(lon=None, lat=None, q=None) -> dict:
     """Nearest NaPTAN stop (cached dataset, fallback when absent) for a point or
