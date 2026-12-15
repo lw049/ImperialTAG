@@ -64,7 +64,7 @@ or claims of DfT sign-off.
 4. **Every claim has a test and a source.** A method is "supported" only if a test and a
    TAG reference say so.
 5. **Offline by default.** Network access stays opt-in and never in tests.
-6. **Small, quarterly releases.** Tag, changelog, DOI - every quarter.
+6. **Small, quarterly releases.** Tag, changelog and release notes - every quarter.
 
 ---
 
@@ -190,8 +190,8 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ### Engineering & release (`ENG`)
 
-- **ENG-01 Release automation** (P0, S). Tag -> build -> PyPI -> GitHub release -> Zenodo
-  DOI; add `CHANGELOG.md`.
+- **ENG-01 Release automation** (P0, S). Tag -> build -> PyPI -> GitHub release; add
+  `CHANGELOG.md`.
 - **ENG-02 Python support** (P0, S). Python 3.10 reached end of life in October 2026;
   drop it, test 3.11-3.14, confirm NumPy 2.x.
 - **ENG-03 Lint and types** (P1, M). Add `ruff` config and incremental type checking;
@@ -227,7 +227,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 - **COM-02 Contribution kit** (P0, S). `LICENSE` (MIT is declared but absent),
   `CONTRIBUTING.md`, issue/PR templates, `CODE_OF_CONDUCT.md`.
 - **COM-03 Public roadmap** (P1, S). This document in the repo plus GitHub milestones.
-- **COM-04 Citation** (P1, S). `CITATION.cff`, Zenodo DOI, workshop/hackathon cadence.
+- **COM-04 Citation** (P1, S). `CITATION.cff` and workshop/hackathon cadence.
 
 ---
 
@@ -254,7 +254,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 | Reproducibility | All benchmarks deterministic; golden BCRs stable to 1e-6 across runs |
 | Performance | Full suite <= 90 s; all 10 scenarios <= 60 s total; web API p95 <= 2 s |
 | Usability | First run <= 10 min; WCAG 2.2 AA; Lighthouse accessibility >= 95 |
-| Adoption | PyPI + conda-forge packages, >= 1 DOI citation, 3+ institutions using it in teaching |
+| Adoption | PyPI + conda-forge packages, 3+ institutions using it in teaching |
 | Cadence | One tagged release per quarter |
 
 ---
@@ -278,7 +278,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 - **Weekly** 30-minute triage: P0 bugs, in-flight PRs, roadmap drift.
 - **Monthly** roadmap review: one page of metrics, re-prioritise.
-- **Quarterly** release: tag, changelog, DOI, retrospective.
+- **Quarterly** release: tag, changelog, retrospective.
 - **Definition of done** for every item: code + tests + docs + changelog entry + a
   benchmark run showing no unintended BCR change (or a justified one).
 - **ADR log** for irreversible choices (parameter source, VfM presentation, API surface).
@@ -296,7 +296,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 6. Write `docs/TAG_COVERAGE.md` (TAG-07).
 7. Truth-up the README: it says "over 200 tests" (399 exist), and its discount and VfM
    text is now outdated.
-8. Tag `v2.0.1` and mint a Zenodo DOI.
+8. Tag `v2.0.1`.
 9. Regenerate the five fallback datasets online, update the manifest and verify the cache.
 10. Create GitHub milestones and issues for the v2.1 backlog.
 
