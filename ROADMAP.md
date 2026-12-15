@@ -81,10 +81,13 @@ or claims of DfT sign-off.
 | **v2.4** | Nov 2027 - Jan 2028 | Distributional & place-based | A4.3 block, E1 evaluation plan, group-level SDI, portfolio comparison |
 | **v3.0** | Feb - Jun 2028 | Platform & ecosystem | Stable public API, plugin interface, PyPI + conda-forge, docs site, governance |
 
-**Progress (15 December 2026):** v2.0.1 released. v2.1 complete: TAG-01 discounting,
-TAG-03 VfM, TAG-04 carbon (car tailpipe), TAG-05 uncertainty framework, TAG-07 coverage
-matrix, and the TAG-02 parameter registry with verified Data Book values. Remaining
-gaps inside those areas are tracked as partial in `docs/TAG_COVERAGE.md`.
+**Progress (15 December 2026):** v2.0.1 and v2.1.0 released. v2.2 substance complete:
+calibration CLI (pivot / estimate / report), 12 validated UK packs, M4 bespoke scenarios,
+the data licences register, the data-status panel, and real census and IMD cache entries.
+The OSM walk/drive/rail graphs remain labelled deterministic fallbacks: every public
+Overpass mirror is currently unusable, and a UK-wide OSM graph is impractical even when
+they are up. Accepted for now, with a per-study-area `--bbox` fetch as the supported
+real-data path; revisit when Overpass recovers.
 
 ---
 
@@ -147,10 +150,11 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ### Data & evidence (`DAT`)
 
-- **DAT-01 Real UK datasets** (P0, M). Replace fallbacks: Overpass mirrors/retries for the
-  three OSM graphs, fix the Nomis census join (only 73 records), fix the Scottish IMD
-  endpoint. Regenerate the cache, update `manifest.json`, run
-  `python -m imperialtag verify`.
+- **DAT-01 Real UK datasets** (P0, M). Census (Nomis TYPE154) and IMD (four ONS lookups)
+  are real in the cache. The OSM graphs stay labelled fallbacks while every public
+  Overpass mirror is unusable; a UK-wide graph is impractical, so real OSM data is
+  fetched per study area (`--bbox`) when a mirror is up. Revisit trigger: a working
+  mirror plus a study-area workflow.
 - **DAT-02 Provenance and licences** (P0, M). Per-dataset source, date, licence and
   attribution (OGL for NaPTAN/ONS, ODbL for OSM); a data-status panel in the UI; a
   compliance page.
@@ -293,17 +297,14 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ## 10. Next actions
 
-Done in v2.0.1: landed `feat/bicycle-mode`, added `LICENSE`, `CHANGELOG.md` and
-`CONTRIBUTING.md`, trued up the README, tagged `v2.0.1`.
+Done: v2.0.1, v2.1.0, and the v2.2 substance (calibration CLI, 12 UK packs, M4
+scenarios, licence register, data-status panel, real census and IMD).
 
-Now (v2.1):
+Open: OSM graph refresh - blocked on Overpass availability and accepted as labelled
+fallbacks for now.
 
-1. Create `params.py` with a provenance schema and migrate the discount defaults into it.
-2. Adopt the HMT 2026 discount schedule behind `discount.vintage`, with golden tests.
-3. Update VfM to the 2024 framework plus the single-BCR presentation.
-4. Write `docs/TAG_COVERAGE.md` (TAG-07).
-5. Regenerate the five fallback datasets online, update the manifest and verify the cache.
-6. Create GitHub milestones and issues for the v2.1 backlog.
+Next (v2.3): assignment path generation, LUTM transport feedback, mixed logit and
+tours, junction-coupled assignment, and the performance harness.
 
 ---
 
