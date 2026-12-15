@@ -61,13 +61,13 @@ SCENARIO_TEMPLATES: dict[str, dict] = {
     },
     "delivery_delay": {
         "name": "Delayed delivery",
-        "narrative": "Benefits start two years later than planned, so the appraisal start year moves from 1 to 3.",
-        "overrides": {"appraisal": {"appraisal_start_year": 3}},
+        "narrative": "Benefits ramp in more slowly than planned because delivery slips.",
+        "overrides": {"appraisal": {"ramp_up": [0.3, 0.6, 0.85, 1.0]}},
     },
     "policy_change": {
         "name": "Policy change",
-        "narrative": "A change in fares or national policy trims values of time by 10%; the caller applies vot_factor.",
-        "overrides": {"values": {"vot_factor": 0.9}},
+        "narrative": "A change in fares or national policy trims values of time by 10% (applied by the caller).",
+        "overrides": {"_vot_factor": 0.9},
     },
     "land_use_upside": {
         "name": "Land-use upside",
@@ -174,3 +174,24 @@ def scenario_set_summary(results: list[dict]) -> dict:
         "below_one": [scenario_id for scenario_id, bcr in bcrs if bcr < 1.0],
         "robust": all(bcr >= 1.0 for _, bcr in bcrs),
     }
+
+
+def scenario_set(scenario: dict, names: list[str] | None = None,
+                 use_osm: bool = False) -> dict:
+    """Run bespoke scenarios through the appraisal and summarise their BCRs."""
+    from .config import apply_overrides
+    from .model import run_model
+
+    cases = bespoke_scenarios(scenario["assumptions"], names)
+    results = []
+    for case in cases:
+        assumptions = case["assumptions"]
+        vot_factor = assumptions.pop("_vot_factor", None)
+        adjusted = apply_overrides(dict(scenario, assumptions=assumptions),
+                                   {"vot_factor": vot_factor} if vot_factor else None)
+        run = run_model(adjusted, use_osm=use_osm)
+        results.append({"id": case["id"], "name": case["name"],
+                        "bcr": run["appraisal"]["npv"]["bcr"],
+                        "npv_m": run["appraisal"]["npv"]["net_m"]})
+    return {"cases": [{"id": case["id"], "name": case["name"]} for case in cases],
+            "results": results, "summary": scenario_set_summary(results)}

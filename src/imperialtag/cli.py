@@ -149,6 +149,33 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
     return 0 if report["validation"]["passed"] else 1
 
 
+def cmd_uncertainty(args: argparse.Namespace) -> int:
+    from .uncertainty import proportionality_assessment, scenario_set
+
+    scenario = load_scenario(args.scenario)
+    appraisal = scenario["assumptions"]["appraisal"]
+    prop = proportionality_assessment(float(appraisal.get("capex_m", 0.0)), args.risk)
+    report: dict = {"scenario": scenario["slug"], "proportionality": prop}
+    if args.run:
+        names = args.names or prop["scenarios_recommended"]
+        report.update(scenario_set(scenario, names, use_osm=not args.no_osm))
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(f"\nUncertainty: {scenario['name']}  (scale: {prop['scale']})")
+    print(f"  {prop['rationale']}")
+    print(f"  recommended scenarios: {', '.join(prop['scenarios_recommended'])}")
+    if args.run:
+        print(f"  {'scenario':<24}{'BCR':>8}{'NPV £m':>12}")
+        for row in report["results"]:
+            print(f"  {row['id']:<24}{row['bcr']:>8.2f}{row['npv_m']:>12.1f}")
+        summary = report["summary"]
+        print(f"  BCR range {summary['bcr']['min']:.2f}-{summary['bcr']['max']:.2f}, "
+              f"robust={summary['robust']}, "
+              f"below 1: {summary['below_one'] or 'none'}")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     ok, problems = verify_cache()
     manifest = load_manifest()
@@ -232,6 +259,19 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("verify", help="verify the offline cache (and optionally run scenarios)")
     v.add_argument("--scenarios", action="store_true", help="also run every scenario end-to-end")
     v.set_defaults(func=cmd_verify)
+
+    u = sub.add_parser("uncertainty",
+                       help="TAG M4 uncertainty: proportionality and bespoke scenarios")
+    u.add_argument("--scenario", required=True, help="scenario JSON path or slug")
+    u.add_argument("--risk", default="medium", choices=["low", "medium", "high"],
+                   help="strategic risk level (default medium)")
+    u.add_argument("--names", nargs="*", help="bespoke scenario templates to run")
+    u.add_argument("--run", action="store_true",
+                   help="run the scenarios and summarise the BCRs")
+    u.add_argument("--no-osm", action="store_true",
+                   help="use the deterministic walk network")
+    u.add_argument("--json", action="store_true", help="print the full report JSON")
+    u.set_defaults(func=cmd_uncertainty)
 
     r = sub.add_parser("research",
                        help="research modules (ABM, bid-rent, governance)")

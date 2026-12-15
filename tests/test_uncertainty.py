@@ -6,7 +6,7 @@ import pytest
 
 from imperialtag.uncertainty import (PROPORTIONALITY_SCALES, SCENARIO_TEMPLATES,
                                     bespoke_scenarios, proportionality_assessment,
-                                    scenario_set_summary)
+                                    scenario_set, scenario_set_summary)
 
 BASE = {
     "discount": {"vintage": "2026", "horizon_years": 60},
@@ -137,6 +137,20 @@ def test_scenario_set_summary_robust_when_all_above_one():
     ])
     assert out["robust"] is True
     assert out["below_one"] == []
+
+
+def test_scenario_set_runs_the_model(toy_scenario):
+    out = scenario_set(toy_scenario, ["demand_low", "demand_high"])
+    assert [row["id"] for row in out["results"]] == ["demand_low", "demand_high"]
+    assert out["summary"]["count"] == 2
+    assert out["summary"]["robust"] == all(row["bcr"] >= 1.0 for row in out["results"])
+
+
+def test_scenario_set_applies_the_policy_vot_factor(toy_scenario):
+    out = scenario_set(toy_scenario, ["policy_change"])
+    assert out["results"][0]["bcr"] > 0
+    # The meta key is consumed, not passed to the model as an assumption.
+    assert "_vot_factor" not in out["cases"][0]
 
 
 def test_scenario_set_summary_empty():

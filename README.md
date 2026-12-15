@@ -122,6 +122,9 @@ python -m imperialtag data --online
 
 # Check the cache and run every scenario
 python -m imperialtag verify --scenarios
+
+# TAG M4 uncertainty: proportionality and bespoke scenarios
+python -m imperialtag uncertainty --scenario scenarios/wlo.json --run
 ```
 
 ## UK policy packs and Stage 1 sifting
