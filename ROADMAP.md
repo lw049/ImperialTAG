@@ -1,7 +1,7 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 15 December 2026 against `v2.0.1`.
+**Status:** living document. Last updated 15 December 2026 against `v2.1.0`.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
@@ -11,14 +11,14 @@ do the slices in the order shown and stop after each release.
 
 | Evidence | Verified state |
 | :--- | :--- |
-| Version | `2.0.1` (`src/imperialtag/__init__.py`, tagged `v2.0.1`) |
+| Version | `2.1.0` (`src/imperialtag/__init__.py`, tagged `v2.1.0`) |
 | Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
 | Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest only, Python 3.10 and 3.12 |
 | Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Clean at `v2.0.1` on `feat/bicycle-mode` |
+| Working tree | Clean at `v2.1.0` on `feat/bicycle-mode` |
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
@@ -80,6 +80,11 @@ or claims of DfT sign-off.
 | **v2.3** | Aug - Oct 2027 | Model depth | Path generation, LUTM feedback, mixed logit/tours, junction-coupled assignment |
 | **v2.4** | Nov 2027 - Jan 2028 | Distributional & place-based | A4.3 block, E1 evaluation plan, group-level SDI, portfolio comparison |
 | **v3.0** | Feb - Jun 2028 | Platform & ecosystem | Stable public API, plugin interface, PyPI + conda-forge, docs site, governance |
+
+**Progress (15 December 2026):** v2.0.1 released. v2.1 complete: TAG-01 discounting,
+TAG-03 VfM, TAG-04 carbon (car tailpipe), TAG-05 uncertainty framework, TAG-07 coverage
+matrix, and the TAG-02 parameter registry with verified Data Book values. Remaining
+gaps inside those areas are tracked as partial in `docs/TAG_COVERAGE.md`.
 
 ---
 

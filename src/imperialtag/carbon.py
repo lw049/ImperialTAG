@@ -21,7 +21,8 @@ from .params import get as parameter
 CARBON_VALUES: dict[int, tuple[float, float, float]] = parameter("carbon.values_gbp_per_tonne")
 GROWTH_PER_YEAR: float = float(parameter("carbon.growth_per_year"))
 CAR_EMISSIONS_KG_PER_KM: float = float(parameter("carbon.car_emissions_kg_per_km"))
-PRICE_BASE: int = 2023
+DEFLATOR_2023_TO_2026: float = float(parameter("appraisal.gdp_deflator")) / 100.0
+PRICE_BASE: int = 2026
 SCENARIOS = ("low", "central", "high")
 _INDEX = {name: i for i, name in enumerate(SCENARIOS)}
 
@@ -53,6 +54,11 @@ def emissions_tonnes(vkm_change: float) -> float:
     return float(vkm_change) * CAR_EMISSIONS_KG_PER_KM / 1000.0
 
 
+def carbon_price(year: int, scenario: str = "central") -> float:
+    """TAG carbon value in the project's 2026 price base, GBP/tCO2e."""
+    return carbon_value(year, scenario) * DEFLATOR_2023_TO_2026
+
+
 def carbon_summary(vkm_saved, years, df, npv_m: float | None = None) -> dict:
     """Carbon Summary Table rows from annual saved car-km, calendar years and discount factors."""
     saved = np.asarray(vkm_saved, dtype=float)
@@ -63,7 +69,7 @@ def carbon_summary(vkm_saved, years, df, npv_m: float | None = None) -> dict:
     saved_tonnes = saved * CAR_EMISSIONS_KG_PER_KM / 1000.0
     change = -saved_tonnes  # TAG convention: scheme minus base
     pv = {name: float(np.sum(saved_tonnes
-                             * np.array([carbon_value(y, name) for y in years]) * df))
+                             * np.array([carbon_price(y, name) for y in years]) * df))
           for name in SCENARIOS}
     periods = {"2023-27": (2023, 2027), "2028-32": (2028, 2032),
                "2033-37": (2033, 2037), "2038+": (2038, 10 ** 6)}
@@ -89,7 +95,8 @@ def carbon_summary(vkm_saved, years, df, npv_m: float | None = None) -> dict:
         "notes": [
             "Positive tonnes = increase in emissions (TAG table convention); "
             "positive PV = net carbon saving.",
-            "Factor-cost values in 2023 prices; multiply by ITCF 1.19 for market prices.",
+            "Data Book A3.4.1 factor-cost values rebased from 2023 to 2026 "
+            "prices with the GDP deflator; multiply by ITCF 1.19 for market prices.",
             "Car tailpipe emissions only (non-traded); bus, rail and capital carbon "
             "are not yet counted.",
         ],

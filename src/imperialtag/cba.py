@@ -14,7 +14,7 @@ import math
 import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
-from .carbon import carbon_summary, carbon_value, emissions_tonnes
+from .carbon import carbon_price, carbon_summary, emissions_tonnes
 from .distribution import DemandResult
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 from .params import DISCOUNT_VINTAGES
@@ -912,7 +912,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     carbon_enabled = bool(appraisal.get("carbon_enabled", True))
     if carbon_enabled:
         ext_streams["ghg"] = np.array(
-            [carbon_vkm_saved[y] * emissions_tonnes(1.0) * carbon_value(year)
+            [carbon_vkm_saved[y] * emissions_tonnes(1.0) * carbon_price(year)
              for y, year in enumerate(carbon_years)])
     ext_stream = sum(ext_streams.values()) if ext_streams else np.zeros(horizon)
     # A5.1 zero-tailpipe savings: the car-km attributed to the cycle shift,

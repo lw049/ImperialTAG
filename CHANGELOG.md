@@ -6,8 +6,44 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 ## [Unreleased]
 
-The v2.1 TAG 2026 alignment backlog (discount schedule, Data Book parameters, VfM
-framework, carbon valuation) is tracked in `ROADMAP.md`.
+The v2.2 evidence and calibration backlog is tracked in `ROADMAP.md`.
+
+## [2.1.0] - 2026-12-15
+
+TAG 2026 alignment: discounting, parameter provenance, the VfM framework, carbon
+appraisal and the uncertainty toolkit.
+
+### Added
+
+- `params.py`: appraisal parameters registered with source, version, effective date
+  and price base. `config.py` defaults are built from it.
+- `vfm.py`: the DfT 2024 VfM framework (Initial / Adjusted / Indicative BCR and a
+  single-BCR presentation). The appraisal result carries `vfm_detail`.
+- `carbon.py`: car CO2e accounting and a Carbon Summary Table (tonnes by
+  carbon-budget period, PV at low/central/high values, WACC, non-carbon NPV).
+- `uncertainty.py` and `imperialtag uncertainty`: TAG M4 proportionality
+  assessment, bespoke scenario templates and a scenario-set BCR summary.
+- `docs/TAG_COVERAGE.md`: 28 TAG units marked implemented / partial / out, each
+  tied to modules and tests.
+- `docs/TAG_PARAMETERS.md`: verified TAG Data Book parameter table with sources.
+
+### Changed
+
+- Discounting defaults to the HM Treasury 28 October 2026 schedule (3.00% to year
+  30, 2.50% to 75, 2.25% after). `discount.vintage`, an explicit `schedule`, or
+  legacy `rate_1`/`rate_2`/`switch_year` remain selectable; the ten scenarios now
+  use the 2026 vintage.
+- Values of time and car marginal external costs default to TAG Data Book v2.03
+  values, converted from 2023 to 2026 prices with the GDP deflator.
+- Carbon values are rebased from the Data Book's 2023 prices to 2026 prices.
+- The Markdown/HTML report has a Value for Money section with the 2024 levels and
+  the single-BCR presentation.
+
+### Fixed
+
+- Switching values are attributed to TAG Unit M4 rather than A2.2.
+- The switching-value test no longer requires every lever to cross a VfM threshold
+  under the lower 2026 discount rates.
 
 ## [2.0.1] - 2026-12-15
 

@@ -293,7 +293,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite (399 tests at v2.0.1) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite (480 tests at v2.1.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map
@@ -322,8 +322,9 @@ abstraction over zone centroids, simplified fare rules and indicative externalit
 a substitute for a scheme business case, a detailed assignment model or DfT sign-off. Where public
 OSM mirrors are unavailable, the cached deterministic graph fallbacks are used and labelled as
 such. The offline basemap is a cached raster and deep zoom can soften it. Default values of time,
-external costs and discount rates are built-in 2026-price assumptions rather than live TAG Data
-Book entries, so treat absolute BCRs as indicative until v2.1 lands.
+external costs and discount rates are now the verified TAG Data Book and HM Treasury values with
+provenance in `params.py`, but many TAG methods are simplified, so treat absolute BCRs as
+indicative (`docs/TAG_COVERAGE.md` records what is implemented, partial or out).
 
 ## Licence
 

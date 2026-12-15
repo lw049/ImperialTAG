@@ -5,7 +5,8 @@ import copy
 import numpy as np
 import pytest
 
-from imperialtag.carbon import (carbon_summary, carbon_value, emissions_tonnes)
+from imperialtag.carbon import (carbon_price, carbon_summary, carbon_value,
+                                emissions_tonnes)
 from imperialtag.cba import discount_factors
 from imperialtag.model import run_model
 
@@ -25,6 +26,11 @@ def test_carbon_value_extends_outside_the_published_window():
         carbon_value(2030, "bogus")
 
 
+def test_carbon_price_rebases_to_2026_prices():
+    assert carbon_price(2026) == pytest.approx(298.00 * 1.101075)
+    assert carbon_price(2026, "low") == pytest.approx(149.00 * 1.101075)
+
+
 def test_emissions_tonnes():
     assert emissions_tonnes(1_000_000) == pytest.approx(137.0)
     assert emissions_tonnes(-1_000_000) == pytest.approx(-137.0)
@@ -34,7 +40,7 @@ def test_carbon_summary_signs_and_periods():
     years = list(range(2026, 2086))
     saved = np.full(60, 1_000_000.0)  # a million car-km saved per year
     out = carbon_summary(saved, years, discount_factors(), npv_m=100.0)
-    assert out["enabled"] and out["price_base"] == 2023
+    assert out["enabled"] and out["price_base"] == 2026
     # TAG table convention: negative = net emissions saving.
     assert out["net_tonnes"] == pytest.approx(-137.0 * 60, rel=1e-6)
     assert sum(out["by_period_tonnes"].values()) == pytest.approx(

@@ -99,7 +99,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "capex_m": 0.0,
         "construction_years": 5,
         "opex_m_per_year": 0.0,
-        "optimism_bias_pct": 40.0,
+        "optimism_bias_pct": float(parameter("appraisal.optimism_bias_pct")),
         "demand_growth_pct_per_year": 1.0,
         "land_use_growth": {"population_pct": 0.0, "employment_pct": 0.0},
         "externality_gbp_per_vkm": dict(
