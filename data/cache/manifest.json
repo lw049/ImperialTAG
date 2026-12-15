@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-15T23:08:38+00:00",
+  "generated": "2026-12-15T23:21:39+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -193,12 +193,12 @@
       "format": "csv",
       "path": "data\\cache\\imd_uk.csv",
       "source": "UK Indices of Multiple Deprivation (ONS ArcGIS)",
-      "status": "fallback",
+      "status": "online",
       "error": null,
-      "records": 73,
-      "bytes": 2830,
-      "sha256": "be593ad69f8eb1f1cd68d4f784cce8a32655234b0f498ecae5f411af22b270db",
-      "fetched_at": "2026-12-15T23:08:38+00:00"
+      "records": 42619,
+      "bytes": 1730861,
+      "sha256": "fedb6b1c39bb64dd7aa81fe7ed37d6849c1c29385a86f712f86fda96509aaddb",
+      "fetched_at": "2026-12-15T23:21:39+00:00"
     },
     "naptan_uk": {
       "name": "naptan_uk",

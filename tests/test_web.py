@@ -26,6 +26,16 @@ def test_health(server):
     assert r.json()["status"] == "ok"
 
 
+def test_data_status(server):
+    r = requests.get(server + "/api/data", timeout=10)
+    assert r.status_code == 200
+    payload = r.json()
+    assert "generated" in payload
+    datasets = payload["datasets"]
+    assert datasets and all("status" in entry and "source" in entry
+                            for entry in datasets.values())
+
+
 def test_non_local_host_is_rejected(server):
     r = requests.get(server + "/api/health", timeout=10, headers={"Host": "evil.example"})
     assert r.status_code == 403

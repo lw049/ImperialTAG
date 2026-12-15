@@ -64,6 +64,7 @@
     evalTimer: null,
     evalPending: false,
     tab: 'overview',
+    dataStatus: null,
     view: 'appraisal',
     map: {
       x: 0, y: 0, k: 1,
@@ -240,6 +241,15 @@
     return response.json();
   }
 
+  async function loadDataStatus() {
+    try {
+      state.dataStatus = await getJSON('/api/data');
+    } catch (error) {
+      state.dataStatus = { datasets: {}, error: error?.message || 'Could not load the data status.' };
+    }
+    renderOverview();
+  }
+
   function setLoadingBar(visible) {
     const bar = $('#loading-bar');
     if (!bar) return;
@@ -290,6 +300,7 @@
     state.loading = true;
     state.error = null;
     renderAll();
+    loadDataStatus();
     try {
       const data = await getJSON('/api/scenarios');
       state.scenarios = Array.isArray(data.scenarios) ? data.scenarios : [];
@@ -865,6 +876,29 @@
     ].join('');
   }
 
+  function dataStatusCard() {
+    const data = state.dataStatus;
+    const head = `<div class="card-head"><div><p class="eyebrow">Evidence base</p>
+      <h3 id="data-status-title">Data status</h3>`;
+    if (!data) {
+      return `<section class="card" aria-labelledby="data-status-title">${head}</div></div>
+        <p class="muted">Loading the cached dataset manifest…</p></section>`;
+    }
+    if (data.error) {
+      return `<section class="card" aria-labelledby="data-status-title">${head}</div></div>
+        <p class="muted">${esc(data.error)}</p></section>`;
+    }
+    const entries = Object.values(data.datasets || {});
+    const live = entries.filter((entry) => entry.status === 'online').length;
+    const fallback = entries.filter((entry) => entry.status === 'fallback').length;
+    const rows = entries.map((entry) => [entry.name, entry.status,
+      fmtNum(entry.records, 0), entry.source || '']);
+    return `<section class="card" aria-labelledby="data-status-title">
+      ${head}<p class="card-sub">${live} live · ${fallback} deterministic fallback · manifest ${esc(data.generated || '–')}</p></div></div>
+      ${arrayTable('Cached datasets and where they came from. A fallback is always labelled.', ['Dataset', 'Status', 'Records', 'Source'], rows)}
+    </section>`;
+  }
+
   function fieldBlock(label, value) {
     if (value === null || value === undefined || value === '' || (Array.isArray(value) && !value.length)) return '';
     if (Array.isArray(value)) {
@@ -944,6 +978,8 @@
         <div class="section-head"><h2 class="section-title" id="kpi-title">Key indicators</h2></div>
         <div class="kpi-grid">${kpiTiles(kpis)}</div>
       </section>
+
+      ${dataStatusCard()}
 
       <section aria-labelledby="cases-title">
         <div class="section-head"><h2 class="section-title" id="cases-title">The five cases</h2></div>

@@ -511,6 +511,10 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                 return self._tile(*(int(g) for g in tile_match.groups()))
             if path == "/api/health":
                 return self._json(200, {"status": "ok", "version": __version__})
+            if path == "/api/data":
+                manifest = data_pipeline.load_manifest()
+                return self._json(200, {"generated": manifest.get("generated"),
+                                        "datasets": manifest.get("datasets", {})})
             if path == "/api/scenarios":
                 return self._json(200, {"scenarios": list_scenarios()})
             if path == "/api/suggest":

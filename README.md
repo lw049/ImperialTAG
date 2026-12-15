@@ -273,8 +273,8 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 | Dataset | Live source | Notes |
 | :--- | :--- | :--- |
 | UK local authority districts (`lad_uk.geojson`) | ONS Open Geography (ArcGIS) | UK-wide, bbox `[-8.65, 49.86, 1.77, 60.86]` |
-| Census 2021 (`census_uk.csv`) | Nomis / ONS | UK-wide population, employment, car ownership |
-| IMD deciles (`imd_uk.csv`) | English Indices of Deprivation (ONS lookup) | UK-wide deciles |
+| Census 2021 (`census_uk.csv`) | Nomis / ONS | England & Wales local authorities (Scotland's 2022 census is not in the 2021 table) |
+| IMD deciles (`imd_uk.csv`) | ONS ArcGIS lookups (England, Scotland, Wales, NI) | UK-wide deciles, computed within each nation |
 | NaPTAN stops (`naptan_uk.csv`) | DfT NaPTAN access-nodes API | UK-wide, nearest-stop index in `spatial.py` |
 | Borough / MSOA / LSOA boundaries | ONS Open Geography (ArcGIS) | London detail retained for fine-grained search |
 | Walk / drive / rail graphs (`.graphml`) | OpenStreetMap via Overpass | deterministic fallback when mirrors are unavailable |

@@ -893,12 +893,12 @@ def fetch_census_uk(ctx: dict) -> list[dict]:
 IMD_UK_SERVICES = (
     ("England", "Index_of_Multiple_Deprivation_Dec_2019_Lookup_in_England_2022",
      "LSOA11CD,LAD19NM,IMD19", "LSOA11CD", "LAD19NM", "IMD19"),
-    ("Scotland", "Scottish_Index_of_Multiple_Deprivation_2020", "*",
-     "DataZone", "IZName", "SIMD2020V2Rank"),
-    ("Wales", "Welsh_Index_of_Multiple_Deprivation_2019", "*",
-     "LSOA11CD", "LSOA11NM", "WIMD2019"),
-    ("Northern Ireland", "Northern_Ireland_Multiple_Deprivation_Measure_2017", "*",
-     "SOA_CODE", "SOA_NAME", "MDM_Rank"),
+    ("Scotland", "Index_of_Multiple_Deprivation_(Dec_2020)_Lookup_in_Scotland",
+     "DZ11CD,DZ11NM,IMD20", "DZ11CD", "DZ11NM", "IMD20"),
+    ("Wales", "Index_of_Multiple_Deprivation_Dec_2019_Lookup_in_Wales_2022",
+     "lsoa11cd,lsoa11nm,wimd_2019", "lsoa11cd", "lsoa11nm", "wimd_2019"),
+    ("Northern Ireland", "Index_of_Multiple_Deprivation_Dec_2017_Lookup_in_Northern_Ireland_2022",
+     "LSOA01CD,LSOA01NM,IMD17", "LSOA01CD", "LSOA01NM", "IMD17"),
 )
 
 
@@ -925,7 +925,13 @@ def fetch_imd_uk(ctx: dict) -> list[dict]:
                 continue
             rows.append({"area_code": str(props.get(code_key, "")),
                          "area": str(props.get(name_key, "")), "nation": nation,
-                         "imd_rank": rank, "decile": min(10, 1 + rank * 10 // 33000)})
+                         "imd_rank": rank, "decile": 0})
+    # Deciles are relative within each nation (England has ~33k areas, NI ~900).
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["nation"]] = counts.get(row["nation"], 0) + 1
+    for row in rows:
+        row["decile"] = min(10, 1 + row["imd_rank"] * 10 // max(counts[row["nation"]], 1))
     if len(rows) < 1000 or len({r["nation"] for r in rows}) < 2:
         detail = f" ({'; '.join(unavailable)})" if unavailable else ""
         raise RuntimeError(f"UK IMD lookup incomplete: {len(rows)} rows{detail}")
