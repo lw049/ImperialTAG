@@ -50,6 +50,8 @@ def dijkstra(adj: dict, sources: dict) -> tuple[dict, dict]:
         if d > dist.get(u, math.inf) + 1e-12:
             continue
         for v, w in adj.get(u, ()):
+            if w < 0:
+                raise ValueError(f"dijkstra: negative edge weight {w} on {u} -> {v}")
             nd = d + w
             if nd < dist.get(v, math.inf) - 1e-12:
                 dist[v] = nd

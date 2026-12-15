@@ -10,11 +10,14 @@ import numpy as np
 import pytest
 
 from imperialtag.cba import discount_factors, monte_carlo
-from imperialtag.config import normalise_scenario, template_scenario, validate_scenario
+from imperialtag.config import (ScenarioError, load_scenario, normalise_scenario,
+                                resolve_scenario_path, scenario_services,
+                                template_scenario, validate_scenario)
 from imperialtag.distribution import trip_ends
 from imperialtag.lutm import run_lutm
 from imperialtag.model import run_model
 from imperialtag.reporting import _html_table, assemble_result
+from imperialtag.spatial import dijkstra
 
 
 def test_zone_totals_must_be_non_negative():
@@ -111,3 +114,64 @@ def test_non_canonical_scenario_file_resolves(project_root, tmp_path, monkeypatc
     cloned = clone_scenario("monument-junction", {"slug": "mon-copy"})
     assert cloned["slug"] == "mon-copy"
     assert (scenarios / "mon-copy.json").is_file()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("vot_business_hr", -1.0), ("vot_commute_hr", -7.0), ("vot_leisure_hr", -0.5),
+    ("car_occupancy", 0.0),
+])
+def test_invalid_values_of_time_and_occupancy_are_rejected(field, value):
+    scenario = template_scenario("Bad value")
+    scenario["assumptions"] = {"values": {field: value}}
+    assert any(field in error for error in validate_scenario(scenario))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("vot_commute_hr", float("inf")), ("car_occupancy", float("nan")),
+])
+def test_non_finite_value_assumptions_are_rejected(field, value):
+    scenario = template_scenario("Infinite value")
+    scenario["assumptions"] = {"values": {field: value}}
+    assert any("finite" in error for error in validate_scenario(scenario))
+
+
+@pytest.mark.parametrize("field,value", [
+    ("rate_1", -1.0), ("rate_2", -1.5), ("switch_year", -1.0),
+    ("rate_1", float("inf")), ("switch_year", float("nan")),
+])
+def test_invalid_discount_assumptions_are_rejected(field, value):
+    scenario = template_scenario("Bad discount")
+    scenario["assumptions"] = {"discount": {field: value}}
+    assert any(field in error for error in validate_scenario(scenario))
+
+
+def test_single_zone_scenario_is_rejected():
+    scenario = template_scenario("One zone")
+    scenario["zones"] = scenario["zones"][:1]
+    assert any("two zones" in error for error in validate_scenario(scenario))
+
+
+def test_dijkstra_rejects_negative_edge_weight():
+    with pytest.raises(ValueError):
+        dijkstra({"a": [("b", -1.0)], "b": []}, {"a": 0.0})
+
+
+def test_bypassed_stop_drops_service_when_fewer_than_two_stops_remain():
+    scenario = template_scenario("Bypass")
+    scenario["stations"][1]["bypassed"] = True
+    base = {sv["id"]: sv for sv in scenario_services(scenario, "base")}
+    scheme = {sv["id"]: sv for sv in scenario_services(scenario, "scheme")}
+    assert base["existing-bus"]["stops"] == ["S1", "S2"]
+    assert "existing-bus" not in scheme
+
+
+def test_directory_scenario_path_is_rejected(tmp_path):
+    with pytest.raises(ScenarioError):
+        resolve_scenario_path(tmp_path, root=tmp_path)
+
+
+def test_malformed_scenario_json_raises_scenario_error(tmp_path):
+    path = tmp_path / "broken.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ScenarioError, match="broken.json"):
+        load_scenario(path)

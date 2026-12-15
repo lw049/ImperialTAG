@@ -124,6 +124,11 @@ def sha256_file_normalised(path: Path) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _matches_manifest_hash(path: Path, expected: str) -> bool:
+    """Raw bytes first, then CRLF-folded: text datasets check out with native endings."""
+    return sha256_file(path) == expected or sha256_file_normalised(path) == expected
+
+
 def dataset_path(name: str, root: Path | None = None) -> Path:
     if name == "tiles":
         return _tile_manifest_path(root)
@@ -142,7 +147,7 @@ def is_cached(name: str, root: Path | None = None) -> bool:
     entry = load_manifest(root)["datasets"].get(name)
     if not entry or not entry.get("sha256"):
         return False
-    return entry["sha256"] == sha256_file(p)
+    return _matches_manifest_hash(p, entry["sha256"])
 
 
 # ---------------------------------------------------------------------------
@@ -1551,6 +1556,8 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
     if not force and path.exists() and path.stat().st_size > 0 \
             and name not in manifest["datasets"]:
         # Adopt an untracked file instead of overwriting it with the fallback.
+        # Re-read first so entries saved by a concurrent process survive.
+        manifest = load_manifest(root)
         manifest["datasets"][name] = _adopt_entry(name, path, spec)
         save_manifest(manifest, root)
         return manifest["datasets"][name]
@@ -1587,6 +1594,9 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         "sha256": sha256_file(path),
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    # Re-read before saving: another process (CLI, server) may have added
+    # entries since the manifest was loaded, and a stale write would drop them.
+    manifest = load_manifest(root)
     manifest["datasets"][name] = entry
     save_manifest(manifest, root)
     return entry
@@ -1644,8 +1654,7 @@ def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:
         expected = entry.get("sha256")
         if not path.exists():
             problems.append(f"{name}: missing file {path}")
-        elif expected and sha256_file(path) != expected \
-                and sha256_file_normalised(path) != expected:
+        elif expected and not _matches_manifest_hash(path, expected):
             problems.append(f"{name}: checksum mismatch")
         elif path.stat().st_size == 0:
             problems.append(f"{name}: empty file")

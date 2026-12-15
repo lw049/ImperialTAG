@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,6 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55, "cycle": 0.0,
                          # walk is only used by the opt-in nested-active choice.
                          "walk": 0.15},
-        "max_fare_cap": 8.0,
         # Productive in-vehicle time: Wi-Fi/USB-equipped vehicles and real-time
         # passenger information.  Both apply only to equipped legs.
         "ict_ivt_discount": 0.85,
@@ -106,7 +106,6 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         },
         "price_base": 2026,
         "ramp_up": [0.6, 0.85, 1.0],
-        "appraisal_start_year": 1,
     },
 }
 
@@ -138,7 +137,7 @@ def scenarios_dir(root: Path | None = None) -> Path:
 
 def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:
     p = Path(path)
-    if p.exists():
+    if p.is_file():
         return p
     directory = scenarios_dir(root)
     candidate = directory / (p.name if p.suffix else f"{p.name}.json")
@@ -165,8 +164,11 @@ def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:
 
 def load_scenario(path: str | Path, root: Path | None = None) -> dict:
     p = resolve_scenario_path(path, root)
-    with open(p, "r", encoding="utf-8") as fh:
-        raw = json.load(fh)
+    try:
+        with open(p, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise ScenarioError(f"Invalid JSON in {p.name}: {exc}") from exc
     scenario = normalise_scenario(raw)
     scenario["_path"] = str(p)
     return scenario
@@ -229,6 +231,8 @@ def validate_scenario(sc: dict) -> list[str]:
         return errors
 
     zone_ids = [z.get("id") for z in sc["zones"]]
+    if len(zone_ids) < 2:
+        errors.append("at least two zones are required")
     if len(zone_ids) != len(set(zone_ids)):
         errors.append("zone ids must be unique")
     station_ids = [s.get("id") for s in sc["stations"]]
@@ -260,16 +264,39 @@ def validate_scenario(sc: dict) -> list[str]:
                 if value < minimum:
                     errors.append(f"'assumptions.appraisal.{field}' must be >= {minimum}")
         discount = assumptions.get("discount")
-        if isinstance(discount, dict) and "horizon_years" in discount:
-            try:
-                horizon = int(discount["horizon_years"])
-            except (TypeError, ValueError):
-                errors.append("'assumptions.discount.horizon_years' must be an integer")
-            else:
-                if horizon < 1:
-                    errors.append("'assumptions.discount.horizon_years' must be >= 1")
-                elif horizon > 200:
-                    errors.append("'assumptions.discount.horizon_years' must be <= 200")
+        if isinstance(discount, dict):
+            for field in ("rate_1", "rate_2"):
+                if field not in discount:
+                    continue
+                try:
+                    rate = float(discount[field])
+                except (TypeError, ValueError):
+                    errors.append(f"'assumptions.discount.{field}' must be numeric")
+                    continue
+                if not math.isfinite(rate):
+                    errors.append(f"'assumptions.discount.{field}' must be finite")
+                elif rate <= -1.0:
+                    errors.append(f"'assumptions.discount.{field}' must be > -1")
+            if "switch_year" in discount:
+                try:
+                    switch = float(discount["switch_year"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.discount.switch_year' must be numeric")
+                else:
+                    if not math.isfinite(switch):
+                        errors.append("'assumptions.discount.switch_year' must be finite")
+                    elif switch < 0:
+                        errors.append("'assumptions.discount.switch_year' must be >= 0")
+            if "horizon_years" in discount:
+                try:
+                    horizon = int(discount["horizon_years"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.discount.horizon_years' must be an integer")
+                else:
+                    if horizon < 1:
+                        errors.append("'assumptions.discount.horizon_years' must be >= 1")
+                    elif horizon > 200:
+                        errors.append("'assumptions.discount.horizon_years' must be <= 200")
         values = assumptions.get("values")
         if isinstance(values, dict):
             for field, minimum, strict in (
@@ -285,13 +312,18 @@ def validate_scenario(sc: dict) -> list[str]:
                     ("health_gbp_per_cycle_km", 0.0, False),
                     ("cycle_casualty_gbp_per_km", 0.0, False),
                     ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
-                    ("interchange_penalty_min", 0.0, False)):
+                    ("interchange_penalty_min", 0.0, False),
+                    ("vot_business_hr", 0.0, False), ("vot_commute_hr", 0.0, False),
+                    ("vot_leisure_hr", 0.0, False), ("car_occupancy", 0.0, True)):
                 if field not in values:
                     continue
                 try:
                     number = float(values[field])
                 except (TypeError, ValueError):
                     errors.append(f"'assumptions.values.{field}' must be numeric")
+                    continue
+                if not math.isfinite(number):
+                    errors.append(f"'assumptions.values.{field}' must be finite")
                     continue
                 if number < minimum or (strict and number == minimum):
                     bound = ">" if strict else ">="
@@ -528,10 +560,16 @@ def scenario_services(sc: dict, variant: str) -> list[dict]:
     if variant == "scheme":
         bypassed = {s["id"] for s in sc.get("stations", []) if s.get("bypassed")}
         if bypassed:
-            out = [dict(sv, stops=[st for st in sv["stops"] if st not in bypassed])
-                   if len([st for st in sv["stops"] if st not in bypassed]) >= 2
-                   and any(st in bypassed for st in sv["stops"]) else sv
-                   for sv in out]
+            kept = []
+            for sv in out:
+                stops = [st for st in sv["stops"] if st not in bypassed]
+                if len(stops) == len(sv["stops"]):
+                    kept.append(sv)
+                elif len(stops) >= 2:
+                    kept.append(dict(sv, stops=stops))
+                # else: fewer than two stops remain, so drop the service rather
+                # than keep serving a stop the scheme bypasses.
+            out = kept
     return out
 
 

@@ -30,6 +30,8 @@ from pathlib import Path
 
 from .junction import (Approach, Junction, SignalStage, webster_timing,
                        validate_junction)
+from .junction_io import (attr, conflict_pairs, document, element, fmt,
+                          roundtrip_loss as _roundtrip_loss)
 
 # SUMO's typical per-lane saturation flow, used to rebuild the analytical field.
 DEFAULT_SUMO_SATURATION_VPH = 1800.0
@@ -38,37 +40,6 @@ DEFAULT_SUMO_SPEED_MPS = 13.89
 # Slack around the junction centre for the generated geometry, metres.
 _ARM_M = 100.0
 _CONFLICT_RING_M = 20.0
-
-
-def _attr(value) -> str:
-    return (str(value).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
-
-
-def _fmt(value: float) -> str:
-    return f"{float(value):.6g}"
-
-
-def _element(tag: str, attrs: dict) -> str:
-    body = "".join(f' {key}="{_attr(value)}"' for key, value in attrs.items()
-                   if value is not None)
-    return f"<{tag}{body}/>"
-
-
-def _document(root: str, children: list[str]) -> str:
-    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<{root}>\n'
-            + "\n".join("    " + child for child in children)
-            + f"\n</{root}>\n")
-
-
-def _conflict_pairs(junction: Junction) -> list[tuple[str, str]]:
-    ids = {approach.id for approach in junction.approaches}
-    pairs = set()
-    for approach in junction.approaches:
-        for other in approach.conflicting_with:
-            if other in ids and other != approach.id:
-                pairs.add(tuple(sorted((approach.id, other))))
-    return sorted(pairs)
 
 
 def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, str]:
@@ -89,48 +60,48 @@ def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, s
     ids = [a.id for a in approaches]
 
     # -- nodes -------------------------------------------------------------
-    nodes = [_element("node", {"id": "center", "x": 0.0, "y": 0.0,
+    nodes = [element("node", {"id": "center", "x": 0.0, "y": 0.0,
                                "type": "traffic_light"})]
     for k, approach in enumerate(approaches):
         angle = 2.0 * math.pi * k / n
-        nodes.append(_element("node", {
-            "id": f"{approach.id}_in", "x": _fmt(_ARM_M * math.cos(angle)),
-            "y": _fmt(_ARM_M * math.sin(angle)), "type": "priority"}))
-        nodes.append(_element("node", {
-            "id": f"{approach.id}_out", "x": _fmt(-_ARM_M * math.cos(angle)),
-            "y": _fmt(-_ARM_M * math.sin(angle)), "type": "priority"}))
+        nodes.append(element("node", {
+            "id": f"{approach.id}_in", "x": fmt(_ARM_M * math.cos(angle)),
+            "y": fmt(_ARM_M * math.sin(angle)), "type": "priority"}))
+        nodes.append(element("node", {
+            "id": f"{approach.id}_out", "x": fmt(-_ARM_M * math.cos(angle)),
+            "y": fmt(-_ARM_M * math.sin(angle)), "type": "priority"}))
         if approach.pedestrian_crossing_m > 0:
-            nodes.append(_element("node", {
+            nodes.append(element("node", {
                 "id": f"{approach.id}_cross",
-                "x": _fmt(0.5 * _ARM_M * math.cos(angle)),
-                "y": _fmt(0.5 * _ARM_M * math.sin(angle)), "type": "priority"}))
-    pairs = _conflict_pairs(junction)
+                "x": fmt(0.5 * _ARM_M * math.cos(angle)),
+                "y": fmt(0.5 * _ARM_M * math.sin(angle)), "type": "priority"}))
+    pairs = conflict_pairs(junction)
     for k, (a, b) in enumerate(pairs):
         angle = 2.0 * math.pi * k / max(len(pairs), 1)
-        nodes.append(_element("node", {
-            "id": f"conf_{a}_{b}", "x": _fmt(_CONFLICT_RING_M * math.cos(angle)),
-            "y": _fmt(_CONFLICT_RING_M * math.sin(angle)), "type": "priority"}))
+        nodes.append(element("node", {
+            "id": f"conf_{a}_{b}", "x": fmt(_CONFLICT_RING_M * math.cos(angle)),
+            "y": fmt(_CONFLICT_RING_M * math.sin(angle)), "type": "priority"}))
 
     # -- edges -------------------------------------------------------------
     edges = []
     for approach in approaches:
         lanes = max(int(approach.lanes), 0)
-        edges.append(_element("edge", {
+        edges.append(element("edge", {
             "id": f"{approach.id}_in", "from": f"{approach.id}_in", "to": "center",
-            "priority": 1, "numLanes": lanes, "speed": _fmt(DEFAULT_SUMO_SPEED_MPS)}))
-        edges.append(_element("edge", {
+            "priority": 1, "numLanes": lanes, "speed": fmt(DEFAULT_SUMO_SPEED_MPS)}))
+        edges.append(element("edge", {
             "id": f"{approach.id}_out", "from": "center", "to": f"{approach.id}_out",
-            "priority": 1, "numLanes": lanes, "speed": _fmt(DEFAULT_SUMO_SPEED_MPS)}))
+            "priority": 1, "numLanes": lanes, "speed": fmt(DEFAULT_SUMO_SPEED_MPS)}))
         if approach.pedestrian_crossing_m > 0:
-            edges.append(_element("edge", {
+            edges.append(element("edge", {
                 "id": f"{approach.id}_cross", "from": "center",
                 "to": f"{approach.id}_cross", "priority": 2, "numLanes": 1,
                 "speed": 1.2, "allow": "pedestrian",
-                "length": _fmt(approach.pedestrian_crossing_m)}))
+                "length": fmt(approach.pedestrian_crossing_m)}))
     for a, b in pairs:
-        edges.append(_element("edge", {
+        edges.append(element("edge", {
             "id": f"conf_{a}_{b}", "from": "center", "to": f"conf_{a}_{b}",
-            "priority": 1, "numLanes": 1, "speed": _fmt(DEFAULT_SUMO_SPEED_MPS)}))
+            "priority": 1, "numLanes": 1, "speed": fmt(DEFAULT_SUMO_SPEED_MPS)}))
 
     # -- connections and traffic-light link indices ------------------------
     links: dict[tuple[str, int], int] = {}
@@ -143,13 +114,13 @@ def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, s
                 if key in links:
                     continue
                 links[key] = len(links)
-                connections.append(_element("connection", {
+                connections.append(element("connection", {
                     "from": f"{movement}_in", "to": f"{movement}_out",
                     "fromLane": lane, "toLane": lane, "tl": signal,
                     "linkIndex": links[key]}))
     for a, b in pairs:
         for movement in (a, b):
-            connections.append(_element("connection", {
+            connections.append(element("connection", {
                 "from": f"{movement}_in", "to": f"conf_{a}_{b}",
                 "fromLane": 0, "toLane": 0}))
 
@@ -163,42 +134,42 @@ def export_sumo(junction: Junction, signal_id: str | None = None) -> dict[str, s
     phases = []
     for stage in junction.stages:
         served = set(stage.movements)
-        phases.append(_element("phase", {
-            "duration": _fmt(timing["green_by_stage"][stage.id]),
-            "minDur": _fmt(stage.min_green_s),
+        phases.append(element("phase", {
+            "duration": fmt(timing["green_by_stage"][stage.id]),
+            "minDur": fmt(stage.min_green_s),
             "state": state(served, "G"), "name": stage.id}))
-        phases.append(_element("phase", {
-            "duration": _fmt(max(junction.lost_time_s, 0.0)),
+        phases.append(element("phase", {
+            "duration": fmt(max(junction.lost_time_s, 0.0)),
             "state": state(served, "y"), "name": f"{stage.id}_yellow"}))
     tllogic = ('<?xml version="1.0" encoding="UTF-8"?>\n<tlLogics>\n'
-               f'    <tlLogic id="{_attr(signal)}" type="static" programID="0" offset="0">\n'
+               f'    <tlLogic id="{attr(signal)}" type="static" programID="0" offset="0">\n'
                + "\n".join("        " + phase for phase in phases)
                + "\n    </tlLogic>\n</tlLogics>\n")
 
     # -- routes and flows --------------------------------------------------
-    routes = [_element("vType", {"id": "general", "vClass": "passenger"}),
-              _element("vType", {"id": "bus", "vClass": "bus"})]
+    routes = [element("vType", {"id": "general", "vClass": "passenger"}),
+              element("vType", {"id": "bus", "vClass": "bus"})]
     for approach in approaches:
         flow = max(float(approach.flow_vph), 0.0)
         share = min(max(float(approach.bus_share), 0.0), 1.0)
         if flow * (1.0 - share) > 0:
-            routes.append(_element("flow", {
+            routes.append(element("flow", {
                 "id": f"{approach.id}_general", "type": "general",
                 "from": f"{approach.id}_in", "to": f"{approach.id}_out",
                 "begin": 0, "end": 3600,
-                "vehsPerHour": _fmt(flow * (1.0 - share))}))
+                "vehsPerHour": fmt(flow * (1.0 - share))}))
         if flow * share > 0:
-            routes.append(_element("flow", {
+            routes.append(element("flow", {
                 "id": f"{approach.id}_bus", "type": "bus",
                 "from": f"{approach.id}_in", "to": f"{approach.id}_out",
-                "begin": 0, "end": 3600, "vehsPerHour": _fmt(flow * share)}))
+                "begin": 0, "end": 3600, "vehsPerHour": fmt(flow * share)}))
 
     return {
-        "nodes": _document("nodes", nodes),
-        "edges": _document("edges", edges),
-        "connections": _document("connections", connections),
+        "nodes": document("nodes", nodes),
+        "edges": document("edges", edges),
+        "connections": document("connections", connections),
         "tllogic": tllogic,
-        "routes": _document("routes", routes),
+        "routes": document("routes", routes),
     }
 
 
@@ -376,16 +347,5 @@ def import_sumo(files: dict[str, str]) -> Junction:
 
 def roundtrip_loss(original: Junction, restored: Junction) -> list[str]:
     """Fields that the SUMO round-trip rebuilds rather than preserves."""
-    losses = []
-    by_id = {a.id: a for a in restored.approaches}
-    for approach in original.approaches:
-        other = by_id.get(approach.id)
-        if other is None:
-            losses.append(f"approach {approach.id}: missing")
-        elif abs(other.saturation_vph - approach.saturation_vph) > 1e-6:
-            losses.append(f"approach {approach.id}: saturation_vph "
-                          f"{approach.saturation_vph:g} -> {other.saturation_vph:g} "
-                          "(rebuilt from the SUMO default per lane)")
-    if original.cycle_s is None:
-        losses.append("cycle_s: None -> Webster cycle written to the signal plan")
-    return losses
+    return _roundtrip_loss(original, restored, connector="SUMO",
+                           cycle_target="signal plan")

@@ -31,6 +31,30 @@ def test_non_local_host_is_rejected(server):
     assert r.status_code == 403
 
 
+def test_ip_literal_host_is_accepted(server):
+    # IP literals are allowed so a server bound to another interface stays reachable.
+    r = requests.get(server + "/api/health", timeout=10,
+                     headers={"Host": "192.168.1.5:8600"})
+    assert r.status_code == 200
+    # Attacker-controlled names (including rebinding domains) are still rejected.
+    assert requests.get(server + "/api/health", timeout=10,
+                        headers={"Host": "127.0.0.1.nip.io"}).status_code == 403
+    assert requests.get(server + "/api/health", timeout=10).status_code == 200
+
+
+def test_unread_post_body_keeps_the_connection_usable(server):
+    # An unread body on a 404 would be parsed as the next request line on keep-alive.
+    session = requests.Session()
+    try:
+        r = session.post(server + "/api/not-a-route", json={"junk": "x" * 64}, timeout=10)
+        assert r.status_code == 404
+        health = session.get(server + "/api/health", timeout=10)
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+    finally:
+        session.close()
+
+
 def test_scenarios_listed(server):
     r = requests.get(server + "/api/scenarios", timeout=10)
     assert r.status_code == 200

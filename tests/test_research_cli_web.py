@@ -311,6 +311,27 @@ def test_http_static_traversal_blocked(server):
     assert r.status_code == 404
 
 
+def test_http_ip_literal_host_is_accepted(server):
+    r = requests.get(server + "/api/health", timeout=10,
+                     headers={"Host": "192.168.1.5:8600"})
+    assert r.status_code == 200
+    assert requests.get(server + "/api/health", timeout=10,
+                        headers={"Host": "evil.example"}).status_code == 403
+
+
+def test_http_unread_post_body_keeps_the_connection_usable(server):
+    # An unread body on a 404 would be parsed as the next request line on keep-alive.
+    session = requests.Session()
+    try:
+        r = session.post(server + "/api/research/not-a-route", json={"junk": 1}, timeout=10)
+        assert r.status_code == 404
+        health = session.get(server + "/api/health", timeout=10)
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+    finally:
+        session.close()
+
+
 # ---------------------------------------------------------------------------
 # Integration into the main ImperialTAG app
 # ---------------------------------------------------------------------------

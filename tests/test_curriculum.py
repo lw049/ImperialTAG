@@ -7,8 +7,8 @@ import pytest
 from imperialtag.assignment import (Link, frank_wolfe, network_load,
                                    path_link_incidence, price_of_anarchy,
                                    stochastic_user_equilibrium)
-from imperialtag.cba import (ahp_weights, log_sum_cv, rule_of_half_comparison,
-                            smarter_weights)
+from imperialtag.cba import (ahp_weights, declining_elasticity, log_sum_cv,
+                            rule_of_half_comparison, smarter_weights)
 from imperialtag.data_pipeline import conditional_mean_imputation
 from imperialtag.distribution import category_analysis, household_strata
 
@@ -164,6 +164,38 @@ def test_log_sum_cv_matches_analytic_logit():
     # lambda, which stays inside the log-sum.
     np.testing.assert_allclose(log_sum_cv(cost0, cost1, lam, beta=0.5),
                                analytic * lam / 0.5, rtol=1e-12)
+
+
+def test_log_sum_cv_income_effect_scales_beta():
+    cost0 = np.array([[0.0, 1.0], [0.5, 1.5]])
+    cost1 = np.array([[0.5, 1.5], [0.0, 1.0]])
+    lam, beta, income = 1.0, 0.08, np.array([10.0, 40.0])
+    cv = log_sum_cv(cost0, cost1, lam, beta=beta, income=income, income_effect=0.5)
+    # Costs are small, so the plain analytic log-sum is numerically safe.
+    ls0 = np.log(np.exp(-lam * cost0).sum(axis=1))
+    ls1 = np.log(np.exp(-lam * cost1).sum(axis=1))
+    beta_eff = beta * (1.0 + 0.5 * income / income.mean())
+    np.testing.assert_allclose(cv, (ls1 - ls0) / beta_eff, rtol=1e-12)
+    # A positive income effect lowers the marginal utility of income, so the
+    # welfare change shrinks relative to the constant-beta CV.
+    assert np.all(np.abs(cv) < np.abs(log_sum_cv(cost0, cost1, lam, beta=beta)))
+
+
+def test_declining_elasticity_decays_to_floor():
+    base, floor = -0.30, -0.05
+    # At the reference cost the elasticity is the base elasticity.
+    assert declining_elasticity(cost=2.5, reference=2.5) == pytest.approx(base)
+    costs = np.array([2.5, 5.0, 10.0, 50.0])
+    eps = declining_elasticity(costs, base_elasticity=base, decay=0.5,
+                               floor=floor, reference=2.5)
+    # Demand gets less price-sensitive as cost grows: monotonically up to the
+    # floor, which it approaches from the base side without ever crossing.
+    assert np.all(np.diff(eps) > 0)
+    assert np.all(eps >= base)
+    assert np.all(eps < floor)
+    assert np.all(np.abs(eps) >= abs(floor))
+    # Far from the reference cost the elasticity has decayed onto the floor.
+    assert declining_elasticity(500.0, reference=2.5) == pytest.approx(floor, abs=1e-6)
 
 
 def test_rule_of_half_flags_big_cost_change():

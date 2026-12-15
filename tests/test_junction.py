@@ -136,3 +136,16 @@ def test_validation_catches_duplicate_and_negative_inputs():
 
 def test_validation_accepts_a_valid_junction():
     assert validate_junction(_junction()) == []
+
+
+def test_derived_cycle_never_starves_a_stage_below_its_minimum_green():
+    approaches = tuple(Approach(f"a{i}", 50, 1800) for i in range(5))
+    stages = tuple(SignalStage(f"s{i}", (f"a{i}",), min_green_s=30.0)
+                   for i in range(5))
+    junction = Junction("min-green", approaches, stages)
+    assert validate_junction(junction) == []
+    timing = webster_timing(junction)
+    assert timing["cycle_s"] >= timing["lost_time_s"] + 5 * 30.0
+    for stage in stages:
+        assert timing["green_by_stage"][stage.id] >= stage.min_green_s
+

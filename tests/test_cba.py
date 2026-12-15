@@ -60,6 +60,22 @@ def test_monte_carlo_deterministic_and_bounded():
     assert sum(a["histogram"]["counts"]) == 500
 
 
+def test_monte_carlo_active_stream_reconciles_with_bcr():
+    df = discount_factors()
+    base = _streams()
+    active = np.full(60, 3000000.0)
+    without = monte_carlo(base, df, draws=4000, seed=11)
+    with_active = monte_carlo({**base, "active": active}, df, draws=4000, seed=11)
+    # Same seed, so the draws are identical: the uplift is exactly the active
+    # PV scaled by the demand draw and divided by the random cost base.  Its
+    # mean therefore reconciles the Monte Carlo with the deterministic BCR.
+    uplift = with_active["mean_bcr"] - without["mean_bcr"]
+    expected = float(np.sum(active * df)) / float(np.sum(base["opex"] * df))
+    assert uplift == pytest.approx(expected, rel=0.02)
+    # Omitting the optional stream keeps the original behaviour.
+    assert without["mean_bcr"] < with_active["mean_bcr"]
+
+
 def test_sdi_matrix_shape_and_scale():
     res = build_sdi(1.8, 4.0, 1.0, -5.0, 3.0, [])
     assert len(res["groups"]) == 7

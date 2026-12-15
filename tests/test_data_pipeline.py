@@ -6,7 +6,8 @@ import pytest
 
 from imperialtag.data_pipeline import (DATASETS, ensure_dataset, fallback_boroughs,
                                       fallback_census, fallback_imd, is_cached,
-                                      load_manifest, verify_cache)
+                                      load_dataset, load_manifest,
+                                      sha256_file_normalised, verify_cache)
 
 
 def test_fallbacks_are_deterministic():
@@ -84,6 +85,43 @@ def test_real_cache_verifies(project_root):
         pytest.skip("no data cache yet")
     ok, problems = verify_cache(project_root)
     assert ok, problems
+
+
+def test_crlf_cache_file_is_used_not_replaced(project_root, tmp_path):
+    src = project_root / "data" / "cache" / DATASETS["census"]["filename"]
+    if not src.exists():
+        pytest.skip("no data cache yet")
+    cache = tmp_path / "data" / "cache"
+    cache.mkdir(parents=True)
+    dest = cache / DATASETS["census"]["filename"]
+    # Native checkouts have CRLF; the manifest records the LF hash.
+    lf = src.read_bytes().replace(b"\r\n", b"\n")
+    dest.write_bytes(lf.replace(b"\n", b"\r\n"))
+    (cache / "manifest.json").write_text(
+        json.dumps({"datasets": {"census": {"sha256": sha256_file_normalised(dest)}}}),
+        encoding="utf-8")
+    before = dest.read_bytes()
+    assert is_cached("census", tmp_path)
+    rows = load_dataset("census", tmp_path)
+    assert rows
+    assert dest.read_bytes() == before
+
+
+def test_ensure_dataset_keeps_concurrent_manifest_entries(tmp_path, monkeypatch):
+    from imperialtag import data_pipeline
+
+    original = data_pipeline._write_dataset
+
+    def write_and_simulate_other_process(name, path, data):
+        records = original(name, path, data)
+        manifest = data_pipeline.load_manifest(tmp_path)
+        manifest["datasets"]["other"] = {"sha256": "0" * 64}
+        data_pipeline.save_manifest(manifest, tmp_path)
+        return records
+
+    monkeypatch.setattr(data_pipeline, "_write_dataset", write_and_simulate_other_process)
+    ensure_dataset("census", online=False, root=tmp_path)
+    assert set(load_manifest(tmp_path)["datasets"]) == {"census", "other"}
 
 
 def test_tile_math_roundtrip():

@@ -24,6 +24,7 @@ from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
+from .http_common import LOOPBACK_HOSTS, JsonHandlerMixin, discard_body, is_local_host
 from .model import run_model
 from .inspector import trace_od
 from .reporting import assemble_result, write_outputs
@@ -43,7 +44,6 @@ _SUMMARY_CACHE: dict[str, dict] = {}
 _SUGGEST_CACHE: dict[str, list] = {}
 BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class ApiError(Exception):
@@ -472,35 +472,16 @@ def _tile_in_uk(z: int, x: int, y: int) -> bool:
     return lon0 <= xmax and lon1 >= xmin and lat0 <= ymax and lat1 >= ymin
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
     server_version = f"ImperialTAG/{__version__}"
     protocol_version = "HTTP/1.1"
 
     # -- helpers -----------------------------------------------------------
-    def _send(self, code: int, body: bytes, content_type: str,
-              extra_headers: dict | None = None) -> None:
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json")
-                         else "no-cache")
-        for k, v in (extra_headers or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code: int, payload: dict) -> None:
-        self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
-
     def _error(self, code: int, message: str, errors: list[str] | None = None) -> None:
         payload = {"error": message, "status": code}
         if errors:
             payload["errors"] = errors
         self._json(code, payload)
-
-    def log_message(self, fmt: str, *args) -> None:  # quieter default logging
-        if getattr(self.server, "verbose", False):
-            super().log_message(fmt, *args)
 
     def _cross_origin(self) -> bool:
         """True when a browser request comes from another site (CSRF guard)."""
@@ -508,13 +489,8 @@ class Handler(BaseHTTPRequestHandler):
         return bool(origin) and origin != f"http://{self.headers.get('Host', '')}"
 
     def _local_host(self) -> bool:
-        """True when the Host header names this machine (blocks DNS rebinding)."""
-        host = (self.headers.get("Host") or "").strip().lower()
-        if host.startswith("["):
-            host = host[1:host.find("]")] if "]" in host else host
-        else:
-            host = host.rsplit(":", 1)[0] if ":" in host else host
-        return not host or host in _LOCAL_HOSTS
+        """True when the Host header is a loopback name or an IP literal (blocks DNS rebinding)."""
+        return is_local_host(self.headers.get("Host"))
 
     # -- routing -----------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
@@ -649,6 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(payload, dict):
                     raise ApiError(422, "Invalid clone", ["payload must be a JSON object"])
                 return self._json(201, clone_scenario(slug, payload))
+            discard_body(self)  # nothing below reads it, and keep-alive would misparse it
             return self._error(404, f"Not found: {path}")
         except ApiError as exc:
             return self._error(exc.status, exc.message, exc.errors)
@@ -724,7 +701,7 @@ def serve(host: str = "127.0.0.1", port: int = 8600, open_browser: bool = False,
           verbose: bool = False) -> None:
     server = ThreadingHTTPServer((host, port), Handler)
     server.verbose = verbose  # type: ignore[attr-defined]
-    if host not in _LOCAL_HOSTS:
+    if host not in LOOPBACK_HOSTS:
         print(f"warning: this API has no login; binding {host} exposes it beyond this machine.")
     url = f"http://{host}:{port}/"
     print(f"ImperialTAG web app running at {url}")

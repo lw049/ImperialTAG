@@ -62,6 +62,7 @@
     loadSeq: 0,
     evalSeq: 0,
     evalTimer: null,
+    evalPending: false,
     tab: 'overview',
     view: 'appraisal',
     map: {
@@ -315,6 +316,7 @@
     // Invalidate any in-flight or queued evaluation from the previous scenario.
     state.evalSeq += 1;
     state.evaluating = false;
+    state.evalPending = false;
     clearTimeout(state.evalTimer);
     state.evalTimer = null;
     state.slug = slug;
@@ -347,6 +349,12 @@
 
   async function evaluate() {
     if (!state.slug || !state.result) return;
+    // The server runs one appraisal at a time: queue a single re-run instead.
+    if (state.evaluating) {
+      state.evalPending = true;
+      return;
+    }
+    state.evalPending = false;
     const seq = ++state.evalSeq;
     state.evaluating = true;
     state.evalError = null;
@@ -373,6 +381,10 @@
         state.evaluating = false;
         setLoadingBar(false);
         renderEvalStatus();
+        if (state.evalPending) {
+          state.evalPending = false;
+          evaluate();
+        }
       }
     }
   }
@@ -2269,7 +2281,7 @@
         flaggedImpacts.map((impact) => [impact, ((distributional.by_impact || {})[impact]?.disproportionate_groups || []).join(', ')])) : ''}
       ${mitigation.length ? arrayTable('Mitigation for the adverse distributional effects.', ['Impact', 'Groups', 'Action'],
         mitigation.map((row) => [row.impact, (row.groups || []).join(', '), row.action])) : ''}
-    </section>`;
+    </section>` : '';
 
     element.innerHTML = `<div class="stack">
       <section class="card" aria-labelledby="sdi-title">
@@ -3294,7 +3306,6 @@
       (working.services || []).filter((service) => service.policy_target).forEach((service) => {
         service.fare = Math.round((toNum(service.fare) ?? 1.75) * 0.8 * 100) / 100;
       });
-      ensurePath(working, 'assumptions.values').max_fare_cap = 6;
     } else if (key === 'growth') {
       ensurePath(working, 'assumptions.appraisal').land_use_growth = { population_pct: 12, employment_pct: 15 };
     }

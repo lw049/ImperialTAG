@@ -139,13 +139,18 @@ def webster_timing(junction: Junction) -> dict:
     lost_time = max(float(junction.lost_time_s), 0.0) * len(junction.stages)
     denominator = max(1.0 - y_total, 1.0 - MAX_ACCEPTABLE_Y)
     webster_cycle = (1.5 * lost_time + 5.0) / denominator
-    cycle = (float(junction.cycle_s) if junction.cycle_s is not None
-             else min(max(webster_cycle, MIN_CYCLE_S), MAX_CYCLE_S))
+    mins = [max(float(stage.min_green_s), 0.0) for stage in junction.stages]
+    if junction.cycle_s is not None:
+        cycle = float(junction.cycle_s)
+    else:
+        cycle = min(max(webster_cycle, MIN_CYCLE_S), MAX_CYCLE_S)
+        # Design minimums beat the practical 120 s ceiling: a stage never gets
+        # less green than stated just because Webster wants a short cycle.
+        cycle = max(cycle, lost_time + sum(mins))
     if cycle <= 0:
         raise ValueError("cycle time must be positive")
 
     available = max(cycle - lost_time, 0.0)
-    mins = [max(float(stage.min_green_s), 0.0) for stage in junction.stages]
     greens = _split_green([critical_y[s.id] for s in junction.stages], available, mins)
     green_by_stage = {stage.id: green for stage, green in zip(junction.stages, greens)}
 

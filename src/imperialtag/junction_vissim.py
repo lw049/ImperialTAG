@@ -31,50 +31,20 @@ from pathlib import Path
 
 from .junction import (Approach, Junction, SignalStage, webster_timing,
                        validate_junction)
+from .junction_io import (attr, conflict_pairs, document, element, fmt,
+                          roundtrip_loss as _roundtrip_loss)
 
 DEFAULT_VISSIM_SATURATION_VPH = 1800.0
 DEFAULT_VISSIM_SPEED_MPS = 13.89
 _ARM_M = 100.0
 
 
-def _attr(value) -> str:
-    return (str(value).replace("&", "&amp;").replace("<", "&lt;")
-            .replace(">", "&gt;").replace('"', "&quot;"))
-
-
-def _fmt(value: float) -> str:
-    return f"{float(value):.6g}"
-
-
-def _element(tag: str, attrs: dict) -> str:
-    body = "".join(f' {key}="{_attr(value)}"' for key, value in attrs.items()
-                   if value is not None)
-    return f"<{tag}{body}/>"
-
-
-def _document(root: str, children: list[str], attrs: dict | None = None) -> str:
-    head = "".join(f' {key}="{_attr(value)}"' for key, value in (attrs or {}).items())
-    return (f'<?xml version="1.0" encoding="UTF-8"?>\n<{root}{head}>\n'
-            + "\n".join("    " + child for child in children)
-            + f"\n</{root}>\n")
-
-
 def _fragment(tag: str, children: list[str], attrs: dict | None = None) -> str:
     """A nested element without the XML declaration."""
-    head = "".join(f' {key}="{_attr(value)}"' for key, value in (attrs or {}).items())
+    head = "".join(f' {key}="{attr(value)}"' for key, value in (attrs or {}).items())
     return (f"<{tag}{head}>\n"
             + "\n".join("    " + child for child in children)
             + f"\n</{tag}>")
-
-
-def _conflict_pairs(junction: Junction) -> list[tuple[str, str]]:
-    ids = {approach.id for approach in junction.approaches}
-    pairs = set()
-    for approach in junction.approaches:
-        for other in approach.conflicting_with:
-            if other in ids and other != approach.id:
-                pairs.add(tuple(sorted((approach.id, other))))
-    return sorted(pairs)
 
 
 def export_vissim(junction: Junction) -> dict[str, str]:
@@ -92,40 +62,40 @@ def export_vissim(junction: Junction) -> dict[str, str]:
     for k, approach in enumerate(approaches):
         angle = 2.0 * math.pi * k / n
         x, y = _ARM_M * math.cos(angle), _ARM_M * math.sin(angle)
-        links.append(_element("Link", {
+        links.append(element("Link", {
             "id": f"{approach.id}_in", "name": approach.id, "direction": "in",
-            "lanes": int(approach.lanes), "length": _fmt(_ARM_M),
-            "speed": _fmt(DEFAULT_VISSIM_SPEED_MPS),
-            "x": _fmt(x), "y": _fmt(y)}))
-        links.append(_element("Link", {
+            "lanes": int(approach.lanes), "length": fmt(_ARM_M),
+            "speed": fmt(DEFAULT_VISSIM_SPEED_MPS),
+            "x": fmt(x), "y": fmt(y)}))
+        links.append(element("Link", {
             "id": f"{approach.id}_out", "name": approach.id, "direction": "out",
-            "lanes": int(approach.lanes), "length": _fmt(_ARM_M),
-            "speed": _fmt(DEFAULT_VISSIM_SPEED_MPS),
-            "x": _fmt(-x), "y": _fmt(-y)}))
+            "lanes": int(approach.lanes), "length": fmt(_ARM_M),
+            "speed": fmt(DEFAULT_VISSIM_SPEED_MPS),
+            "x": fmt(-x), "y": fmt(-y)}))
         if approach.pedestrian_crossing_m > 0:
-            crossings.append(_element("PedestrianCrossing", {
+            crossings.append(element("PedestrianCrossing", {
                 "id": f"{approach.id}_cross", "link": f"{approach.id}_in",
-                "width": _fmt(approach.pedestrian_crossing_m)}))
+                "width": fmt(approach.pedestrian_crossing_m)}))
 
-    conflicts = [_element("ConflictArea", {"link1": f"{a}_in", "link2": f"{b}_in"})
-                 for a, b in _conflict_pairs(junction)]
+    conflicts = [element("ConflictArea", {"link1": f"{a}_in", "link2": f"{b}_in"})
+                 for a, b in conflict_pairs(junction)]
 
     signal_groups = []
     for approach in approaches:
         green = sum(timing["green_by_stage"][stage.id] for stage in junction.stages
                     if approach.id in stage.movements)
-        signal_groups.append(_element("SignalGroup", {
-            "id": approach.id, "green": _fmt(green),
-            "minGreen": _fmt(_stage_min(junction, approach.id))}))
-    stages = [_element("SignalStage", {
+        signal_groups.append(element("SignalGroup", {
+            "id": approach.id, "green": fmt(green),
+            "minGreen": fmt(_stage_min(junction, approach.id))}))
+    stages = [element("SignalStage", {
         "name": stage.id, "signalGroups": ";".join(stage.movements),
-        "duration": _fmt(timing["green_by_stage"][stage.id]),
-        "minGreen": _fmt(stage.min_green_s)}) for stage in junction.stages]
+        "duration": fmt(timing["green_by_stage"][stage.id]),
+        "minGreen": fmt(stage.min_green_s)}) for stage in junction.stages]
     controller = _fragment("SignalController", signal_groups + stages, {
-        "id": junction.id, "cycle": _fmt(cycle), "offset": 0,
-        "lostTime": _fmt(junction.lost_time_s)})
+        "id": junction.id, "cycle": fmt(cycle), "offset": 0,
+        "lostTime": fmt(junction.lost_time_s)})
 
-    network = _document("VissimJunction", [
+    network = document("VissimJunction", [
         _fragment("Links", links + crossings, {"count": len(links)}),
         _fragment("ConflictAreas", conflicts, {"count": len(conflicts)}),
         controller,
@@ -136,7 +106,7 @@ def export_vissim(junction: Junction) -> dict[str, str]:
     writer.writerow(["link_id", "approach_id", "volume_vph", "bus_share"])
     for approach in approaches:
         writer.writerow([f"{approach.id}_in", approach.id,
-                         _fmt(approach.flow_vph), _fmt(approach.bus_share)])
+                         fmt(approach.flow_vph), fmt(approach.bus_share)])
 
     return {"network": network, "demand": buffer.getvalue(),
             "com_script": com_script(junction.id)}
@@ -321,16 +291,5 @@ def import_vissim(files: dict[str, str]) -> Junction:
 
 def roundtrip_loss(original: Junction, restored: Junction) -> list[str]:
     """Fields that the VISSIM interchange rebuilds rather than preserves."""
-    losses = []
-    by_id = {a.id: a for a in restored.approaches}
-    for approach in original.approaches:
-        other = by_id.get(approach.id)
-        if other is None:
-            losses.append(f"approach {approach.id}: missing")
-        elif abs(other.saturation_vph - approach.saturation_vph) > 1e-6:
-            losses.append(f"approach {approach.id}: saturation_vph "
-                          f"{approach.saturation_vph:g} -> {other.saturation_vph:g} "
-                          "(rebuilt from the VISSIM default per lane)")
-    if original.cycle_s is None:
-        losses.append("cycle_s: None -> Webster cycle written to the signal controller")
-    return losses
+    return _roundtrip_loss(original, restored, connector="VISSIM",
+                           cycle_target="signal controller")

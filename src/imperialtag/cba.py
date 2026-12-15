@@ -247,10 +247,15 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     user_g = np.array([_pv(streams["user"], df, g) for g in growth])
     rev_g = np.array([_pv(streams["revenue"], df, g) for g in growth])
     ext_g = np.array([_pv(streams["externality"], df, g) for g in growth])
+    active = streams.get("active")
+    active_g = (np.array([_pv(active, df, g) for g in growth])
+                if active is not None else np.zeros(draws))
     capex_pv = _pv(streams["capex"], df)
     opex_pv = _pv(streams["opex"], df)
 
-    benefits = user_g * vot * demand + rev_g * revenue * demand + ext_g * extt * demand
+    # Active travel (health + safety) is demand-driven, not value-of-time driven.
+    benefits = (user_g * vot * demand + rev_g * revenue * demand
+                + ext_g * extt * demand + active_g * demand)
     costs = capex_pv * capex * ((1 + ob) / (1 + base_ob)) + opex_pv * opex
     bcr = np.divide(benefits, costs, out=np.full_like(benefits, np.inf), where=costs > 0)
     bcr[(costs <= 0) & (benefits <= 0)] = 0.0  # no cost and no benefit is not an infinite BCR
@@ -289,6 +294,7 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
             "externalities": "Normal(1, 0.25)", "demand": "Normal(1, 0.10)",
             "fare_revenue": "Normal(1, 0.10)", "demand_growth": "Normal(0, 0.5pp)",
             "optimism_bias": "Uniform(20%, 60%)", "opex": "LogNormal(1, 0.10)",
+            "active_travel": "Health + safety PV, demand-scaled",
         },
         "seed": seed,
     }
@@ -998,6 +1004,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                     trips_change_pct, equity_flags, healthy_streets=healthy,
                     cycle=cycle_block)
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
+               "active": health_stream + safety_stream,
                "capex": capex_stream, "opex": opex_stream,
                "optimism_bias": float(appraisal["optimism_bias_pct"]) / 100.0}
     mc = monte_carlo(streams, df)

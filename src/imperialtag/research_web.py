@@ -33,6 +33,7 @@ from .cycling import latent_cycling_demand
 from .flyvbjerg_audit import (FAILURE_MODES_BY_MODE, FIVE_CASES,
                              GOVERNANCE_ITEMS, STAGES, governance_gaps,
                              governance_matrix, profile_forecast)
+from .http_common import JsonHandlerMixin, discard_body, is_local_host
 from .junction import analyse_junction, junction_from_dict
 from .observations import normalise_observations
 from .safety import safety_report
@@ -214,27 +215,9 @@ POST_ROUTES = {
 # ---------------------------------------------------------------------------
 # HTTP handler
 # ---------------------------------------------------------------------------
-class Handler(BaseHTTPRequestHandler):
+class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
     server_version = "ImperialTAGResearch/1.0"
     protocol_version = "HTTP/1.1"
-
-    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
-        if getattr(self.server, "verbose", False):
-            super().log_message(fmt, *args)
-
-    def _send(self, code: int, body: bytes, content_type: str) -> None:
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control",
-                         "no-store" if content_type.startswith("application/json")
-                         else "no-cache")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code: int, payload: dict) -> None:
-        self._send(code, json.dumps(payload).encode("utf-8"),
-                   "application/json; charset=utf-8")
 
     def _error(self, code: int, message: str) -> None:
         self._json(code, {"error": message})
@@ -250,8 +233,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, target.read_bytes(), ctype)
 
     def _read_json(self, limit: int = 2_000_000) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self.close_connection = True
+            raise
         if length < 0 or length > limit:
+            self.close_connection = True
             raise ValueError("request body too large")
         raw = self.rfile.read(length) if length else b""
         if not raw:
@@ -267,8 +255,7 @@ class Handler(BaseHTTPRequestHandler):
     def _local_request(self) -> bool:
         """Reject cross-site and non-local Host requests (the API has no login)."""
         host = self.headers.get("Host") or ""
-        name = host.rsplit(":", 1)[0].strip("[]") if host else ""
-        if name not in ("", "127.0.0.1", "localhost", "::1"):
+        if not is_local_host(host):
             return False
         origin = self.headers.get("Origin")
         return not origin or origin == f"http://{host}"
@@ -293,9 +280,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - stdlib naming
         path = urlparse(self.path).path
         if not self._local_request():
+            discard_body(self)
             return self._error(403, "Non-local request rejected")
         route = POST_ROUTES.get(path)
         if route is None:
+            discard_body(self)  # nothing reads it, and keep-alive would misparse it
             return self._error(404, f"Not found: {path}")
         try:
             payload = self._read_json()
