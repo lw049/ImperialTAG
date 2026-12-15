@@ -27,7 +27,11 @@ Built at Imperial College London.
 .
 ├── AGENTS.md                   # notes for coding agents
 ├── DESIGN_SPEC.md              # Imperial design rules extracted from the brand authority
+├── LICENSE                     # MIT
 ├── README.md
+├── ROADMAP.md                  # release plan to mid-2028
+├── CHANGELOG.md                # what shipped, per release
+├── CONTRIBUTING.md             # setup, tests and pull-request rules
 ├── pyproject.toml
 ├── docs/                       # CIVE70120 module contract, panel defence, 12-min script
 ├── scripts/                    # python-pptx deck builders (build_deck.py, build_monument_cw2.py)
@@ -55,19 +59,30 @@ Built at Imperial College London.
 │   ├── nested_logit.py         # two-level nested logit with exact log-sum welfare
 │   ├── lutm.py                 # Manheim land-use/transport interaction
 │   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado, EMDSS
+│   ├── sdi.py                  # TAG A4.2 screening, impact matrix, distributional analysis, mitigation
 │   ├── sifting.py              # Stage 1 EAST sifting + TAG A2.2 switching values
 │   ├── wei.py                  # Wider Economic Impacts (TAG A2.1)
 │   ├── strategy.py             # methodology and data strategy advisor (TAG M1.2)
 │   ├── healthy_streets.py      # TfL Healthy Streets junction scoring
+│   ├── junction.py             # Webster signal timing, delays, bus priority, conflict exposure
+│   ├── junction_sumo.py        # SUMO XML export/import and round-trip loss report
+│   ├── junction_vissim.py      # VISSIM XML export/import and round-trip loss report
+│   ├── junction_io.py          # shared XML and round-trip helpers for the connectors
+│   ├── safety.py               # STATS19 normalisation, empirical-Bayes before/after, near misses
+│   ├── cycling.py              # WebTAG A5.1 cycle level of service and latent cycling demand
 │   ├── tour_abm.py             # tour/activity-based microsimulation
 │   ├── bid_rent.py             # endogenous bid-rent land market
 │   ├── flyvbjerg_audit.py       # forecast-inaccuracy profile + Five Case governance
 │   ├── data_fusion.py          # small-thick + large-thin data fusion
 │   ├── consensus.py            # multi-stakeholder consensus (ROC weights)
 │   ├── inspector.py            # glass-box O-D derivation inspector
+│   ├── observations.py         # observation record validation (counts, GPS, AVL, SP, ...)
+│   ├── validation.py           # GEH, count validation, bus-delay benchmarks
+│   ├── calibration.py          # count-file calibration against assigned link flows
 │   ├── reporting.py            # AST, Five Cases, reports, charts, maps, exports
 │   ├── model.py                # orchestration
 │   ├── web.py                  # stdlib HTTP server + JSON API
+│   ├── http_common.py          # HTTP helpers shared by the two web servers
 │   ├── research_cli.py         # research subcommands: abm / bid-rent / governance / serve
 │   ├── research_web.py         # standalone research web UI
 │   └── static/                 # offline HTML/CSS/JS workspace, research UI, Imperial fonts and wordmark
@@ -231,10 +246,13 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
   shares sum to one.
 - **Distribution:** `T_ijk = A'_i O_i B'_j D_j exp(-lambda c_ijk)` with the composite
   `C_ij = -(1/beta) ln(sum_k exp(-lambda c_ijk))`, solved by doubly constrained IPF.
-- **Discounting:** 3.5% for years 0-30 and 3.0% for years 31-60, per the HM Treasury Green Book.
+- **Discounting:** 3.5% for years 0-30 and 3.0% for years 31-60 (the pre-2026 HM Treasury
+  Green Book schedule; the October 2026 rates of 3.00%, 2.50% and 2.25% are the first v2.1
+  item in `ROADMAP.md`).
 - **Rule of a Half:** `delta_CS_ij = 0.5*(T0_ij + T1_ij)*(GC0_ij - GC1_ij)`.
 - **Value for Money:** DfT thresholds - Poor < 1.0, Low 1.0-1.5, Medium 1.5-2.0, High 2.0-2.5,
-  Very High >= 2.5.
+  Very High >= 2.5. These are the legacy bands; the 2024 framework and the December 2026
+  single-BCR presentation are tracked in `ROADMAP.md`.
 - **Externalities:** car vehicle-km valued for greenhouse gases, air quality, noise, congestion and
   accidents, attributed to the mode-shift effect at base OD totals; induced car-km is reported
   separately.
@@ -263,7 +281,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite (over 200 tests) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite (399 tests at v2.0.1) covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map
@@ -278,10 +296,23 @@ Cream `#FBF7DC`, Light Grey `#F5F5F5`, Charcoal `#232333`, Slate Grey `#708090`,
 spacing scale and the 12-column 1280 px grid. The map keeps the Imperial chrome and adds four
 semantic, high-contrast corridor classes.
 
+## Roadmap
+
+`ROADMAP.md` sets the release plan through mid-2028: v2.0.1 stabilisation, v2.1 TAG 2026
+alignment, v2.2 evidence and calibration, v2.3 model depth, v2.4 distributional and
+place-based appraisal, and v3.0 platform. `CHANGELOG.md` records what shipped in each
+release.
+
 ## Limitations
 
 This is a strategic appraisal tool for comparative policy analysis and teaching. It uses a network
 abstraction over zone centroids, simplified fare rules and indicative externality values; it is not
 a substitute for a scheme business case, a detailed assignment model or DfT sign-off. Where public
 OSM mirrors are unavailable, the cached deterministic graph fallbacks are used and labelled as
-such. The offline basemap is a cached raster and deep zoom can soften it.
+such. The offline basemap is a cached raster and deep zoom can soften it. Default values of time,
+external costs and discount rates are built-in 2026-price assumptions rather than live TAG Data
+Book entries, so treat absolute BCRs as indicative until v2.1 lands.
+
+## Licence
+
+MIT - see `LICENSE`.

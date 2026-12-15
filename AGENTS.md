@@ -2,12 +2,14 @@
 
 ImperialTAG - Python 3.10+ transport appraisal engine (WebTAG / Five Cases) with an
 offline web workspace. `src/` layout, one package (`imperialtag`). `README.md` is the
-user-facing reference; `DESIGN_SPEC.md` is the authority for any UI change.
+user-facing reference; `DESIGN_SPEC.md` is the authority for any UI change;
+`ROADMAP.md` is the release plan.
 
 ## Commands
 
-- `python -m pytest -q` - full suite (~1 min). There is no CI, no linter or formatter
-  config: passing tests are the only gate.
+- `python -m pytest -q` - full suite (~1 min). CI runs it on push and pull requests
+  (Python 3.10 and 3.12, `.github/workflows/tests.yml`); there is no linter or
+  formatter config: passing tests are the only gate.
 - `python -m pytest tests/test_cba.py -q` - one file.
 - Tests need no install: `pyproject.toml` sets `pythonpath = ["src"]` and
   `tests/conftest.py` also adds `src` to `sys.path`. Install
