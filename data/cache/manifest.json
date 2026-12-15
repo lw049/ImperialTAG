@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-09T09:32:44+00:00",
+  "generated": "2026-12-15T23:08:38+00:00",
   "datasets": {
     "boroughs": {
       "name": "boroughs",
@@ -179,13 +179,13 @@
       "kind": "attributes",
       "format": "csv",
       "path": "data\\cache\\census_uk.csv",
-      "source": "Census 2021 UK-wide via Nomis",
-      "status": "fallback",
-      "error": "RuntimeError: Nomis UK census join produced 10 rows",
-      "records": 73,
-      "bytes": 3799,
-      "sha256": "9be2b131fd227a04d52db3cb7da4c0030abb52eec86a67841bc841d988cc4913",
-      "fetched_at": "2026-12-08T23:11:45+00:00"
+      "source": "Census 2021 England & Wales via Nomis (Scotland 2022 not included)",
+      "status": "online",
+      "error": null,
+      "records": 331,
+      "bytes": 17326,
+      "sha256": "428b8fc21fdf57b830ef162c44b196a6dedb13002801b9f467b3013401d0ddc9",
+      "fetched_at": "2026-12-15T23:02:23+00:00"
     },
     "imd_uk": {
       "name": "imd_uk",
@@ -194,11 +194,11 @@
       "path": "data\\cache\\imd_uk.csv",
       "source": "UK Indices of Multiple Deprivation (ONS ArcGIS)",
       "status": "fallback",
-      "error": "RuntimeError: HTTP fetch failed for https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000: 400 Client Error: Bad Request for url: https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/Scottish_Index_of_Multiple_Deprivation_2020/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson&geometry=-8.2,49.9,1.8,60.9&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultOffset=0&resultRecordCount=1000",
+      "error": null,
       "records": 73,
       "bytes": 2830,
       "sha256": "be593ad69f8eb1f1cd68d4f784cce8a32655234b0f498ecae5f411af22b270db",
-      "fetched_at": "2026-12-08T23:12:06+00:00"
+      "fetched_at": "2026-12-15T23:08:38+00:00"
     },
     "naptan_uk": {
       "name": "naptan_uk",

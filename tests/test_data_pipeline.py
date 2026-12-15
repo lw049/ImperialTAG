@@ -263,3 +263,18 @@ def test_suggest_location_nearest_uk_lad_and_stop():
     body = suggest_location(-2.2426, 53.4808)
     assert body["lad"] and "Manchester" in body["lad"]["name"]
     assert body["naptan"] and body["naptan"]["distance_m"] >= 0
+
+
+def test_ensure_all_isolates_one_dataset_failure(monkeypatch, tmp_path):
+    from imperialtag import data_pipeline
+
+    def fake_ensure(name, **kwargs):
+        if name == "census":
+            raise OSError("disk full")
+        return {"name": name, "status": "fallback", "records": 1, "source": "test"}
+
+    monkeypatch.setattr(data_pipeline, "ensure_dataset", fake_ensure)
+    out = data_pipeline.ensure_all(names=["census", "imd"], root=tmp_path)
+    assert out["datasets"]["census"]["status"] == "error"
+    assert "disk full" in out["datasets"]["census"]["error"]
+    assert out["datasets"]["imd"]["status"] == "fallback"

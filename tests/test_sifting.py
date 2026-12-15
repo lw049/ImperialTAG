@@ -41,9 +41,9 @@ def pack_results(packs) -> dict:
 # ---------------------------------------------------------------------------
 # Six UK policy benchmark packs
 # ---------------------------------------------------------------------------
-def test_six_uk_policy_packs_present():
-    assert {p.stem for p in PACK_FILES} == EXPECTED_PACKS
-    assert len(PACK_FILES) == 6
+def test_uk_policy_packs_present():
+    assert EXPECTED_PACKS <= {p.stem for p in PACK_FILES}
+    assert len(PACK_FILES) >= 12
 
 
 def test_uk_packs_validate_and_declare_calibration(packs):
@@ -140,7 +140,7 @@ def test_east_sift_structure(packs):
     raw_packs = [json.loads(p.read_text(encoding="utf-8")) for p in PACK_FILES]
     sift = east_sift(raw_packs)
     assert sift["dimensions"] == list(EAST_DIMENSIONS)
-    assert len(sift["options"]) == 6
+    assert len(sift["options"]) == len(raw_packs)
     for option in sift["options"]:
         assert set(option["scores"]) == set(EAST_DIMENSIONS)
         for dim in EAST_DIMENSIONS:
@@ -150,7 +150,7 @@ def test_east_sift_structure(packs):
             assert len(score["rationale"]) > 20
         assert option["recommendation"]
     for dim in EAST_DIMENSIONS:
-        assert sum(sift["rag_counts"][dim].values()) == 6
+        assert sum(sift["rag_counts"][dim].values()) == len(raw_packs)
     assert set(sift["ranking"]) == {sc["slug"] for sc in packs.values()}
     assert "| Option |" in sift["markdown"]
 

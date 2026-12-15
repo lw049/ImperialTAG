@@ -1,0 +1,90 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Glasgow Subway modernisation - interchange improvements",
+  "slug": "glasgow-subway-upgrade",
+  "description": "Glasgow Subway modernisation: new rolling stock and signalling cut the circle headway from 6 to 3 minutes, while station and interchange upgrades at Partick, Buchanan Street and St Enoch improve connections with ScotRail, the low-level rail network and city buses. The scheme also upgrades feeder bus and rail services from Clydebank, Paisley and East Kilbride, and is appraised against the present subway and surface network.",
+  "pack": {
+    "region": "West of Scotland",
+    "country": "United Kingdom",
+    "policy_family": "Urban rail modernisation and interchange",
+    "benchmark": "Glasgow Subway 3-minute circle service with upgraded Partick/Central interchange",
+    "calibration": "2026 price base; Strathclyde mode targets (rail/bus strong, low city car ownership), SPT Subway fare, ScotRail fares and 6-minute base subway headway. Zones use Census 2021-scale population and employment with Scottish IMD deciles."
+  },
+  "study_area": {
+    "centre": [-4.2518, 55.8642],
+    "bbox": [-4.50, 55.72, -4.13, 55.93]
+  },
+  "zones": [
+    {"id": "glasgow-centre", "name": "Glasgow City Centre", "lon": -4.2518, "lat": 55.8642, "population": 45000, "employment": 175000, "car_ownership": 0.22, "imd_decile": 3, "borough": "Glasgow City"},
+    {"id": "hillhead", "name": "Hillhead and West End", "lon": -4.2920, "lat": 55.8750, "population": 50000, "employment": 32000, "car_ownership": 0.32, "imd_decile": 5, "borough": "Glasgow City"},
+    {"id": "partick", "name": "Partick", "lon": -4.2990, "lat": 55.8690, "population": 38000, "employment": 18000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Glasgow City"},
+    {"id": "govan", "name": "Govan", "lon": -4.3150, "lat": 55.8620, "population": 36000, "employment": 22000, "car_ownership": 0.26, "imd_decile": 2, "borough": "Glasgow City"},
+    {"id": "ibrox", "name": "Ibrox", "lon": -4.3050, "lat": 55.8530, "population": 30000, "employment": 12000, "car_ownership": 0.28, "imd_decile": 2, "borough": "Glasgow City"},
+    {"id": "southside", "name": "Govanhill and Pollokshields", "lon": -4.2700, "lat": 55.8470, "population": 55000, "employment": 20000, "car_ownership": 0.27, "imd_decile": 3, "borough": "Glasgow City"},
+    {"id": "dennistoun", "name": "Dennistoun", "lon": -4.2200, "lat": 55.8650, "population": 34000, "employment": 14000, "car_ownership": 0.28, "imd_decile": 3, "borough": "Glasgow City"},
+    {"id": "clydebank", "name": "Clydebank", "lon": -4.4020, "lat": 55.8990, "population": 46000, "employment": 26000, "car_ownership": 0.36, "imd_decile": 4, "borough": "West Dunbartonshire"},
+    {"id": "paisley", "name": "Paisley", "lon": -4.4320, "lat": 55.8450, "population": 72000, "employment": 42000, "car_ownership": 0.38, "imd_decile": 4, "borough": "Renfrewshire"},
+    {"id": "east-kilbride", "name": "East Kilbride", "lon": -4.1760, "lat": 55.7640, "population": 68000, "employment": 34000, "car_ownership": 0.44, "imd_decile": 5, "borough": "South Lanarkshire"}
+  ],
+  "stations": [
+    {"id": "st-buchanan", "name": "Buchanan Street Subway", "lon": -4.2510, "lat": 55.8625, "zone": "glasgow-centre"},
+    {"id": "st-st-enoch", "name": "St Enoch Subway", "lon": -4.2450, "lat": 55.8570, "zone": "glasgow-centre"},
+    {"id": "st-central", "name": "Glasgow Central", "lon": -4.2585, "lat": 55.8590, "zone": "glasgow-centre"},
+    {"id": "st-hillhead", "name": "Hillhead Subway", "lon": -4.2925, "lat": 55.8755, "zone": "hillhead"},
+    {"id": "st-partick", "name": "Partick Interchange", "lon": -4.2995, "lat": 55.8695, "zone": "partick"},
+    {"id": "st-govan", "name": "Govan Subway", "lon": -4.3080, "lat": 55.8645, "zone": "govan"},
+    {"id": "st-ibrox", "name": "Ibrox Subway", "lon": -4.3050, "lat": 55.8530, "zone": "ibrox"},
+    {"id": "st-bridge-street", "name": "Bridge Street Subway", "lon": -4.2595, "lat": 55.8525, "zone": "southside"},
+    {"id": "st-dennistoun", "name": "Duke Street Rail", "lon": -4.2190, "lat": 55.8635, "zone": "dennistoun"},
+    {"id": "st-clydebank", "name": "Clydebank Rail", "lon": -4.4010, "lat": 55.8995, "zone": "clydebank"},
+    {"id": "st-paisley", "name": "Paisley Gilmour Street", "lon": -4.4315, "lat": 55.8455, "zone": "paisley"},
+    {"id": "st-east-kilbride", "name": "East Kilbride Rail", "lon": -4.1755, "lat": 55.7645, "zone": "east-kilbride"}
+  ],
+  "services": [
+    {"id": "subway-base", "name": "Glasgow Subway circle (base 6-minute service)", "mode": "rail", "stops": ["st-hillhead", "st-partick", "st-govan", "st-ibrox", "st-bridge-street", "st-st-enoch", "st-buchanan"], "headway_min": 6, "speed_kmh": 30, "fare": 1.8, "capacity": 400, "in_base": true, "in_scheme": false},
+    {"id": "subway-scheme", "name": "Glasgow Subway circle (modernised 3-minute service)", "mode": "rail", "stops": ["st-hillhead", "st-partick", "st-govan", "st-ibrox", "st-bridge-street", "st-st-enoch", "st-buchanan"], "headway_min": 3, "speed_kmh": 34, "fare": 1.8, "capacity": 600, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 4},
+    {"id": "rail-paisley-base", "name": "ScotRail Paisley - Central (base)", "mode": "rail", "stops": ["st-paisley", "st-central"], "headway_min": 12, "speed_kmh": 50, "fare": 3.0, "capacity": 500, "in_base": true, "in_scheme": false},
+    {"id": "rail-paisley-scheme", "name": "ScotRail Paisley - Central with interchange upgrade", "mode": "rail", "stops": ["st-paisley", "st-central"], "headway_min": 10, "speed_kmh": 52, "fare": 3.0, "capacity": 500, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 4},
+    {"id": "rail-ek-base", "name": "ScotRail East Kilbride - Central (base)", "mode": "rail", "stops": ["st-east-kilbride", "st-central"], "headway_min": 20, "speed_kmh": 45, "fare": 3.4, "capacity": 400, "in_base": true, "in_scheme": false},
+    {"id": "rail-ek-scheme", "name": "ScotRail East Kilbride - Central with interchange upgrade", "mode": "rail", "stops": ["st-east-kilbride", "st-central"], "headway_min": 15, "speed_kmh": 46, "fare": 3.4, "capacity": 400, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 4},
+    {"id": "bus-clydebank-base", "name": "Clydebank - Partick - city - Dennistoun bus (base)", "mode": "bus", "stops": ["st-clydebank", "st-partick", "st-buchanan", "st-dennistoun"], "headway_min": 15, "speed_kmh": 18, "fare": 2.4, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-clydebank-scheme", "name": "Clydebank - Partick - city - Dennistoun bus (upgraded)", "mode": "bus", "stops": ["st-clydebank", "st-partick", "st-buchanan", "st-dennistoun"], "headway_min": 10, "speed_kmh": 18, "fare": 2.0, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 23.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.15, "bus": 0.38, "car": 0.47},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 420.0,
+      "construction_years": 5,
+      "opex_m_per_year": 18.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.0,
+      "land_use_growth": {"population_pct": 4.0, "employment_pct": 5.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

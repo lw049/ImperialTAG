@@ -1,0 +1,85 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Nottingham Workplace Parking Levy - tram and bus reinvestment",
+  "slug": "nottingham-workplace-parking-levy",
+  "description": "Nottingham Workplace Parking Levy (WPL): a charge on workplace parking at large employers, hypothecated to NET tram fleet and frequency improvements and upgraded cross-city bus corridors with a lower fare cap. The levy is modelled as a car cost surcharge in the central and hospital employment zones, and the scheme is appraised against the present tram and bus network.",
+  "pack": {
+    "region": "East Midlands",
+    "country": "United Kingdom",
+    "policy_family": "Workplace parking levy and public transport reinvestment",
+    "benchmark": "NET tram and cross-city bus upgrade funded by the Workplace Parking Levy",
+    "calibration": "2026 price base; East Midlands mode targets (bus-dominant), NET tram fares, Trentbarton and Nottingham City Transport fares, 8-minute tram headway against a 10-minute base service. WPL modelled as a £1.70 car surcharge in central and QMC zones. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.1505, 52.9548],
+    "bbox": [-1.28, 52.87, -1.03, 53.07]
+  },
+  "zones": [
+    {"id": "nottingham-centre", "name": "Nottingham City Centre", "lon": -1.1505, "lat": 52.9548, "population": 55000, "employment": 165000, "car_ownership": 0.28, "imd_decile": 3, "borough": "Nottingham", "car_surcharge_gbp": 1.7},
+    {"id": "lenton-qmc", "name": "Lenton and QMC", "lon": -1.1785, "lat": 52.9455, "population": 32000, "employment": 48000, "car_ownership": 0.30, "imd_decile": 3, "borough": "Nottingham", "car_surcharge_gbp": 1.7},
+    {"id": "beeston", "name": "Beeston", "lon": -1.2094, "lat": 52.9280, "population": 42000, "employment": 24000, "car_ownership": 0.44, "imd_decile": 5, "borough": "Broxtowe"},
+    {"id": "clifton", "name": "Clifton", "lon": -1.1860, "lat": 52.9020, "population": 38000, "employment": 12000, "car_ownership": 0.32, "imd_decile": 2, "borough": "Nottingham"},
+    {"id": "bulwell", "name": "Bulwell", "lon": -1.1960, "lat": 53.0010, "population": 40000, "employment": 14000, "car_ownership": 0.33, "imd_decile": 2, "borough": "Nottingham"},
+    {"id": "hucknall", "name": "Hucknall", "lon": -1.2040, "lat": 53.0340, "population": 36000, "employment": 12000, "car_ownership": 0.46, "imd_decile": 5, "borough": "Ashfield"},
+    {"id": "arnold", "name": "Arnold", "lon": -1.1270, "lat": 53.0060, "population": 45000, "employment": 18000, "car_ownership": 0.42, "imd_decile": 4, "borough": "Gedling"},
+    {"id": "gedling", "name": "Gedling", "lon": -1.0790, "lat": 52.9750, "population": 30000, "employment": 9000, "car_ownership": 0.45, "imd_decile": 6, "borough": "Gedling"},
+    {"id": "west-bridgford", "name": "West Bridgford", "lon": -1.1350, "lat": 52.9300, "population": 48000, "employment": 26000, "car_ownership": 0.48, "imd_decile": 7, "borough": "Rushcliffe"}
+  ],
+  "stations": [
+    {"id": "st-nottingham", "name": "Nottingham Station", "lon": -1.1460, "lat": 52.9470, "zone": "nottingham-centre"},
+    {"id": "st-market-square", "name": "Old Market Square", "lon": -1.1505, "lat": 52.9535, "zone": "nottingham-centre"},
+    {"id": "st-qmc", "name": "Queens Medical Centre", "lon": -1.1830, "lat": 52.9430, "zone": "lenton-qmc"},
+    {"id": "st-beeston", "name": "Beeston Interchange", "lon": -1.2095, "lat": 52.9265, "zone": "beeston"},
+    {"id": "st-clifton", "name": "Clifton South", "lon": -1.1855, "lat": 52.9025, "zone": "clifton"},
+    {"id": "st-bulwell", "name": "Bulwell Interchange", "lon": -1.1955, "lat": 53.0005, "zone": "bulwell"},
+    {"id": "st-hucknall", "name": "Hucknall Station", "lon": -1.2045, "lat": 53.0335, "zone": "hucknall"},
+    {"id": "st-arnold", "name": "Arnold Interchange", "lon": -1.1275, "lat": 53.0055, "zone": "arnold"},
+    {"id": "st-gedling", "name": "Gedling Woodborough Road", "lon": -1.0795, "lat": 52.9745, "zone": "gedling"},
+    {"id": "st-west-bridgford", "name": "West Bridgford Central", "lon": -1.1345, "lat": 52.9305, "zone": "west-bridgford"}
+  ],
+  "services": [
+    {"id": "tram-base", "name": "NET tram Hucknall - city - Clifton (base)", "mode": "rail", "stops": ["st-hucknall", "st-bulwell", "st-market-square", "st-nottingham", "st-clifton"], "headway_min": 10, "speed_kmh": 26, "fare": 2.6, "capacity": 200, "in_base": true, "in_scheme": false},
+    {"id": "tram-scheme", "name": "NET tram Hucknall - city - Clifton with WPL-funded frequency", "mode": "rail", "stops": ["st-hucknall", "st-bulwell", "st-market-square", "st-nottingham", "st-clifton"], "headway_min": 8, "speed_kmh": 28, "fare": 2.6, "capacity": 200, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-navy-base", "name": "Navy Line bus Arnold - city - West Bridgford (base)", "mode": "bus", "stops": ["st-arnold", "st-gedling", "st-market-square", "st-nottingham", "st-west-bridgford"], "headway_min": 12, "speed_kmh": 18, "fare": 2.3, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-navy-scheme", "name": "Navy Line bus with WPL-funded frequency and fare cap", "mode": "bus", "stops": ["st-arnold", "st-gedling", "st-market-square", "st-nottingham", "st-west-bridgford"], "headway_min": 7, "speed_kmh": 18, "fare": 2.2, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-qmc-base", "name": "Medilink bus Beeston - QMC - city (base)", "mode": "bus", "stops": ["st-beeston", "st-qmc", "st-market-square"], "headway_min": 15, "speed_kmh": 16, "fare": 2.3, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-qmc-scheme", "name": "Medilink bus with WPL-funded frequency and fare cap", "mode": "bus", "stops": ["st-beeston", "st-qmc", "st-market-square"], "headway_min": 8, "speed_kmh": 17, "fare": 2.2, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 6.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 22.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.12, "bus": 0.36, "car": 0.52},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 420.0,
+      "construction_years": 5,
+      "opex_m_per_year": 20.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.2,
+      "land_use_growth": {"population_pct": 5.0, "employment_pct": 7.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

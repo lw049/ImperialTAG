@@ -849,12 +849,17 @@ def fetch_lad_uk(ctx: dict) -> dict:
 
 
 def fetch_census_uk(ctx: dict) -> list[dict]:
-    """Census 2021 UK local-authority table from Nomis (TYPE480 = all UK LAs)."""
-    pop_table = _nomis_table("NM_2021_1", ["TYPE480"], timeout=45, retries=0)
-    cars_table = _nomis_table("NM_2063_1", ["TYPE480"], timeout=45, retries=0)
-    work_table = _nomis_table("NM_2083_1", ["TYPE480"], timeout=45, retries=0)
+    """Census 2021 local-authority table from Nomis.
+
+    TYPE154 is the local-authority district hierarchy (331 authorities in
+    England and Wales).  Scotland's census was in 2022 and is not in this
+    2021 table, so the result is not UK-wide.
+    """
+    pop_table = _nomis_table("NM_2021_1", ["TYPE154"], timeout=90, retries=1)
+    cars_table = _nomis_table("NM_2063_1", ["TYPE154"], timeout=90, retries=1)
+    work_table = _nomis_table("NM_2083_1", ["TYPE154"], timeout=90, retries=1)
     if not pop_table or not cars_table:
-        raise RuntimeError("Nomis Census 2021 returned no UK rows")
+        raise RuntimeError("Nomis Census 2021 returned no local-authority rows")
     pop: dict[str, int] = {}
     names: dict[str, str] = {}
     employed: dict[str, float] = {}
@@ -879,8 +884,8 @@ def fetch_census_uk(ctx: dict) -> list[dict]:
             "car_owning_households_pct": round(100 * car_owning.get(code, 0.0) / hh, 1) if hh else 0.0,
             "cars_per_household": round(cars_total.get(code, 0.0) / hh, 3) if hh else 0.0,
         })
-    if len(rows) < 100 or len({r["nation"] for r in rows}) < 4:
-        raise RuntimeError(f"Nomis UK census join produced {len(rows)} rows")
+    if len(rows) < 300 or len({r["nation"] for r in rows}) < 2:
+        raise RuntimeError(f"Nomis census join produced {len(rows)} rows")
     return rows
 
 
@@ -898,11 +903,20 @@ IMD_UK_SERVICES = (
 
 
 def fetch_imd_uk(ctx: dict) -> list[dict]:
-    """UK IMD deciles; only accepted when all four nations' lookups respond."""
+    """UK IMD deciles from the ONS ArcGIS lookups.
+
+    A nation whose service is unavailable is skipped rather than failing the
+    whole dataset; at least two nations and 1,000 rows are required.
+    """
     rows = []
+    unavailable = []
     for nation, service, fields, code_key, name_key, rank_key in IMD_UK_SERVICES:
-        gj = _arcgis_query_all(service, ctx.get("bbox", DEFAULT_BBOX),
-                               fields=fields, timeout=30, retries=0)
+        try:
+            gj = _arcgis_query_all(service, ctx.get("bbox", DEFAULT_BBOX),
+                                   fields=fields, timeout=30, retries=0)
+        except Exception as exc:  # noqa: BLE001 - one nation must not sink the rest
+            unavailable.append(f"{nation}: {type(exc).__name__}")
+            continue
         for feat in gj.get("features", []):
             props = feat.get("properties") or {}
             try:
@@ -912,8 +926,9 @@ def fetch_imd_uk(ctx: dict) -> list[dict]:
             rows.append({"area_code": str(props.get(code_key, "")),
                          "area": str(props.get(name_key, "")), "nation": nation,
                          "imd_rank": rank, "decile": min(10, 1 + rank * 10 // 33000)})
-    if len({r["nation"] for r in rows}) < len(IMD_UK_SERVICES):
-        raise RuntimeError("UK-wide IMD lookup incomplete; using the deterministic fallback")
+    if len(rows) < 1000 or len({r["nation"] for r in rows}) < 2:
+        detail = f" ({'; '.join(unavailable)})" if unavailable else ""
+        raise RuntimeError(f"UK IMD lookup incomplete: {len(rows)} rows{detail}")
     return rows
 
 
@@ -948,7 +963,8 @@ def fetch_osm_graph(kind: str, ctx: dict):
         except Exception:
             payload = None
     if payload is None:
-        raise RuntimeError("Overpass unavailable for all mirrors")
+        raise RuntimeError("Overpass unavailable for all mirrors "
+                           "(all three returned an error; retry later)")
     data = json.loads(payload)
     g = nx.MultiDiGraph(crs="EPSG:4326", mode=kind)
     for el in data.get("elements", []):
@@ -1467,7 +1483,7 @@ DATASETS: dict[str, dict[str, Any]] = {
                "source": "ONS Local Authority Districts (UK) via ArcGIS"},
     "census_uk": {"filename": "census_uk.csv", "format": "csv",
                   "kind": "attributes", "fetch": fetch_census_uk, "fallback": fallback_census_uk,
-                  "source": "Census 2021 UK-wide via Nomis"},
+                  "source": "Census 2021 England & Wales via Nomis (Scotland 2022 not included)"},
     "imd_uk": {"filename": "imd_uk.csv", "format": "csv",
                "kind": "attributes", "fetch": fetch_imd_uk, "fallback": fallback_imd_uk,
                "source": "UK Indices of Multiple Deprivation (ONS ArcGIS)"},
@@ -1608,11 +1624,19 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
 def ensure_all(online: bool = False, force: bool = False,
                bbox: tuple[float, float, float, float] | None = None,
                root: Path | None = None, names: list[str] | None = None) -> dict:
+    """Ensure every requested dataset; one failure does not stop the rest."""
     ctx = {"bbox": bbox} if bbox is not None else {}
     manifest = {"datasets": {}}
     for name in names or DATASETS:
-        manifest["datasets"][name] = ensure_dataset(name, online=online, force=force,
-                                                   ctx=ctx, root=root)
+        try:
+            manifest["datasets"][name] = ensure_dataset(name, online=online, force=force,
+                                                       ctx=ctx, root=root)
+        except Exception as exc:  # noqa: BLE001 - partial refresh is the contract
+            manifest["datasets"][name] = {
+                "name": name, "status": "error", "records": 0,
+                "source": DATASETS[name]["source"],
+                "error": f"{type(exc).__name__}: {exc}",
+            }
     return manifest
 
 

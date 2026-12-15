@@ -1,0 +1,88 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Cambridge Congestion Charge - bus investment package",
+  "slug": "cambridge-congestion-charge",
+  "description": "A Cambridge road-user charge (the Sustainable Travel Zone proposal: a weekday charge on cars entering the city) with the net revenue hypothecated to bus priority, new busway links and frequency uplifts across the north, east and west corridors. The benchmark tests whether the recycled charge converts a car-restraint shock into a net accessibility gain, appraised against the existing Stagecoach and Whippet network and the Cambridge - Cambridge North - Waterbeach rail line, with a 35% optimism bias on the bus capital programme.",
+  "pack": {
+    "region": "Cambridgeshire",
+    "country": "United Kingdom",
+    "policy_family": "Road-user charging and bus investment",
+    "benchmark": "Cambridge Sustainable Travel Zone congestion charge with hypothecated bus priority",
+    "calibration": "2026 price base; Cambridge mode targets (walk/cycle/ bus strong, car minority), Cambridgeshire bus fares, 20-minute Cambridge rail headway and the proposed £5 car charge. Values of time follow the DfT business/commute split. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [0.1218, 52.2053],
+    "bbox": [0.02, 52.14, 0.26, 52.30]
+  },
+  "zones": [
+    {"id": "cambridge-centre", "name": "Cambridge City Centre", "lon": 0.1218, "lat": 52.2053, "population": 25000, "employment": 80000, "car_ownership": 0.26, "imd_decile": 5, "borough": "Cambridge", "car_surcharge_gbp": 5.0},
+    {"id": "chesterton", "name": "Chesterton and Cambridge North", "lon": 0.1450, "lat": 52.2220, "population": 22000, "employment": 22000, "car_ownership": 0.34, "imd_decile": 4, "borough": "Cambridge", "car_surcharge_gbp": 5.0},
+    {"id": "arbury", "name": "Arbury and King's Hedges", "lon": 0.1210, "lat": 52.2280, "population": 28000, "employment": 9000, "car_ownership": 0.30, "imd_decile": 3, "borough": "Cambridge", "car_surcharge_gbp": 5.0},
+    {"id": "mill-road", "name": "Mill Road and Petersfield", "lon": 0.1450, "lat": 52.1980, "population": 20000, "employment": 14000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Cambridge", "car_surcharge_gbp": 5.0},
+    {"id": "cherry-hinton", "name": "Cherry Hinton", "lon": 0.1750, "lat": 52.1900, "population": 24000, "employment": 8000, "car_ownership": 0.38, "imd_decile": 4, "borough": "Cambridge", "car_surcharge_gbp": 3.0},
+    {"id": "trumpington", "name": "Trumpington and Addenbrooke's", "lon": 0.1080, "lat": 52.1750, "population": 22000, "employment": 30000, "car_ownership": 0.40, "imd_decile": 7, "borough": "Cambridge", "car_surcharge_gbp": 3.0},
+    {"id": "histon", "name": "Histon and Impington", "lon": 0.1050, "lat": 52.2500, "population": 15000, "employment": 6000, "car_ownership": 0.48, "imd_decile": 8, "borough": "South Cambridgeshire"},
+    {"id": "fulbourn", "name": "Fulbourn", "lon": 0.2250, "lat": 52.1850, "population": 12000, "employment": 5000, "car_ownership": 0.46, "imd_decile": 7, "borough": "South Cambridgeshire"},
+    {"id": "waterbeach", "name": "Waterbeach", "lon": 0.1900, "lat": 52.2650, "population": 12000, "employment": 4000, "car_ownership": 0.50, "imd_decile": 7, "borough": "South Cambridgeshire"},
+    {"id": "cambourne", "name": "Cambourne", "lon": 0.0700, "lat": 52.2200, "population": 16000, "employment": 5000, "car_ownership": 0.52, "imd_decile": 8, "borough": "South Cambridgeshire"}
+  ],
+  "stations": [
+    {"id": "st-cambridge", "name": "Cambridge Station", "lon": 0.1370, "lat": 52.1944, "zone": "mill-road"},
+    {"id": "st-cambridge-north", "name": "Cambridge North", "lon": 0.1610, "lat": 52.2270, "zone": "chesterton"},
+    {"id": "st-waterbeach", "name": "Waterbeach Station", "lon": 0.1910, "lat": 52.2640, "zone": "waterbeach"},
+    {"id": "st-centre", "name": "Drummer Street Bus Station", "lon": 0.1220, "lat": 52.2050, "zone": "cambridge-centre"},
+    {"id": "st-arbury", "name": "Arbury Road", "lon": 0.1220, "lat": 52.2270, "zone": "arbury"},
+    {"id": "st-histon", "name": "Histon Bridge", "lon": 0.1060, "lat": 52.2490, "zone": "histon"},
+    {"id": "st-cherry-hinton", "name": "Cherry Hinton High Street", "lon": 0.1740, "lat": 52.1910, "zone": "cherry-hinton"},
+    {"id": "st-fulbourn", "name": "Fulbourn Village", "lon": 0.2240, "lat": 52.1860, "zone": "fulbourn"},
+    {"id": "st-trumpington", "name": "Trumpington Park and Ride", "lon": 0.1090, "lat": 52.1740, "zone": "trumpington"},
+    {"id": "st-cambourne", "name": "Cambourne Interchange", "lon": 0.0710, "lat": 52.2210, "zone": "cambourne"}
+  ],
+  "services": [
+    {"id": "rail-cambridge", "name": "Rail Waterbeach - Cambridge North - Cambridge", "mode": "rail", "stops": ["st-waterbeach", "st-cambridge-north", "st-cambridge"], "headway_min": 20, "speed_kmh": 45, "fare": 3.0, "in_base": true, "in_scheme": true},
+    {"id": "bus-north-base", "name": "Citi bus Centre - Chesterton - Arbury - Histon", "mode": "bus", "stops": ["st-centre", "st-cambridge-north", "st-arbury", "st-histon"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": true, "in_scheme": false},
+    {"id": "bus-north-scheme", "name": "Citi bus with charge-funded priority and 6-minute headway", "mode": "bus", "stops": ["st-centre", "st-cambridge-north", "st-arbury", "st-histon"], "headway_min": 6, "speed_kmh": 19, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-east-base", "name": "Bus Centre - Cherry Hinton - Fulbourn", "mode": "bus", "stops": ["st-centre", "st-cherry-hinton", "st-fulbourn"], "headway_min": 15, "speed_kmh": 15, "fare": 2.2, "in_base": true, "in_scheme": false},
+    {"id": "bus-east-scheme", "name": "Eastern corridor with charge-funded priority", "mode": "bus", "stops": ["st-centre", "st-cherry-hinton", "st-fulbourn"], "headway_min": 7, "speed_kmh": 19, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-west-base", "name": "Bus Centre - Trumpington - Cambourne", "mode": "bus", "stops": ["st-centre", "st-trumpington", "st-cambourne"], "headway_min": 15, "speed_kmh": 18, "fare": 2.2, "in_base": true, "in_scheme": false},
+    {"id": "bus-west-scheme", "name": "Western corridor with charge-funded priority", "mode": "bus", "stops": ["st-centre", "st-trumpington", "st-cambourne"], "headway_min": 8, "speed_kmh": 22, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "busway-scheme", "name": "New Cambridge busway Centre - North - Trumpington", "mode": "bus", "stops": ["st-cambridge-north", "st-centre", "st-trumpington"], "headway_min": 10, "speed_kmh": 25, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 8.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 6.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 19.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.52, "business": 0.14, "leisure": 0.34},
+      "mode_targets": {"rail": 0.06, "bus": 0.30, "car": 0.64},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 850.0,
+      "construction_years": 4,
+      "opex_m_per_year": 45.0,
+      "optimism_bias_pct": 35.0,
+      "demand_growth_pct_per_year": 1.4,
+      "land_use_growth": {"population_pct": 8.0, "employment_pct": 10.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

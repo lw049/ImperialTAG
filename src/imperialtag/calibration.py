@@ -24,7 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .assignment import build_od_network, frank_wolfe
+from .assignment import build_od_network, frank_wolfe, path_link_incidence
+from .distribution import estimate_od_matrix, furness
 from .observations import normalise_observations
 from .validation import calibrate_scale_factor, validate_counts
 
@@ -119,3 +120,93 @@ def calibrate_counts(scenario: dict, counts: list[dict], *, use_osm: bool = Fals
                                           observed, labels, geh_pass=geh_pass),
         }
     return out
+
+
+def pivot_matrix(model_matrix, target_matrix, max_iter: int = 100,
+                 tol: float = 1e-8) -> dict:
+    """Furness-pivot a model OD matrix onto a target matrix's row and column totals."""
+    model = np.asarray(model_matrix, dtype=float)
+    target = np.asarray(target_matrix, dtype=float)
+    if model.ndim != 2 or model.shape != target.shape:
+        raise ValueError("model_matrix and target_matrix must be 2D with the same shape")
+    if np.any(model < 0) or np.any(target < 0):
+        raise ValueError("matrices must be non-negative")
+    rows = target.sum(axis=1)
+    cols = target.sum(axis=0)
+    if rows.sum() <= 0:
+        raise ValueError("target_matrix must have a positive total")
+    balance = furness(model, rows, cols, tol=tol, max_iter=max_iter)
+    matrix = balance.matrix
+    row_error = float(np.abs(matrix.sum(axis=1) - rows).max())
+    col_error = float(np.abs(matrix.sum(axis=0) - cols).max())
+    return {"matrix": matrix, "row_error": row_error, "col_error": col_error,
+            "iterations": balance.iterations,
+            "converged": bool(max(row_error, col_error) < tol)}
+
+
+def estimate_od_from_counts(run: dict, counts: list[dict], max_iter: int = 100,
+                            tol: float = 1e-6) -> dict:
+    """Estimate an OD matrix from link counts, seeded with the modelled OD."""
+    zones = run["base_model"].zones
+    ids = [zone["id"] for zone in zones]
+    values = run["scenario"]["assumptions"]["values"]
+    arrays = run["demand"].purposes["commute"]["arrays"]
+    network = build_od_network(zones, arrays["C1"], k=2,
+                               speed_kmh=float(values.get("car_speed_kmh", 30.0)))
+    link_ids = [link.id for link in network["links"]]
+    od_pairs = network["od_pairs"]
+    if not od_pairs:
+        raise ValueError("the assignment network has no OD paths")
+    # Each OD owns k grouped paths; split its demand equally across them.
+    incidence = path_link_incidence(network["paths"], link_ids)
+    group = incidence.shape[1] // len(od_pairs)
+    path_incidence = incidence.reshape(incidence.shape[0], len(od_pairs), group).mean(axis=2)
+
+    index = {zone_id: i for i, zone_id in enumerate(ids)}
+    prior = np.array([arrays["T1"][index[o], index[d]] for o, d in od_pairs], dtype=float)
+
+    normalised = normalise_observations("link_counts", counts)
+    if normalised["errors"]:
+        raise ValueError(f"invalid count records: {normalised['errors'][:3]}")
+    link_index = {link_id: a for a, link_id in enumerate(link_ids)}
+    observed = np.zeros(len(link_ids))
+    matched: list[int] = []
+    for record in normalised["records"]:
+        a = link_index.get(record["link_id"])
+        if a is None or a in matched:
+            continue
+        observed[a] = float(record["count"])
+        matched.append(a)
+    if not matched:
+        raise ValueError("none of the observed links exist in the assignment network")
+
+    estimate = estimate_od_matrix(observed[matched], path_incidence[matched], prior,
+                                  max_iter=max_iter, tol=tol)
+    matrix = np.zeros((len(ids), len(ids)))
+    for column, (origin, destination) in enumerate(od_pairs):
+        matrix[index[origin], index[destination]] = estimate["matrix"][column]
+    return {"matrix": matrix, "link_ids": [link_ids[a] for a in matched],
+            "estimate": estimate,
+            "validation": validate_counts(estimate["link_counts"], observed[matched],
+                                          labels=[link_ids[a] for a in matched])}
+
+
+def validation_markdown(report: dict) -> str:
+    """Render a calibrate_counts report as a capped Markdown table plus a summary."""
+    validation = report.get("validation", report)
+    rows = validation["rows"]
+    lines = ["| Link | Modelled | Observed | GEH | Pass |",
+             "| --- | ---: | ---: | ---: | :---: |"]
+    for row in rows[:20]:
+        mark = "yes" if row["passed"] else "no"
+        lines.append(f"| {row['label']} | {row['modelled']:.1f} | {row['observed']:.1f} "
+                     f"| {row['geh']:.2f} | {mark} |")
+    if len(rows) > 20:
+        lines.append(f"\n... {len(rows) - 20} more")
+    pct_rmse = "n/a" if not np.isfinite(validation["pct_rmse"]) \
+        else f"{validation['pct_rmse']:.1f}%"
+    lines.append(f"\n**Summary:** {validation['count_passing']}/{validation['count']} links "
+                 f"passing GEH < {validation['geh_pass_threshold']:g} · "
+                 f"RMSE {validation['rmse']:.2f} · %RMSE {pct_rmse} · "
+                 f"R² {validation['r2']:.3f}")
+    return "\n".join(lines)

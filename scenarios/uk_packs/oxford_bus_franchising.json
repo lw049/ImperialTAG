@@ -1,0 +1,89 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Oxford bus franchising - zero-emission network",
+  "slug": "oxford-bus-franchising",
+  "description": "Oxford bus franchising under the Bus Services Act: Oxfordshire County Council contracts the city network, sets lower fares and higher frequencies, and switches the fleet to zero-emission buses with depot charging. The scheme is appraised against the present deregulated operator network, with rail feeders from Didcot and Oxford Parkway-style services included in the choice set.",
+  "pack": {
+    "region": "South East England",
+    "country": "United Kingdom",
+    "policy_family": "Bus franchising and zero-emission fleet",
+    "benchmark": "Franchised Oxford city bus network with £2 fares and 7-8 minute frequencies",
+    "calibration": "2026 price base; Oxfordshire mode targets (bus-strong, low car ownership in the city), Oxford Bus Company and Stagecoach fares, GWR Didcot-Oxford rail fare, 7-12 minute franchised headways against 12-20 minute base services. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.2577, 51.7520],
+    "bbox": [-1.36, 51.58, -1.10, 51.85]
+  },
+  "zones": [
+    {"id": "oxford-centre", "name": "Oxford City Centre", "lon": -1.2577, "lat": 51.7520, "population": 38000, "employment": 95000, "car_ownership": 0.24, "imd_decile": 4, "borough": "Oxford"},
+    {"id": "summertown", "name": "Summertown", "lon": -1.2650, "lat": 51.7710, "population": 26000, "employment": 12000, "car_ownership": 0.36, "imd_decile": 7, "borough": "Oxford"},
+    {"id": "headington", "name": "Headington", "lon": -1.2110, "lat": 51.7600, "population": 40000, "employment": 32000, "car_ownership": 0.32, "imd_decile": 5, "borough": "Oxford"},
+    {"id": "cowley", "name": "Cowley", "lon": -1.2150, "lat": 51.7350, "population": 38000, "employment": 22000, "car_ownership": 0.30, "imd_decile": 3, "borough": "Oxford"},
+    {"id": "blackbird-leys", "name": "Blackbird Leys", "lon": -1.2010, "lat": 51.7200, "population": 36000, "employment": 11000, "car_ownership": 0.28, "imd_decile": 2, "borough": "Oxford"},
+    {"id": "botley", "name": "Botley", "lon": -1.2990, "lat": 51.7520, "population": 30000, "employment": 16000, "car_ownership": 0.38, "imd_decile": 6, "borough": "Vale of White Horse"},
+    {"id": "kidlington", "name": "Kidlington", "lon": -1.2870, "lat": 51.8210, "population": 34000, "employment": 13000, "car_ownership": 0.42, "imd_decile": 5, "borough": "Cherwell"},
+    {"id": "abingdon", "name": "Abingdon", "lon": -1.2850, "lat": 51.6710, "population": 44000, "employment": 26000, "car_ownership": 0.40, "imd_decile": 5, "borough": "Vale of White Horse"},
+    {"id": "didcot", "name": "Didcot", "lon": -1.2420, "lat": 51.6080, "population": 34000, "employment": 24000, "car_ownership": 0.42, "imd_decile": 5, "borough": "South Oxfordshire"},
+    {"id": "wheatley", "name": "Wheatley", "lon": -1.1430, "lat": 51.7480, "population": 22000, "employment": 9000, "car_ownership": 0.45, "imd_decile": 6, "borough": "South Oxfordshire"}
+  ],
+  "stations": [
+    {"id": "st-oxford-rail", "name": "Oxford Railway Station", "lon": -1.2615, "lat": 51.7535, "zone": "oxford-centre"},
+    {"id": "st-oxford-city", "name": "Oxford Bus Station (Gloucester Green)", "lon": -1.2585, "lat": 51.7490, "zone": "oxford-centre"},
+    {"id": "st-summertown", "name": "Summertown", "lon": -1.2645, "lat": 51.7705, "zone": "summertown"},
+    {"id": "st-headington", "name": "Headington Shops", "lon": -1.2115, "lat": 51.7595, "zone": "headington"},
+    {"id": "st-cowley", "name": "Cowley Road", "lon": -1.2150, "lat": 51.7345, "zone": "cowley"},
+    {"id": "st-blackbird-leys", "name": "Blackbird Leys", "lon": -1.2005, "lat": 51.7205, "zone": "blackbird-leys"},
+    {"id": "st-botley", "name": "Botley Interchange", "lon": -1.2985, "lat": 51.7525, "zone": "botley"},
+    {"id": "st-kidlington", "name": "Kidlington", "lon": -1.2875, "lat": 51.8205, "zone": "kidlington"},
+    {"id": "st-abingdon", "name": "Abingdon", "lon": -1.2845, "lat": 51.6715, "zone": "abingdon"},
+    {"id": "st-didcot", "name": "Didcot Parkway", "lon": -1.2425, "lat": 51.6085, "zone": "didcot"},
+    {"id": "st-wheatley", "name": "Wheatley", "lon": -1.1435, "lat": 51.7485, "zone": "wheatley"}
+  ],
+  "services": [
+    {"id": "bus-brookes-base", "name": "Brookes bus Kidlington - Summertown - centre - Headington (base)", "mode": "bus", "stops": ["st-kidlington", "st-summertown", "st-oxford-rail", "st-headington"], "headway_min": 12, "speed_kmh": 18, "fare": 2.5, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-brookes-scheme", "name": "Franchised Brookes bus with £2 fare and zero-emission fleet", "mode": "bus", "stops": ["st-kidlington", "st-summertown", "st-oxford-rail", "st-headington"], "headway_min": 9, "speed_kmh": 18, "fare": 2.2, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-city-base", "name": "City cross-town bus Blackbird Leys - Cowley - centre - Botley (base)", "mode": "bus", "stops": ["st-blackbird-leys", "st-cowley", "st-oxford-city", "st-botley"], "headway_min": 15, "speed_kmh": 17, "fare": 2.5, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-city-scheme", "name": "Franchised cross-town bus with £2 fare and zero-emission fleet", "mode": "bus", "stops": ["st-blackbird-leys", "st-cowley", "st-oxford-city", "st-botley"], "headway_min": 10, "speed_kmh": 18, "fare": 2.2, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-science-base", "name": "Science park bus Abingdon - Didcot - Botley - centre (base)", "mode": "bus", "stops": ["st-abingdon", "st-didcot", "st-botley", "st-oxford-city"], "headway_min": 20, "speed_kmh": 24, "fare": 3.0, "capacity": 90, "in_base": true, "in_scheme": false},
+    {"id": "bus-science-scheme", "name": "Franchised science park bus with £2.50 fare and zero-emission fleet", "mode": "bus", "stops": ["st-abingdon", "st-didcot", "st-botley", "st-oxford-city"], "headway_min": 15, "speed_kmh": 25, "fare": 2.5, "capacity": 90, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "rail-gwr", "name": "GWR Didcot - Oxford", "mode": "rail", "stops": ["st-didcot", "st-oxford-rail"], "headway_min": 10, "speed_kmh": 70, "fare": 4.5, "capacity": 500, "in_base": true, "in_scheme": true},
+    {"id": "bus-wheatley", "name": "Wheatley - Headington - centre bus", "mode": "bus", "stops": ["st-wheatley", "st-headington", "st-oxford-city"], "headway_min": 20, "speed_kmh": 20, "fare": 2.5, "capacity": 90, "in_base": true, "in_scheme": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 34.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 6.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 20.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
+      "mode_targets": {"rail": 0.06, "bus": 0.42, "car": 0.52},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 430.0,
+      "construction_years": 4,
+      "opex_m_per_year": 26.0,
+      "optimism_bias_pct": 25.0,
+      "demand_growth_pct_per_year": 1.5,
+      "land_use_growth": {"population_pct": 8.0, "employment_pct": 10.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

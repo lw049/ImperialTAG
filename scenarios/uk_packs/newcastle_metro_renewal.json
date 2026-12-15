@@ -1,0 +1,88 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Tyne and Wear Metro - fleet renewal and frequency uplift",
+  "slug": "newcastle-metro-renewal",
+  "description": "Replacement of the Tyne and Wear Metro rolling stock with a frequency uplift from a 12-minute to a 6-minute core headway, supported by bus feeder improvements at Gateshead, Hebburn and Gosforth. The scheme is appraised against the present Metro timetable and the Shields Ferry / South Tyneside bus network, with a 25% optimism bias on the fleet, depot and signalling capital cost.",
+  "pack": {
+    "region": "North East England",
+    "country": "United Kingdom",
+    "policy_family": "Rail fleet renewal and frequency uplift",
+    "benchmark": "Tyne and Wear Metro fleet renewal with 6-minute core headway",
+    "calibration": "2026 price base; North East mode targets (bus/car dominant), Metro fares and 12-minute base headway, 6-minute scheme headway and the DfT 25% optimism bias for rolling-stock renewal. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.6178, 54.9783],
+    "bbox": [-1.68, 54.86, -1.33, 55.06]
+  },
+  "zones": [
+    {"id": "newcastle-centre", "name": "Newcastle City Centre", "lon": -1.6178, "lat": 54.9783, "population": 40000, "employment": 120000, "car_ownership": 0.30, "imd_decile": 4, "borough": "Newcastle upon Tyne"},
+    {"id": "gateshead", "name": "Gateshead", "lon": -1.6033, "lat": 54.9526, "population": 45000, "employment": 30000, "car_ownership": 0.35, "imd_decile": 2, "borough": "Gateshead"},
+    {"id": "jesmond", "name": "Jesmond", "lon": -1.6090, "lat": 54.9920, "population": 30000, "employment": 15000, "car_ownership": 0.40, "imd_decile": 7, "borough": "Newcastle upon Tyne"},
+    {"id": "gosforth", "name": "Gosforth", "lon": -1.6200, "lat": 55.0000, "population": 35000, "employment": 18000, "car_ownership": 0.48, "imd_decile": 8, "borough": "Newcastle upon Tyne"},
+    {"id": "tynemouth", "name": "Tynemouth", "lon": -1.4250, "lat": 55.0180, "population": 20000, "employment": 8000, "car_ownership": 0.52, "imd_decile": 8, "borough": "North Tyneside"},
+    {"id": "whitley-bay", "name": "Whitley Bay", "lon": -1.4440, "lat": 55.0400, "population": 35000, "employment": 12000, "car_ownership": 0.42, "imd_decile": 5, "borough": "North Tyneside"},
+    {"id": "wallsend", "name": "Wallsend", "lon": -1.5340, "lat": 54.9920, "population": 40000, "employment": 15000, "car_ownership": 0.32, "imd_decile": 2, "borough": "North Tyneside"},
+    {"id": "hebburn", "name": "Hebburn", "lon": -1.5200, "lat": 54.9720, "population": 30000, "employment": 10000, "car_ownership": 0.33, "imd_decile": 3, "borough": "South Tyneside"},
+    {"id": "south-shields", "name": "South Shields", "lon": -1.4320, "lat": 54.9980, "population": 45000, "employment": 20000, "car_ownership": 0.30, "imd_decile": 1, "borough": "South Tyneside"},
+    {"id": "sunderland", "name": "Sunderland", "lon": -1.3838, "lat": 54.9060, "population": 60000, "employment": 45000, "car_ownership": 0.34, "imd_decile": 2, "borough": "Sunderland"}
+  ],
+  "stations": [
+    {"id": "st-newcastle-central", "name": "Newcastle Central Station", "lon": -1.6170, "lat": 54.9680, "zone": "newcastle-centre"},
+    {"id": "st-gateshead", "name": "Gateshead Interchange", "lon": -1.6036, "lat": 54.9525, "zone": "gateshead"},
+    {"id": "st-jesmond", "name": "Jesmond Metro", "lon": -1.6080, "lat": 54.9920, "zone": "jesmond"},
+    {"id": "st-gosforth", "name": "Gosforth Metro", "lon": -1.6200, "lat": 55.0000, "zone": "gosforth"},
+    {"id": "st-tynemouth", "name": "Tynemouth Metro", "lon": -1.4260, "lat": 55.0170, "zone": "tynemouth"},
+    {"id": "st-whitley-bay", "name": "Whitley Bay Metro", "lon": -1.4450, "lat": 55.0390, "zone": "whitley-bay"},
+    {"id": "st-wallsend", "name": "Wallsend Metro", "lon": -1.5340, "lat": 54.9910, "zone": "wallsend"},
+    {"id": "st-hebburn", "name": "Hebburn Metro", "lon": -1.5210, "lat": 54.9710, "zone": "hebburn"},
+    {"id": "st-south-shields", "name": "South Shields Interchange", "lon": -1.4300, "lat": 54.9970, "zone": "south-shields"},
+    {"id": "st-sunderland", "name": "Sunderland Station", "lon": -1.3820, "lat": 54.9050, "zone": "sunderland"}
+  ],
+  "services": [
+    {"id": "metro-south-base", "name": "Metro Sunderland - Hebburn - Gateshead - Newcastle - Gosforth", "mode": "rail", "stops": ["st-sunderland", "st-hebburn", "st-gateshead", "st-newcastle-central", "st-jesmond", "st-gosforth"], "headway_min": 12, "speed_kmh": 30, "fare": 2.4, "in_base": true, "in_scheme": false},
+    {"id": "metro-south-scheme", "name": "Metro South line with new fleet and 6-minute headway", "mode": "rail", "stops": ["st-sunderland", "st-hebburn", "st-gateshead", "st-newcastle-central", "st-jesmond", "st-gosforth"], "headway_min": 6, "speed_kmh": 33, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "metro-coast-base", "name": "Metro Newcastle - Wallsend - Tynemouth - Whitley Bay", "mode": "rail", "stops": ["st-newcastle-central", "st-wallsend", "st-tynemouth", "st-whitley-bay"], "headway_min": 12, "speed_kmh": 30, "fare": 2.4, "in_base": true, "in_scheme": false},
+    {"id": "metro-coast-scheme", "name": "Metro Coast line with new fleet and 6-minute headway", "mode": "rail", "stops": ["st-newcastle-central", "st-wallsend", "st-tynemouth", "st-whitley-bay"], "headway_min": 6, "speed_kmh": 33, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-south-base", "name": "South Tyneside bus South Shields - Hebburn", "mode": "bus", "stops": ["st-south-shields", "st-hebburn"], "headway_min": 15, "speed_kmh": 18, "fare": 2.0, "in_base": true, "in_scheme": false},
+    {"id": "bus-south-scheme", "name": "South Tyneside bus with Metro feeder priority", "mode": "bus", "stops": ["st-south-shields", "st-hebburn"], "headway_min": 8, "speed_kmh": 22, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-west-base", "name": "Gateshead - Newcastle cross-Tyne bus", "mode": "bus", "stops": ["st-gateshead", "st-newcastle-central", "st-jesmond"], "headway_min": 10, "speed_kmh": 16, "fare": 2.0, "in_base": true, "in_scheme": true},
+    {"id": "rail-northern", "name": "Northern rail Sunderland - Newcastle", "mode": "rail", "stops": ["st-sunderland", "st-newcastle-central"], "headway_min": 15, "speed_kmh": 55, "fare": 3.2, "in_base": true, "in_scheme": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 32.0,
+      "vot_commute_hr": 6.5,
+      "vot_leisure_hr": 6.0,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 7.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.33,
+      "car_fixed_cost": 3.8,
+      "car_speed_kmh": 22.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.52, "business": 0.12, "leisure": 0.36},
+      "mode_targets": {"rail": 0.12, "bus": 0.25, "car": 0.63},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 750.0,
+      "construction_years": 4,
+      "opex_m_per_year": 48.0,
+      "optimism_bias_pct": 25.0,
+      "demand_growth_pct_per_year": 1.2,
+      "land_use_growth": {"population_pct": 4.0, "employment_pct": 5.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

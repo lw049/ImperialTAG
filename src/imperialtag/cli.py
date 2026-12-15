@@ -19,7 +19,7 @@ from .config import (PROJECT_ROOT, ScenarioError, load_scenario, save_scenario,
                      scenarios_dir, template_scenario)
 from .data_pipeline import DATASETS, ensure_all, load_manifest, verify_cache
 from .model import run_model
-from .reporting import assemble_result, write_outputs
+from .reporting import assemble_result, jsonable, write_outputs
 
 
 def _fmt(value, spec: str = ",.1f") -> str:
@@ -95,7 +95,7 @@ def cmd_data(args: argparse.Namespace) -> int:
         print(f"{name:<22}{entry['status']:<10}{entry['records']:>10}  {entry['source']}")
         if entry.get("error"):
             print(f"{'':<22}{'':<10}{'':>10}  -> {entry['error']}")
-    return 0
+    return 1 if any(e.get("status") == "error" for e in manifest["datasets"].values()) else 0
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -115,18 +115,37 @@ def cmd_research(args: argparse.Namespace) -> int:
 
 
 def cmd_calibrate(args: argparse.Namespace) -> int:
-    from .calibration import calibrate_counts, load_count_file
+    from .calibration import (calibrate_counts, estimate_od_from_counts, load_count_file,
+                              pivot_matrix, validation_markdown)
 
     try:
         scenario = load_scenario(args.scenario)
         counts = load_count_file(args.counts)
         report = calibrate_counts(scenario, counts, use_osm=not args.no_osm,
                                   scale=args.scale, geh_pass=args.geh_pass)
+        if args.matrix or args.estimate:
+            import numpy as np
+
+            from .model import run_model
+
+            run = run_model(scenario, use_osm=not args.no_osm)
+            prior = run["demand"].purposes["commute"]["arrays"]["T1"]
+            if args.matrix:
+                raw = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
+                target = np.asarray(raw["matrix"] if isinstance(raw, dict) else raw,
+                                    dtype=float)
+                report["pivot"] = pivot_matrix(prior, target)
+            if args.estimate:
+                report["estimate"] = estimate_od_from_counts(run, counts)
+        if args.report:
+            Path(args.report).write_text(validation_markdown(report), encoding="utf-8")
+            if not args.json:  # keep stdout parseable when JSON is requested
+                print(f"wrote {args.report}")
     except (ScenarioError, ValueError, OSError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps(jsonable(report), indent=2))
     else:
         v = report["validation"]
         print(f"\nCalibration: {report['scenario']}  "
@@ -146,6 +165,14 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
             print(f"  scale factor {s['factor']:.4f} -> "
                   f"{s['validation']['count_passing']}/{s['validation']['count']} pass · "
                   f"RMSE {s['validation']['rmse']:.1f}")
+        if "pivot" in report:
+            p = report["pivot"]
+            print(f"  pivot: row error {p['row_error']:.2e}, col error "
+                  f"{p['col_error']:.2e}, converged={p['converged']}")
+        if "estimate" in report:
+            e = report["estimate"]["estimate"]
+            print(f"  OD estimate: {e['iterations']} iterations, max error "
+                  f"{e['max_error']:.3g}, converged={e['converged']}")
     return 0 if report["validation"]["passed"] else 1
 
 
@@ -239,6 +266,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-osm", action="store_true",
                    help="use the deterministic walk network")
     c.add_argument("--json", action="store_true", help="print the full report JSON")
+    c.add_argument("--matrix", help="observed OD matrix JSON to pivot the modelled matrix onto")
+    c.add_argument("--estimate", action="store_true", help="estimate the OD matrix from the counts")
+    c.add_argument("--report", help="write a Markdown validation report to this path")
     c.set_defaults(func=cmd_calibrate)
 
     d = sub.add_parser("data", help="download/cache the UK evidence base")
@@ -248,7 +278,6 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--bbox", nargs=4, type=float, metavar=("XMIN", "YMIN", "XMAX", "YMAX"),
                    help="download bounding box in lon/lat (default United Kingdom)")
     d.set_defaults(func=cmd_data)
-
     s = sub.add_parser("serve", help="launch the local web app")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8600)

@@ -1,0 +1,88 @@
+{
+  "schema": "imperialtag.scenario/1",
+  "name": "Southampton Port Access - road, rail and bus improvements",
+  "slug": "southampton-port-access",
+  "description": "A port-access package for Southampton: a new passenger rail link from Western Docks to Southampton Central, Totton and Marchwood, bus priority on the Woolston and Waterside corridors, and an upgraded Eastleigh - Chandlers Ford feeder. The scheme supports the container terminal and cruise berths while connecting the Waterside communities across the Test and Itchen, appraised against the present Romsey - Southampton - Fareham rail service and the local bus network with a 30% optimism bias.",
+  "pack": {
+    "region": "Hampshire",
+    "country": "United Kingdom",
+    "policy_family": "Port access, rail reopening and bus priority",
+    "benchmark": "Southampton Western Docks rail link with Waterside bus priority",
+    "calibration": "2026 price base; South Hampshire mode targets (car-dominant), Bluestar and First Hampshire fares, 20-minute Solent rail headway and the 30% optimism bias for port-access capital works. Zones use Census 2021-scale population and employment with English IMD deciles."
+  },
+  "study_area": {
+    "centre": [-1.4044, 50.9097],
+    "bbox": [-1.55, 50.82, -1.12, 51.02]
+  },
+  "zones": [
+    {"id": "southampton-centre", "name": "Southampton City Centre", "lon": -1.4044, "lat": 50.9097, "population": 40000, "employment": 130000, "car_ownership": 0.28, "imd_decile": 2, "borough": "Southampton"},
+    {"id": "western-docks", "name": "Western Docks and Port", "lon": -1.4350, "lat": 50.9050, "population": 8000, "employment": 18000, "car_ownership": 0.30, "imd_decile": 1, "borough": "Southampton"},
+    {"id": "woolston", "name": "Woolston", "lon": -1.3800, "lat": 50.8990, "population": 30000, "employment": 12000, "car_ownership": 0.34, "imd_decile": 3, "borough": "Southampton"},
+    {"id": "totton", "name": "Totton", "lon": -1.4900, "lat": 50.9200, "population": 35000, "employment": 15000, "car_ownership": 0.38, "imd_decile": 5, "borough": "New Forest"},
+    {"id": "marchwood", "name": "Marchwood", "lon": -1.4500, "lat": 50.8900, "population": 15000, "employment": 8000, "car_ownership": 0.44, "imd_decile": 6, "borough": "New Forest"},
+    {"id": "hythe", "name": "Hythe", "lon": -1.4000, "lat": 50.8700, "population": 25000, "employment": 8000, "car_ownership": 0.36, "imd_decile": 4, "borough": "New Forest"},
+    {"id": "romsey", "name": "Romsey", "lon": -1.4950, "lat": 50.9900, "population": 30000, "employment": 12000, "car_ownership": 0.44, "imd_decile": 7, "borough": "Test Valley"},
+    {"id": "eastleigh", "name": "Eastleigh", "lon": -1.3500, "lat": 50.9700, "population": 50000, "employment": 35000, "car_ownership": 0.42, "imd_decile": 5, "borough": "Eastleigh"},
+    {"id": "fareham", "name": "Fareham", "lon": -1.1800, "lat": 50.8530, "population": 55000, "employment": 30000, "car_ownership": 0.46, "imd_decile": 6, "borough": "Fareham"},
+    {"id": "chandlers-ford", "name": "Chandlers Ford", "lon": -1.3820, "lat": 50.9830, "population": 25000, "employment": 10000, "car_ownership": 0.50, "imd_decile": 8, "borough": "Eastleigh"}
+  ],
+  "stations": [
+    {"id": "st-southampton-central", "name": "Southampton Central", "lon": -1.4130, "lat": 50.9070, "zone": "southampton-centre"},
+    {"id": "st-western-docks", "name": "Western Docks", "lon": -1.4350, "lat": 50.9050, "zone": "western-docks"},
+    {"id": "st-woolston", "name": "Woolston Station", "lon": -1.3800, "lat": 50.8990, "zone": "woolston"},
+    {"id": "st-totton", "name": "Totton Station", "lon": -1.4900, "lat": 50.9180, "zone": "totton"},
+    {"id": "st-marchwood", "name": "Marchwood Station", "lon": -1.4470, "lat": 50.8900, "zone": "marchwood"},
+    {"id": "st-hythe", "name": "Hythe Pier", "lon": -1.4000, "lat": 50.8700, "zone": "hythe"},
+    {"id": "st-romsey", "name": "Romsey Station", "lon": -1.4930, "lat": 50.9890, "zone": "romsey"},
+    {"id": "st-eastleigh", "name": "Eastleigh Station", "lon": -1.3500, "lat": 50.9680, "zone": "eastleigh"},
+    {"id": "st-fareham", "name": "Fareham Station", "lon": -1.1800, "lat": 50.8530, "zone": "fareham"},
+    {"id": "st-chandlers-ford", "name": "Chandlers Ford Station", "lon": -1.3820, "lat": 50.9830, "zone": "chandlers-ford"}
+  ],
+  "services": [
+    {"id": "rail-base", "name": "Rail Romsey - Southampton Central - Eastleigh - Fareham", "mode": "rail", "stops": ["st-romsey", "st-southampton-central", "st-eastleigh", "st-fareham"], "headway_min": 20, "speed_kmh": 50, "fare": 3.2, "in_base": true, "in_scheme": true},
+    {"id": "rail-port-scheme", "name": "Western Docks - Central - Totton - Marchwood passenger link", "mode": "rail", "stops": ["st-western-docks", "st-southampton-central", "st-totton", "st-marchwood"], "headway_min": 30, "speed_kmh": 30, "fare": 2.2, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-port-base", "name": "Port bus Central - Western Docks - Woolston", "mode": "bus", "stops": ["st-southampton-central", "st-western-docks", "st-woolston"], "headway_min": 15, "speed_kmh": 14, "fare": 2.0, "in_base": true, "in_scheme": false},
+    {"id": "bus-port-scheme", "name": "Port bus with priority and 8-minute headway", "mode": "bus", "stops": ["st-southampton-central", "st-western-docks", "st-woolston"], "headway_min": 8, "speed_kmh": 18, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-waterside-base", "name": "Waterside bus Totton - Marchwood - Hythe", "mode": "bus", "stops": ["st-totton", "st-marchwood", "st-hythe"], "headway_min": 20, "speed_kmh": 20, "fare": 2.0, "in_base": true, "in_scheme": false},
+    {"id": "bus-waterside-scheme", "name": "Waterside bus with priority and 12-minute headway", "mode": "bus", "stops": ["st-totton", "st-marchwood", "st-hythe"], "headway_min": 12, "speed_kmh": 24, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true},
+    {"id": "bus-east-base", "name": "Eastleigh - Chandlers Ford - Central bus", "mode": "bus", "stops": ["st-eastleigh", "st-chandlers-ford", "st-southampton-central"], "headway_min": 15, "speed_kmh": 20, "fare": 2.2, "in_base": true, "in_scheme": false},
+    {"id": "bus-east-scheme", "name": "Eastleigh - Chandlers Ford bus with port-access priority", "mode": "bus", "stops": ["st-eastleigh", "st-chandlers-ford", "st-southampton-central"], "headway_min": 10, "speed_kmh": 24, "fare": 2.2, "in_base": false, "in_scheme": true, "policy_target": true}
+  ],
+  "assumptions": {
+    "discount": {"vintage": "2026", "horizon_years": 60},
+    "days_per_year": 300,
+    "values": {
+      "vot_business_hr": 33.0,
+      "vot_commute_hr": 7.0,
+      "vot_leisure_hr": 6.5,
+      "walk_weight": 2.0,
+      "wait_weight": 2.0,
+      "interchange_penalty_min": 8.0,
+      "logit_lambda": 0.08,
+      "gravity_lambda": 0.10,
+      "hansen_beta": 0.08,
+      "logsum_beta": 0.08,
+      "walk_speed_kmh": 4.8,
+      "car_cost_per_km": 0.35,
+      "car_fixed_cost": 4.0,
+      "car_speed_kmh": 24.0,
+      "car_occupancy": 1.2,
+      "trips_per_person_day": 1.8,
+      "purpose_shares": {"commute": 0.50, "business": 0.14, "leisure": 0.36},
+      "mode_targets": {"rail": 0.10, "bus": 0.20, "car": 0.70},
+      "max_fare_cap": 8.0
+    },
+    "appraisal": {
+      "capex_m": 1500.0,
+      "construction_years": 4,
+      "opex_m_per_year": 40.0,
+      "optimism_bias_pct": 30.0,
+      "demand_growth_pct_per_year": 1.3,
+      "land_use_growth": {"population_pct": 6.0, "employment_pct": 7.0},
+      "externality_gbp_per_vkm": {"ghg": 0.045, "air_quality": 0.048, "noise": 0.014, "congestion": 0.30, "accidents": 0.06},
+      "price_base": 2026,
+      "ramp_up": [0.6, 0.85, 1.0],
+      "appraisal_start_year": 1
+    }
+  }
+}

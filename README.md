@@ -41,13 +41,7 @@ Built at Imperial College London.
 │   ├── monument_junction.json  # TfL Healthy Streets case, raw and mitigated variants
 │   ├── monument_junction_mitigated.json
 │   ├── data_sources.md         # Monument Junction data audit and source register
-│   └── uk_packs/               # Six calibrated UK regional/policy benchmarks
-│       ├── manchester_bee_fare_cap.json
-│       ├── birmingham_caz_hypothecation.json
-│       ├── leeds_mass_transit.json
-│       ├── bristol_brt_express.json
-│       ├── edinburgh_rail_reopening.json
-│       └── cardiff_metro_tod.json
+│   └── uk_packs/               # Twelve calibrated UK regional/policy benchmarks
 ├── src/imperialtag/
 │   ├── cli.py                  # init / run / calibrate / data / serve / verify / research
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
@@ -129,26 +123,27 @@ python -m imperialtag uncertainty --scenario scenarios/wlo.json --run
 
 ## UK policy packs and Stage 1 sifting
 
-`scenarios/uk_packs/` holds six calibrated UK regional and policy benchmarks: Manchester Bee
-Network £2 Hopper fare reform, Birmingham CAZ revenue hypothecation, Leeds Mass Transit LRT,
-Bristol BRT Express stop-skipping (severance audit), Edinburgh South Suburban reopening, and
-Cardiff Metro frequency with transit-oriented development. They validate against the same
-scenario schema as every other scenario and each runs through `run_model` + `assemble_result`
-in under five seconds.
+`scenarios/uk_packs/` holds twelve calibrated UK regional and policy benchmarks: Manchester
+Bee Network £2 Hopper fare reform, Birmingham CAZ revenue hypothecation, Leeds Mass Transit
+LRT, Bristol BRT Express stop-skipping (severance audit), Edinburgh South Suburban reopening,
+Cardiff Metro frequency with transit-oriented development, Nottingham workplace parking levy,
+Oxford bus franchising, Glasgow Subway modernisation, Cambridge congestion charge, Newcastle
+Metro renewal and Southampton port access. They validate against the same scenario schema as
+every other scenario and each runs through `run_model` + `assemble_result` in under five
+seconds.
 
 `imperialtag.sifting` adds the Stage 1 toolkit:
 
 ```python
+from pathlib import Path
+
 from imperialtag.config import load_scenario
 from imperialtag.sifting import compute_switching_values, east_sift
 
-packs = [load_scenario("scenarios/uk_packs/" + name) for name in (
-    "manchester_bee_fare_cap.json", "birmingham_caz_hypothecation.json",
-    "leeds_mass_transit.json", "bristol_brt_express.json",
-    "edinburgh_rail_reopening.json", "cardiff_metro_tod.json")]
+packs = [load_scenario(path) for path in sorted(Path("scenarios/uk_packs").glob("*.json"))]
 
 sift = east_sift(packs)                 # Strategic / Economic / Managerial / Financial / Commercial RAG
-sv = compute_switching_values(packs[5])  # BCR break-evens at 1.0 (Low VfM) and 2.0 (High VfM)
+sv = compute_switching_values(packs[0])  # BCR break-evens at 1.0 (Low VfM) and 2.0 (High VfM)
 ```
 
 Switching values are computed for capital cost overrun, demand shortfall, value-of-time growth
