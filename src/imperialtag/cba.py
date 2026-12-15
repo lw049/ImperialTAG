@@ -14,6 +14,7 @@ import math
 import numpy as np
 
 from .generalised_cost import MODES, PURPOSES
+from .carbon import carbon_summary, carbon_value, emissions_tonnes
 from .distribution import DemandResult
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 from .params import DISCOUNT_VINTAGES
@@ -904,6 +905,15 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     ext_units = appraisal["externality_gbp_per_vkm"]
     ext_daily = {k: -car_vkm_change * float(v) for k, v in ext_units.items()}
     ext_streams = {k: v * days * demand_factor for k, v in ext_daily.items()}
+    # TAG A3 carbon: value each year's car-km change with the A3.4.1 path.
+    base_year = int(appraisal.get("price_base", 2026))
+    carbon_years = list(range(base_year, base_year + horizon))
+    carbon_vkm_saved = -car_vkm_change * days * demand_factor  # positive = car-km saved
+    carbon_enabled = bool(appraisal.get("carbon_enabled", True))
+    if carbon_enabled:
+        ext_streams["ghg"] = np.array(
+            [carbon_vkm_saved[y] * emissions_tonnes(1.0) * carbon_value(year)
+             for y, year in enumerate(carbon_years)])
     ext_stream = sum(ext_streams.values()) if ext_streams else np.zeros(horizon)
     # A5.1 zero-tailpipe savings: the car-km attributed to the cycle shift,
     # valued at the same externality rates already counted in ext_stream.
@@ -1099,6 +1109,10 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
 
     npv_block = {"benefits_m": round(pv_benefits / 1e6, 4), "costs_m": round(pv_costs / 1e6, 4),
                  "net_m": round((pv_benefits - pv_costs) / 1e6, 4), "bcr": round(bcr, 4)}
+    carbon_block = (carbon_summary(carbon_vkm_saved, carbon_years, df,
+                                   npv_m=float(npv_block["net_m"]))
+                    if carbon_enabled else {"enabled": False,
+                                            "reason": "appraisal.carbon_enabled is false"})
     future_mobility = future_mobility_matrix(curriculum)
     stakeholders = stakeholder_alignment()
     stakeholder_summary = stakeholders["summary"]
@@ -1169,6 +1183,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "revenue_m": round(pv_rev / 1e6, 4),
         "externality_m": {k: round(v / 1e6, 4) for k, v in ext_pv.items()}
                          | {"total": round(sum(ext_pv.values()) / 1e6, 4)},
+        "carbon": carbon_block,
         "costs_m": {"capex_gross_m": float(appraisal["capex_m"]),
                     "optimism_bias_m": round(float(appraisal["capex_m"]) * float(appraisal["optimism_bias_pct"]) / 100.0, 4),
                     "capex_total_m": round(capex_total_m, 4),

@@ -109,7 +109,41 @@ _REGISTRY = (
         "ImperialTAG assumption (indicative marginal external costs)",
         "2.1", "2026-12-15",
         price_base=2026,
-        note="Replace with TAG Data Book marginal external costs (A5.4.x).",
+        note="Replace with TAG Data Book marginal external costs (A5.4.x). The "
+             "GHG entry is the fallback when carbon appraisal is disabled.",
+    ),
+    Parameter(
+        "carbon.values_gbp_per_tonne",
+        {2025: (146.77, 293.53, 440.30), 2026: (149.00, 298.00, 447.00),
+         2027: (151.27, 302.54, 453.81), 2028: (153.57, 307.15, 460.72),
+         2029: (155.91, 311.82, 467.74), 2030: (158.29, 316.57, 474.86),
+         2031: (160.70, 321.39, 482.09), 2032: (163.14, 326.29, 489.43),
+         2033: (165.63, 331.26, 496.89), 2034: (168.15, 336.30, 504.45),
+         2035: (170.71, 341.42, 512.14)},
+        "GBP per tonne CO2e (low, central, high)",
+        "DfT TAG Data Book v2.03, Table A3.4.1",
+        "2.03", "2026-05",
+        price_base=2023,
+        note="Factor cost. Market price = x1.19 (ITCF). Extend outside the "
+             "published window at 1.5%/yr (A3.4 notes).",
+    ),
+    Parameter(
+        "carbon.growth_per_year",
+        0.015,
+        "fraction per year",
+        "DfT TAG Data Book v2.03, A3.4 notes",
+        "2.03", "2026-05",
+        note="Real growth used to extend carbon values beyond the published window.",
+    ),
+    Parameter(
+        "carbon.car_emissions_kg_per_km",
+        0.137,
+        "kg CO2e per vehicle-km",
+        "ImperialTAG derivation from TAG Data Book A1.3.8/A1.3.9/A3.3 "
+        "(2026 fleet average at 40 km/h)",
+        "2.1", "2026-12-15",
+        note="Tank-to-wheel. Replace with the speed-dependent A1.3.8 curve once "
+             "assignment speeds feed the appraisal.",
     ),
 )
 

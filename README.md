@@ -61,6 +61,8 @@ Built at Imperial College London.
 │   ├── lutm.py                 # Manheim land-use/transport interaction
 │   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado, EMDSS
 │   ├── vfm.py                  # DfT VfM framework: legacy bands and the 2024 BCR levels
+│   ├── carbon.py               # CO2e accounting and the TAG A3.4.1 Carbon Summary Table
+│   ├── uncertainty.py          # TAG M4 proportionality and bespoke uncertainty scenarios
 │   ├── sdi.py                  # TAG A4.2 screening, impact matrix, distributional analysis, mitigation
 │   ├── sifting.py              # Stage 1 EAST sifting + TAG M4 switching values
 │   ├── wei.py                  # Wider Economic Impacts (TAG A2.1)
@@ -257,9 +259,12 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
   Medium 1.5-2, High 2-4, Very High > 4 - presented as a single monetised BCR with the
   Initial/Adjusted/Indicative levels. `assumptions.appraisal.vfm_framework: "legacy"` restores
   the older 5-band thresholds (Poor < 1.0 ... Very High >= 2.5).
-- **Externalities:** car vehicle-km valued for greenhouse gases, air quality, noise, congestion and
-  accidents, attributed to the mode-shift effect at base OD totals; induced car-km is reported
-  separately.
+- **Externalities:** car vehicle-km valued for greenhouse gases, air quality, noise,
+  congestion and accidents, attributed to the mode-shift effect at base OD totals;
+  induced car-km is reported separately. Greenhouse gases use the TAG Data Book A3.4.1
+  carbon value path (2023 prices, car tailpipe emissions), with a Carbon Summary Table in
+  the appraisal result; setting `appraisal.carbon_enabled: false` falls back to the flat
+  per-km GHG rate.
 
 ## Data pipeline
 

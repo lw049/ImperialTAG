@@ -348,6 +348,7 @@ def assemble_result(run: dict) -> dict:
         "public_accounts": ap["public_accounts"],
         "amcb": ap["amcb"],
         "sdi": ap["sdi"],
+        "vfm": ap.get("vfm_detail"),
         "advanced": ap.get("advanced", {}),
         "tornado": ap["tornado"],
         "monte_carlo": ap["monte_carlo"],
@@ -382,6 +383,26 @@ def assemble_result(run: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Markdown report
 # ---------------------------------------------------------------------------
+def _vfm_markdown(vfm: dict | None) -> str:
+    """The 2024 VfM levels and single-BCR presentation for the report."""
+    if not vfm:
+        return "_Not available._"
+
+    def fmt(value) -> str:
+        return "-" if value is None else f"{value:.2f}"
+
+    return "\n".join([
+        f"The 2024 DfT framework reports three BCR levels: **Initial "
+        f"{fmt(vfm.get('initial_bcr'))}**, **Adjusted {fmt(vfm.get('adjusted_bcr'))}**, "
+        f"**Indicative {fmt(vfm.get('indicative_bcr'))}**. The final category is "
+        f"**{vfm.get('category')}**, taken from the {vfm.get('level_used')} level.",
+        "",
+        f"Single monetised BCR presentation: **"
+        f"{fmt((vfm.get('presentation') or {}).get('single_bcr'))}**. "
+        f"{(vfm.get('presentation') or {}).get('note', '')}",
+    ])
+
+
 def _discount_phrase(meta: dict | None) -> str:
     """Human phrase for the discount segments, e.g. '3% for years 1-30 and 2.5% for years 31-60'."""
     segments = ((meta or {}).get("discount") or {}).get("segments") or []
@@ -598,6 +619,10 @@ def render_report_markdown(result: dict, run: dict) -> str:
         f"- **Daily car vehicle-km change:** {k['car_vkm_change_daily']:+,.0f}",
         f"- **Average accessibility change:** {k['accessibility_change_pct']:+.2f}%",
         f"- **Probability BCR > 1 (Monte Carlo):** {k['monte_carlo_p_bcr_gt_1'] * 100:.1f}%",
+        "",
+        "## Value for Money",
+        "",
+        _vfm_markdown(result.get("vfm")),
         "",
         "## Five Cases",
         "",

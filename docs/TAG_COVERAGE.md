@@ -48,7 +48,7 @@ currency is tracked separately in `ROADMAP.md`.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| A3 | Environmental impact appraisal | Partial | `src/imperialtag/cba.py`, `src/imperialtag/config.py`, `src/imperialtag/params.py` | `tests/test_cba.py` | Greenhouse gas, air quality and noise changes are valued from car vehicle-km; accidents are reported under A4.1. Landscape, townscape, historic environment, biodiversity and water environment are not assessed (the AST carries a qualitative neutral row only). |
+| A3 | Environmental impact appraisal | Partial | `src/imperialtag/carbon.py`, `src/imperialtag/cba.py`, `src/imperialtag/config.py`, `src/imperialtag/params.py` | `tests/test_carbon.py`, `tests/test_cba.py` | Greenhouse-gas changes from car vehicle-km are valued with the Data Book A3.4.1 carbon path (2023 prices, factor cost, car tailpipe only) and reported in a Carbon Summary Table; air quality and noise are valued from car vehicle-km; accidents are reported under A4.1. No bus/rail/capital carbon, no traded-sector split, and landscape, townscape, historic environment, biodiversity and water environment are not assessed (the AST carries a qualitative neutral row only). |
 
 Other A3 sub-impacts - landscape, townscape, historic environment, biodiversity, water
 environment - are **not assessed**. TAG currently publishes one A3 unit, so there are no

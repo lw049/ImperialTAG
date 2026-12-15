@@ -106,6 +106,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
             parameter("appraisal.externality_gbp_per_vkm")),
         "price_base": int(parameter("appraisal.price_base")),
         "vfm_framework": "2024",
+        "carbon_enabled": True,
         "ramp_up": [0.6, 0.85, 1.0],
     },
 }
