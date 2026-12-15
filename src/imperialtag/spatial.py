@@ -39,6 +39,12 @@ def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
 
 def dijkstra(adj: dict, sources: dict) -> tuple[dict, dict]:
     """Dijkstra with multiple sources. ``adj[u] = [(v, w), ...]``."""
+    # Validate every edge up front: an unreachable node is never settled, so an
+    # in-loop check would silently miss its negative weights.
+    for u, edges in adj.items():
+        for v, w in edges:
+            if w < 0:
+                raise ValueError(f"dijkstra: negative edge weight {w} on {u} -> {v}")
     dist: dict = {}
     prev: dict = {}
     pq = []
@@ -50,8 +56,6 @@ def dijkstra(adj: dict, sources: dict) -> tuple[dict, dict]:
         if d > dist.get(u, math.inf) + 1e-12:
             continue
         for v, w in adj.get(u, ()):
-            if w < 0:
-                raise ValueError(f"dijkstra: negative edge weight {w} on {u} -> {v}")
             nd = d + w
             if nd < dist.get(v, math.inf) - 1e-12:
                 dist[v] = nd

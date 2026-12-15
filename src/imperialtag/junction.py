@@ -80,8 +80,11 @@ def _split_green(critical_y: Sequence[float], available: float,
         return []
     if available <= 0:
         return [0.0] * n
-    if sum(min_green) >= available:
-        weights = list(min_green) if sum(min_green) > 0 else [1.0] * n
+    minimum = sum(min_green)
+    if minimum >= available:
+        if minimum - available <= 1e-9:
+            return [float(m) for m in min_green]  # rounding only: honour the minimums
+        weights = list(min_green) if minimum > 0 else [1.0] * n
         total = sum(weights)
         return [available * weight / total for weight in weights]
     greens = [0.0] * n

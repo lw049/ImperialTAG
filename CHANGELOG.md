@@ -44,8 +44,9 @@ release-hygiene files.
 - Malformed scenario JSON raises a clear `ScenarioError` instead of a raw
   traceback.
 - Dijkstra routing rejects negative edge weights.
-- Concurrent manifest writers no longer drop each other's dataset entries, and
-  cache verification accepts CRLF-normalised text datasets.
+- Concurrent manifest writers re-read before saving (narrowing the window in
+  which an entry can be dropped), and cache verification accepts CRLF-normalised
+  text datasets.
 - The web workspace queues a single re-run instead of overlapping appraisals,
   and the SDI section only renders when distributional data is present.
 

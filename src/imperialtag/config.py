@@ -167,8 +167,8 @@ def load_scenario(path: str | Path, root: Path | None = None) -> dict:
     try:
         with open(p, "r", encoding="utf-8") as fh:
             raw = json.load(fh)
-    except json.JSONDecodeError as exc:
-        raise ScenarioError(f"Invalid JSON in {p.name}: {exc}") from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ScenarioError(f"Invalid scenario file {p.name}: {exc}") from exc
     scenario = normalise_scenario(raw)
     scenario["_path"] = str(p)
     return scenario

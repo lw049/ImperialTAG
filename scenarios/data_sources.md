@@ -204,7 +204,7 @@ Fare corrections use the 2026 TfL tariff: bus £1.85 from **1 November 2026**; T
 | `assumptions.values.mode_targets.rail` | 0.30 | **0.83** | Share of motorised trips | **Corrected** | City of London, *City Streets 2025 Summary Report*, p.35 (TfL LTDS 2022/23–2023/24 mode-share table) | Rail = National Rail/Overground 21.8% + Underground/DLR 32.7% = 54.5%; bus 8.2%; car/motorcycle 2.6%. Excluding walk 28.9%, cycle 4.3% and taxi/other 1.6%, motorised total = 65.3%. Rail share = 54.5/65.3 = **83.5%**. Recommend 0.83. | LTDS covers London residents' trips originating in the City, not all inbound workers; still the best local mode-share evidence. |
 | `assumptions.values.mode_targets.bus` | 0.40 | **0.13** | Share of motorised trips | **Corrected** | As above | Bus share = 8.2/65.3 = **12.6%**. Recommend 0.13. | As above. |
 | `assumptions.values.mode_targets.car` | 0.30 | **0.04** | Share of motorised trips | **Corrected** | As above | Car/motorcycle share = 2.6/65.3 = **4.0%**. Recommend 0.04. The original 30% is an order of magnitude too high for the City. | As above; motorcycle is included in the 2.6%. |
-| `assumptions.values.max_fare_cap` | 8.0 | 8.0 | £ per trip | **Scenario assumption** | TfL 2026 fares (Zone 1–2 daily cap £8.90; single fares ≤£3.10) | £8 cap is above any single fare and below the daily cap; plausible as a per-trip cap. | Not a TfL product; it is a model guard-rail. |
+| `assumptions.values.max_fare_cap` | 8.0 | 8.0 | £ per trip | **Ignored since v2.0.1** | TfL 2026 fares (Zone 1–2 daily cap £8.90; single fares ≤£3.10) | Kept in the scenario files for provenance; no code reads it. | Removed from the defaults in v2.0.1. |
 
 ---
 

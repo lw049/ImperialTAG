@@ -26,6 +26,9 @@ HORIZON_DEFAULT = 60
 def discount_factors(rate_1: float = 0.035, rate_2: float = 0.030, switch_year: int = 30,
                      horizon_years: int = 60, include_year_zero: bool = False) -> np.ndarray:
     """HM Treasury Green Book discount factors for years 0..horizon."""
+    # Coerce here so a scenario loaded from JSON with numeric strings still works.
+    rate_1, rate_2 = float(rate_1), float(rate_2)
+    switch_year, horizon_years = float(switch_year), int(horizon_years)
     years = range(0, horizon_years + 1) if include_year_zero else range(1, horizon_years + 1)
     out = []
     for t in years:
@@ -301,17 +304,21 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
 
 
 def tornado(streams: dict, df: np.ndarray, base_bcr: float) -> list[dict]:
-    """One-at-a-time sensitivity of the BCR to eight appraisal parameters."""
+    """One-at-a-time sensitivity of the BCR to the main appraisal parameters."""
     user = _pv(streams["user"], df)
     rev = _pv(streams["revenue"], df)
     ext = _pv(streams["externality"], df)
+    active = streams.get("active")
+    active_pv = _pv(np.asarray(active, dtype=float), df) if active is not None else 0.0
     capex = _pv(streams["capex"], df)
     opex = _pv(streams["opex"], df)
     ob = streams["optimism_bias"]
 
-    def bcr(user_f=1.0, rev_f=1.0, ext_f=1.0, capex_f=1.0, opex_f=1.0, ob_abs=None):
+    def bcr(user_f=1.0, rev_f=1.0, ext_f=1.0, capex_f=1.0, opex_f=1.0, ob_abs=None,
+            active_f=1.0):
         c = capex * capex_f * ((1 + (ob if ob_abs is None else ob_abs)) / (1 + ob)) + opex * opex_f
-        return _bcr_from_pv(user * user_f, rev * rev_f, ext * ext_f, c, 0.0)
+        return _bcr_from_pv(user * user_f + active_pv * active_f,
+                            rev * rev_f, ext * ext_f, c, 0.0)
 
     specs = [
         ("Value of time", "+/-20%", bcr(user_f=0.8), bcr(user_f=1.2), 0.8, 1.2),
@@ -319,8 +326,8 @@ def tornado(streams: dict, df: np.ndarray, base_bcr: float) -> list[dict]:
         ("Capital cost", "-20% / +30%", bcr(capex_f=0.8), bcr(capex_f=1.3), 0.8, 1.3),
         ("Optimism bias", "20% / 60%", bcr(ob_abs=0.2), bcr(ob_abs=0.6), 0.2, 0.6),
         ("Fare revenue", "+/-10%", bcr(rev_f=0.9), bcr(rev_f=1.1), 0.9, 1.1),
-        ("Demand level", "+/-10%", bcr(user_f=0.9, rev_f=0.9, ext_f=0.9),
-         bcr(user_f=1.1, rev_f=1.1, ext_f=1.1), 0.9, 1.1),
+        ("Demand level", "+/-10%", bcr(user_f=0.9, rev_f=0.9, ext_f=0.9, active_f=0.9),
+         bcr(user_f=1.1, rev_f=1.1, ext_f=1.1, active_f=1.1), 0.9, 1.1),
         ("Operating cost", "+/-10%", bcr(opex_f=0.9), bcr(opex_f=1.1), 0.9, 1.1),
     ]
     rows = []

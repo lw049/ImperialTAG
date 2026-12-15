@@ -175,3 +175,16 @@ def test_malformed_scenario_json_raises_scenario_error(tmp_path):
     path.write_text("{not json", encoding="utf-8")
     with pytest.raises(ScenarioError, match="broken.json"):
         load_scenario(path)
+
+
+def test_invalid_utf8_scenario_raises_scenario_error(tmp_path):
+    path = tmp_path / "binary.json"
+    path.write_bytes(b'{"name": "\xff"}')
+    with pytest.raises(ScenarioError, match="binary.json"):
+        load_scenario(path)
+
+
+def test_dijkstra_rejects_negative_edge_on_unreachable_node():
+    # The node is never settled from this source, so an in-loop check would miss it.
+    with pytest.raises(ValueError):
+        dijkstra({"a": [], "b": [("c", -1.0)]}, {"a": 0.0})

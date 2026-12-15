@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from imperialtag.cba import (build_sdi, discount_factors, monte_carlo, rule_of_half,
-                             vfm_rating)
+                             tornado, vfm_rating)
 from imperialtag.model import run_model
 
 
@@ -111,3 +111,19 @@ def test_appraisal_tables_are_internally_consistent(toy_scenario):
     dfs = [row["discount_factor"] for row in ap["annual"]]
     assert all(a > b for a, b in zip(dfs, dfs[1:]))
     assert dfs[-1] > 0
+
+
+def test_discount_factors_accept_numeric_strings():
+    # Scenario JSON can carry numbers as strings; validation accepts them, so
+    # the appraisal must coerce rather than crash.
+    assert np.allclose(discount_factors("0.035", "0.03", "30", "60"),
+                       discount_factors(0.035, 0.03, 30, 60))
+
+
+def test_tornado_demand_swing_includes_active_travel():
+    df = discount_factors()
+    base = _streams()
+    active = np.full(60, 3000000.0)
+    without = {row["parameter"]: row for row in tornado(base, df, 10.0)}
+    with_active = {row["parameter"]: row for row in tornado({**base, "active": active}, df, 10.0)}
+    assert with_active["Demand level"]["swing"] > without["Demand level"]["swing"]

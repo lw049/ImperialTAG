@@ -55,8 +55,8 @@ fonts and undocumented map palette tokens, so use the Imperial tokens in
 ## Data cache
 
 `data/cache/` is committed and verified against the SHA-256 hashes in
-`manifest.json`. Never rewrite, reformat or line-ending-normalise those files.
-Refresh with:
+`manifest.json`. Never rewrite or reformat those files: verification tolerates
+CRLF vs LF but not a content change. Refresh with:
 
 ```powershell
 python -m imperialtag data --force --online

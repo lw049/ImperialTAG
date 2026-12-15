@@ -149,3 +149,13 @@ def test_derived_cycle_never_starves_a_stage_below_its_minimum_green():
     for stage in stages:
         assert timing["green_by_stage"][stage.id] >= stage.min_green_s
 
+
+def test_rounding_shortfall_still_honours_the_minimum_green():
+    # 8.0 - 0.1 rounds below 7.9, so the available green is one ulp short of the
+    # minimum; the split must return the minimum rather than scale it down.
+    junction = Junction("ulp", (Approach("a", 100, 1800),),
+                        (SignalStage("s", ("a",), min_green_s=7.9),),
+                        lost_time_s=0.1, cycle_s=8.0)
+    timing = webster_timing(junction)
+    assert timing["green_by_stage"]["s"] == 7.9
+

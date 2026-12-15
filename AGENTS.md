@@ -27,9 +27,10 @@ user-facing reference; `DESIGN_SPEC.md` is the authority for any UI change;
 ## Gotchas
 
 - `data/cache/` is committed and verified byte-for-byte against the SHA-256 hashes in
-  `manifest.json` (`.gitattributes` marks it `-text`). Never rewrite, reformat or
-  line-ending-normalise cached datasets - `python -m imperialtag verify` will fail.
-  Refresh with `python -m imperialtag data --force [--online]`.
+  `manifest.json` (`.gitattributes` marks it `-text`). Never rewrite or reformat cached
+  datasets - `python -m imperialtag verify` checks their content (CRLF vs LF is
+  tolerated, content changes are not). Refresh with
+  `python -m imperialtag data --force [--online]`.
 - Offline-first: every dataset has a deterministic fallback and the tests run without
   network. Live sources are only tried with `--online` (needs `requests`). Do not add
   network calls to tests or default paths.

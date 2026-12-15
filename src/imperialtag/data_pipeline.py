@@ -1556,7 +1556,8 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
     if not force and path.exists() and path.stat().st_size > 0 \
             and name not in manifest["datasets"]:
         # Adopt an untracked file instead of overwriting it with the fallback.
-        # Re-read first so entries saved by a concurrent process survive.
+        # Re-read first so entries saved by a concurrent process survive (the
+        # race is narrowed, not closed: load->save is unlocked).
         manifest = load_manifest(root)
         manifest["datasets"][name] = _adopt_entry(name, path, spec)
         save_manifest(manifest, root)
@@ -1596,6 +1597,8 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
     }
     # Re-read before saving: another process (CLI, server) may have added
     # entries since the manifest was loaded, and a stale write would drop them.
+    # shortcut: load->save is unlocked, so simultaneous writers can still lose
+    # an entry; upgrade to a lock file if concurrent writes become common.
     manifest = load_manifest(root)
     manifest["datasets"][name] = entry
     save_manifest(manifest, root)
