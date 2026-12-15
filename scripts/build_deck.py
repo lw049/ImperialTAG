@@ -935,11 +935,24 @@ def slide_lutm(prs, ctx: Ctx):
               header_size=8, row_height=0.28,
               aligns=[PP_ALIGN.CENTER, PP_ALIGN.RIGHT, PP_ALIGN.RIGHT,
                       PP_ALIGN.RIGHT, PP_ALIGN.RIGHT])
+    disc = ctx.assumptions.get("discount", {})
+    if disc.get("schedule"):
+        segments = [(float(y), float(r)) for y, r in disc["schedule"]]
+    elif "rate_1" in disc:
+        segments = [(float(disc.get("switch_year", 30)), float(disc["rate_1"])),
+                    (float("inf"), float(disc.get("rate_2", 0.03)))]
+    else:  # the 2026 HM Treasury vintage (display only; the engine owns the values)
+        segments = [(30.0, 0.03), (75.0, 0.025), (125.0, 0.0225)]
+    parts, start = [], 1
+    for end, rate in segments:
+        end = min(end, float(ctx.horizon))
+        if end < start:
+            break
+        parts.append(f"{rate:.2%} for years {start}-{int(end)}")
+        start = int(end) + 1
     text(s, MX, CONTENT_TOP + 2.65, 5.3, 0.5,
-         f"Discounting: {ctx.assumptions['discount']['rate_1']:.1%} for years "
-         f"0–{ctx.assumptions['discount']['switch_year']}, then "
-         f"{ctx.assumptions['discount']['rate_2']:.1%} to year {ctx.horizon} "
-         "(Green Book).", size=7.5, color=SLATE, italic=True)
+         "Discounting: " + " and ".join(parts) + " (HM Treasury Green Book).",
+         size=7.5, color=SLATE, italic=True)
 
     car = ctx.appraisal["car_vkm"]
     rect(s, MX, CONTENT_TOP + 3.25, 5.3, 1.55, fill=CREAM, line="EDE6C4")

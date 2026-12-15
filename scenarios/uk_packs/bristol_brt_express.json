@@ -50,7 +50,7 @@
     {"id": "brt-local-link", "name": "Replacement local link to relocated stops", "mode": "bus", "stops": ["st-temple-meads", "st-lawrence-hill-park", "st-easton-park", "st-southmead-park", "st-horfield"], "headway_min": 12, "speed_kmh": 15, "fare": 2.2, "in_base": false, "in_scheme": true, "policy_target": true}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 34.0,

@@ -51,6 +51,7 @@ Built at Imperial College London.
 ├── src/imperialtag/
 │   ├── cli.py                  # init / run / calibrate / data / serve / verify / research
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
+│   ├── params.py               # appraisal parameters with source, version and price base
 │   ├── data_pipeline.py        # UK evidence base download + cache + fallback
 │   ├── spatial.py              # walksheds, Hansen accessibility, equity audit, spatial index
 │   ├── generalised_cost.py     # multimodal routing, generalised cost, M2.1 logit
@@ -59,8 +60,9 @@ Built at Imperial College London.
 │   ├── nested_logit.py         # two-level nested logit with exact log-sum welfare
 │   ├── lutm.py                 # Manheim land-use/transport interaction
 │   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado, EMDSS
+│   ├── vfm.py                  # DfT VfM framework: legacy bands and the 2024 BCR levels
 │   ├── sdi.py                  # TAG A4.2 screening, impact matrix, distributional analysis, mitigation
-│   ├── sifting.py              # Stage 1 EAST sifting + TAG A2.2 switching values
+│   ├── sifting.py              # Stage 1 EAST sifting + TAG M4 switching values
 │   ├── wei.py                  # Wider Economic Impacts (TAG A2.1)
 │   ├── strategy.py             # methodology and data strategy advisor (TAG M1.2)
 │   ├── healthy_streets.py      # TfL Healthy Streets junction scoring
@@ -146,7 +148,7 @@ sv = compute_switching_values(packs[5])  # BCR break-evens at 1.0 (Low VfM) and 
 
 Switching values are computed for capital cost overrun, demand shortfall, value-of-time growth
 and dependent-development land-use growth, using `scipy.optimize.brentq` when scipy is
-installed and bisection otherwise (DfT TAG Unit A2.2).
+installed and bisection otherwise (DfT TAG Unit M4).
 
 ## Research modules
 
@@ -246,13 +248,15 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
   shares sum to one.
 - **Distribution:** `T_ijk = A'_i O_i B'_j D_j exp(-lambda c_ijk)` with the composite
   `C_ij = -(1/beta) ln(sum_k exp(-lambda c_ijk))`, solved by doubly constrained IPF.
-- **Discounting:** 3.5% for years 0-30 and 3.0% for years 31-60 (the pre-2026 HM Treasury
-  Green Book schedule; the October 2026 rates of 3.00%, 2.50% and 2.25% are the first v2.1
-  item in `ROADMAP.md`).
+- **Discounting:** the HM Treasury 2026 schedule by default - 3.00% for years 1-30, 2.50%
+  for years 31-75 and 2.25% after (revised 28 October 2026). A scenario can set
+  `discount.vintage: "legacy"` or explicit `rate_1`/`rate_2`/`switch_year` to reproduce
+  the pre-2026 3.5%/3.0% profile.
 - **Rule of a Half:** `delta_CS_ij = 0.5*(T0_ij + T1_ij)*(GC0_ij - GC1_ij)`.
-- **Value for Money:** DfT thresholds - Poor < 1.0, Low 1.0-1.5, Medium 1.5-2.0, High 2.0-2.5,
-  Very High >= 2.5. These are the legacy bands; the 2024 framework and the December 2026
-  single-BCR presentation are tracked in `ROADMAP.md`.
+- **Value for Money:** the DfT 2024 framework by default - Very Poor <= 0, Poor 0-1, Low 1-1.5,
+  Medium 1.5-2, High 2-4, Very High > 4 - presented as a single monetised BCR with the
+  Initial/Adjusted/Indicative levels. `assumptions.appraisal.vfm_framework: "legacy"` restores
+  the older 5-band thresholds (Poor < 1.0 ... Very High >= 2.5).
 - **Externalities:** car vehicle-km valued for greenhouse gases, air quality, noise, congestion and
   accidents, attributed to the mode-shift effect at base OD totals; induced car-km is reported
   separately.

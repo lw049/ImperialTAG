@@ -47,7 +47,7 @@
     {"id": "bus-valleys", "name": "Valleys local bus", "mode": "bus", "stops": ["st-pontypridd", "st-treforest", "st-taffs-well"], "headway_min": 15, "speed_kmh": 18, "fare": 2.0, "in_base": true, "in_scheme": true}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 33.0,

@@ -8,7 +8,7 @@ Two tools used in Stage 1 Options Assessment Reports:
   the carry-forward recommendation.
 * :func:`compute_switching_values` finds the exact break-even thresholds where
   the Benefit-Cost Ratio crosses 1.0 (Low value for money) and 2.0 (High value
-  for money) for four uncertainty levers, following DfT TAG Unit A2.2.
+  for money) for four uncertainty levers, following DfT TAG Unit M4.
 
 Everything is in real 2026 prices and is evaluated through the same
 ``run_model`` appraisal as the rest of the suite, so the sifting evidence and
@@ -31,7 +31,7 @@ except Exception:  # pragma: no cover - exercised only without scipy
 EAST_DIMENSIONS = ("Strategic", "Economic", "Managerial", "Financial", "Commercial")
 RAG_LEVELS = ("Red", "Amber", "Green")
 
-# DfT TAG Unit A2.2 switching-value targets.
+# DfT TAG Unit M4 switching-value targets.
 BCR_LOW_VFM = 1.0
 BCR_HIGH_VFM = 2.0
 
@@ -218,7 +218,7 @@ def east_sift(scenarios: list[dict], use_osm: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Switching values (DfT TAG Unit A2.2)
+# Switching values (DfT TAG Unit M4)
 # ---------------------------------------------------------------------------
 def _bisect(f, target: float, a: float, b: float, tol: float) -> float:
     """Bisection on f(x) - target for a bracketing interval [a, b]."""
@@ -380,7 +380,7 @@ def compute_switching_values(scenario: dict, use_osm: bool = False,
         "switching_values": switching,
         "method": {"root_finding": "scipy.optimize.brentq" if _brentq is not None else "bisection",
                    "tolerance_pct": tolerance},
-        "guidance": ("DfT TAG Unit A2.2: a switching value is the change in an input at which the "
+        "guidance": ("DfT TAG Unit M4: a switching value is the change in an input at which the "
                      "option changes value-for-money category. Values are percentage changes from "
                      "the scheme case; positive is the adverse direction."),
     }

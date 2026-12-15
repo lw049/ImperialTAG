@@ -49,7 +49,7 @@
     {"id": "bus-61-scheme", "name": "61 with CAZ-funded bus priority", "mode": "bus", "stops": ["st-bham-centre", "st-small-heath", "st-bournville"], "headway_min": 7, "speed_kmh": 19, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 34.0,

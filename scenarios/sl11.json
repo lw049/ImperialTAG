@@ -368,9 +368,7 @@
   ],
   "assumptions": {
     "discount": {
-      "rate_1": 0.035,
-      "rate_2": 0.03,
-      "switch_year": 30,
+      "vintage": "2026",
       "horizon_years": 60
     },
     "days_per_year": 300,

@@ -47,7 +47,7 @@
     {"id": "park-ride-west", "name": "Park-and-ride feeder Curriehill - Edinburgh Park", "mode": "bus", "stops": ["st-curriehill", "st-edinburgh-park"], "headway_min": 12, "speed_kmh": 22, "fare": 1.5, "in_base": false, "in_scheme": true, "policy_target": true}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 42.0,

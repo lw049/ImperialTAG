@@ -3,9 +3,11 @@ import math
 import numpy as np
 import pytest
 
-from imperialtag.cba import (build_sdi, discount_factors, monte_carlo, rule_of_half,
+from imperialtag.cba import (build_sdi, discount_factors, discount_schedule,
+                             discount_segments, monte_carlo, rule_of_half,
                              tornado, vfm_rating)
 from imperialtag.model import run_model
+from imperialtag.params import DISCOUNT_VINTAGES
 
 
 def test_green_book_discount_factors():
@@ -102,6 +104,10 @@ def test_appraisal_tables_are_internally_consistent(toy_scenario):
     run = run_model(toy_scenario, use_osm=False)
     ap = run["appraisal"]
     assert ap["npv"]["bcr"] > 0
+    assert ap["vfm"] == ap["vfm_detail"]["category"]
+    assert ap["vfm_detail"]["presentation"]["single_bcr"] == pytest.approx(
+        ap["npv"]["bcr"], abs=0.001)  # npv rounds the published BCR to 4 dp
+    assert ap["discount"]["segments"][0] == [30.0, 0.03]
     assert ap["amcb"]["npv_m"] == pytest.approx(ap["npv"]["net_m"], rel=0.002)
     assert len(ap["annual"]) == ap["horizon_years"]
     tee_sum = sum(row["total"] for row in ap["tee"]["rows"])
@@ -127,3 +133,37 @@ def test_tornado_demand_swing_includes_active_travel():
     without = {row["parameter"]: row for row in tornado(base, df, 10.0)}
     with_active = {row["parameter"]: row for row in tornado({**base, "active": active}, df, 10.0)}
     assert with_active["Demand level"]["swing"] > without["Demand level"]["swing"]
+
+
+def test_2026_discount_schedule():
+    df = discount_factors(horizon_years=60, include_year_zero=True,
+                          schedule=DISCOUNT_VINTAGES["2026"])
+    assert df[0] == pytest.approx(1.0)
+    assert df[1] == pytest.approx(1 / 1.03)
+    assert df[30] == pytest.approx(1 / 1.03 ** 30)
+    assert df[31] == pytest.approx(1 / (1.03 ** 30 * 1.025))
+    assert df[60] == pytest.approx(1 / (1.03 ** 30 * 1.025 ** 30))
+    assert np.all(np.diff(df) < 0)
+
+
+def test_legacy_schedule_matches_the_two_rate_form():
+    assert np.allclose(
+        discount_factors(0.035, 0.03, 30, 60, include_year_zero=True),
+        discount_factors(horizon_years=60, include_year_zero=True,
+                         schedule=DISCOUNT_VINTAGES["legacy"]))
+
+
+def test_discount_schedule_precedence():
+    assert discount_schedule({"vintage": "2026"}) == DISCOUNT_VINTAGES["2026"]
+    assert discount_schedule({"vintage": "legacy"}) == DISCOUNT_VINTAGES["legacy"]
+    # Explicit legacy rates win over the vintage name.
+    assert discount_schedule({"vintage": "2026", "rate_1": 0.04}) == (
+        (30.0, 0.04), (math.inf, 0.03))
+    # An explicit schedule wins over everything.
+    assert discount_schedule({"vintage": "legacy", "rate_1": 0.04,
+                              "schedule": [[10, 0.05]]}) == ((10.0, 0.05),)
+
+
+def test_discount_segments_truncate_at_the_horizon():
+    assert discount_segments(DISCOUNT_VINTAGES["2026"], 60) == [[30.0, 0.03], [60.0, 0.025]]
+    assert discount_segments(DISCOUNT_VINTAGES["legacy"], 60) == [[30.0, 0.035], [60.0, 0.03]]

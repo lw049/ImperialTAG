@@ -326,6 +326,7 @@ def assemble_result(run: dict) -> dict:
             "description": sc.get("description", ""),
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "price_base": ap["price_base"], "horizon_years": ap["horizon_years"],
+            "discount": ap.get("discount", {}),
             "scenario_path": sc.get("_path", ""),
         },
         "kpis": {
@@ -381,6 +382,18 @@ def assemble_result(run: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Markdown report
 # ---------------------------------------------------------------------------
+def _discount_phrase(meta: dict | None) -> str:
+    """Human phrase for the discount segments, e.g. '3% for years 1-30 and 2.5% for years 31-60'."""
+    segments = ((meta or {}).get("discount") or {}).get("segments") or []
+    if not segments:
+        return "the scenario's discount schedule"
+    parts, start = [], 1
+    for end, rate in segments:
+        parts.append(f"{rate * 100:g}% for years {start}-{int(end)}")
+        start = int(end) + 1
+    return " and ".join(parts)
+
+
 def _md_table(rows: list[list], header: list[str]) -> str:
     out = ["| " + " | ".join(header) + " |",
            "| " + " | ".join(":---" for _ in header) + " |"]
@@ -683,7 +696,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "Scheme impacts use the WebTAG M2.1 incremental logit. User benefits use "
         "the Rule of a Half on the change in generalised cost. Values of time are "
         "Business £35/h, Commute £7/h and Leisure £7/h. Benefits and costs are "
-        "discounted at 3.5% for years 0-30 and 3.0% for years 31-60, per the HM "
+        f"discounted at {_discount_phrase(result.get('meta'))}, per the HM "
         "Treasury Green Book. Externalities cover greenhouse gases, air quality, "
         "noise, congestion and accidents.",
         "",

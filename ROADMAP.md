@@ -22,7 +22,8 @@ do the slices in the order shown and stop after each release.
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
-active modes A5.1, WEI A2.1, sifting A2.2, M4 uncertainty, M2.1 mode shift, UE/SO/SUE
+active modes A5.1, WEI A2.1, sifting and M4 switching values, M4 uncertainty,
+M2.1 mode shift, UE/SO/SUE
 assignment, LUTM, junctions, ABM/bid-rent research modules, calibration with GEH, and a
 fully offline web app.
 

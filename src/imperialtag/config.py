@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .params import DISCOUNT_VINTAGES, get as parameter
+
 SCHEMA = "imperialtag.scenario/1"
 
 # Repository / package locations -------------------------------------------------
@@ -21,12 +23,15 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_DIR.parents[1]
 
 DEFAULT_ASSUMPTIONS: dict[str, Any] = {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
-    "days_per_year": 300,
+    # HM Treasury discounting from 28 October 2026 unless a scenario supplies
+    # legacy rate_1/rate_2/switch_year or an explicit schedule.
+    "discount": {"vintage": "2026",
+                 "horizon_years": int(parameter("discount.horizon_years"))},
+    "days_per_year": int(parameter("appraisal.days_per_year")),
     "values": {
-        "vot_business_hr": 35.0,
-        "vot_commute_hr": 7.0,
-        "vot_leisure_hr": 7.0,
+        "vot_business_hr": float(parameter("values.vot_business_hr")),
+        "vot_commute_hr": float(parameter("values.vot_commute_hr")),
+        "vot_leisure_hr": float(parameter("values.vot_leisure_hr")),
         "walk_weight": 2.0,
         "wait_weight": 2.0,
         "interchange_penalty_min": 8.0,
@@ -97,14 +102,10 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "optimism_bias_pct": 40.0,
         "demand_growth_pct_per_year": 1.0,
         "land_use_growth": {"population_pct": 0.0, "employment_pct": 0.0},
-        "externality_gbp_per_vkm": {
-            "ghg": 0.045,
-            "air_quality": 0.048,
-            "noise": 0.014,
-            "congestion": 0.30,
-            "accidents": 0.06,
-        },
-        "price_base": 2026,
+        "externality_gbp_per_vkm": dict(
+            parameter("appraisal.externality_gbp_per_vkm")),
+        "price_base": int(parameter("appraisal.price_base")),
+        "vfm_framework": "2024",
         "ramp_up": [0.6, 0.85, 1.0],
     },
 }
@@ -265,6 +266,31 @@ def validate_scenario(sc: dict) -> list[str]:
                     errors.append(f"'assumptions.appraisal.{field}' must be >= {minimum}")
         discount = assumptions.get("discount")
         if isinstance(discount, dict):
+            vintage = discount.get("vintage")
+            if vintage is not None and vintage not in DISCOUNT_VINTAGES:
+                errors.append("'assumptions.discount.vintage' must be one of "
+                              + ", ".join(sorted(DISCOUNT_VINTAGES)))
+            if "schedule" in discount:
+                schedule = discount["schedule"]
+                if not isinstance(schedule, list) or not schedule:
+                    errors.append("'assumptions.discount.schedule' must be a non-empty "
+                                  "list of [until_year, rate] pairs")
+                else:
+                    previous = 0.0
+                    for i, row in enumerate(schedule):
+                        try:
+                            until, rate = float(row[0]), float(row[1])
+                        except (TypeError, ValueError, IndexError, KeyError):
+                            errors.append(f"'assumptions.discount.schedule[{i}]' must be "
+                                          "an [until_year, rate] pair")
+                            continue
+                        if not math.isfinite(until) or until <= previous:
+                            errors.append(f"'assumptions.discount.schedule[{i}]' until_year "
+                                          "must be finite and increasing")
+                        if not math.isfinite(rate) or rate <= -1.0:
+                            errors.append(f"'assumptions.discount.schedule[{i}]' rate must "
+                                          "be finite and > -1")
+                        previous = until
             for field in ("rate_1", "rate_2"):
                 if field not in discount:
                     continue

@@ -3,7 +3,8 @@ Public Accounts, AMCB, SDI, VfM, Monte Carlo and Tornado.
 
 All values are in real 2026 prices.  Benefits and costs are annual streams in
 GBP millions unless stated otherwise; discounting uses the HM Treasury Green
-Book profile (3.5% for years 0-30, 3.0% for years 31-60).
+Book schedule (the 2026 revision by default: 3.0% to year 30, 2.5% to year 75,
+2.25% after; legacy two-rate profiles remain selectable).
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ import numpy as np
 from .generalised_cost import MODES, PURPOSES
 from .distribution import DemandResult
 from .healthy_streets import appraisal_summary, cycle_safety_factor
+from .params import DISCOUNT_VINTAGES
 from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, sdi_a42
+from .vfm import vfm_summary
 
 HORIZON_DEFAULT = 60
 
@@ -24,18 +27,68 @@ HORIZON_DEFAULT = 60
 # Discounting and standard appraisal maths
 # ---------------------------------------------------------------------------
 def discount_factors(rate_1: float = 0.035, rate_2: float = 0.030, switch_year: int = 30,
-                     horizon_years: int = 60, include_year_zero: bool = False) -> np.ndarray:
-    """HM Treasury Green Book discount factors for years 0..horizon."""
+                     horizon_years: int = 60, include_year_zero: bool = False,
+                     schedule=None) -> np.ndarray:
+    """HM Treasury Green Book discount factors for years 0..horizon.
+
+    ``schedule`` overrides the two-rate form: an ordered sequence of
+    ``(until_year, rate)`` segments, e.g. the 2026 revision.  The two-rate
+    arguments keep their v2.0 defaults so existing callers are unchanged.
+    """
     # Coerce here so a scenario loaded from JSON with numeric strings still works.
     rate_1, rate_2 = float(rate_1), float(rate_2)
     switch_year, horizon_years = float(switch_year), int(horizon_years)
+    segments = (tuple((float(y), float(r)) for y, r in schedule) if schedule
+                else ((switch_year, rate_1), (math.inf, rate_2)))
     years = range(0, horizon_years + 1) if include_year_zero else range(1, horizon_years + 1)
     out = []
     for t in years:
-        a = min(t, switch_year)
-        b = max(0, t - switch_year)
-        out.append(1.0 / ((1.0 + rate_1) ** a * (1.0 + rate_2) ** b))
+        factor, previous, last_rate = 1.0, 0.0, 0.0
+        for until, rate in segments:
+            if rate <= -1.0:
+                raise ValueError("discount rate must be > -1")
+            span = min(float(t), until) - previous
+            if span > 0:
+                factor /= (1.0 + rate) ** span
+            previous, last_rate = until, rate
+            if previous >= t:
+                break
+        if previous < t:  # a schedule shorter than the horizon keeps its last rate
+            factor /= (1.0 + last_rate) ** (t - previous)
+        out.append(factor)
     return np.array(out, dtype=float)
+
+
+def discount_schedule(discount: dict) -> tuple[tuple[float, float], ...]:
+    """Ordered (until_year, rate) segments for a scenario discount block.
+
+    An explicit ``schedule`` wins; otherwise explicit legacy rates
+    (``rate_1``/``rate_2``/``switch_year``) win; otherwise the named ``vintage``
+    resolves (2026 by default).
+    """
+    schedule = discount.get("schedule")
+    if schedule:
+        return tuple((float(until), float(rate)) for until, rate in schedule)
+    if any(k in discount for k in ("rate_1", "rate_2", "switch_year")):
+        return ((float(discount.get("switch_year", 30)),
+                 float(discount.get("rate_1", 0.035))),
+                (math.inf, float(discount.get("rate_2", 0.030))))
+    vintage = str(discount.get("vintage", "2026"))
+    return tuple(DISCOUNT_VINTAGES.get(vintage, DISCOUNT_VINTAGES["2026"]))
+
+
+def discount_segments(schedule, horizon_years: int) -> list[list[float]]:
+    """Segments truncated at the horizon, with adjacent equal rates merged."""
+    rows: list[list[float]] = []
+    for until, rate in schedule:
+        end = min(float(until), float(horizon_years))
+        if end <= 0 or (rows and end <= rows[-1][0]):
+            continue
+        if rows and rows[-1][1] == float(rate):
+            rows[-1][0] = end
+        else:
+            rows.append([end, float(rate)])
+    return rows
 
 
 def rule_of_half(T0: np.ndarray, T1: np.ndarray, GC0: np.ndarray,
@@ -735,7 +788,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     c1_samples: list[np.ndarray] = []
     growth = float(appraisal["demand_growth_pct_per_year"]) / 100.0
     ramp = ramp_profile(horizon, appraisal.get("ramp_up", [1.0]))
-    df = discount_factors(disc["rate_1"], disc["rate_2"], disc["switch_year"], horizon)
+    df = discount_factors(horizon_years=horizon, schedule=discount_schedule(disc))
 
     n = len(demand.zone_ids)
     user_by_purpose_daily = {p: 0.0 for p in PURPOSES}
@@ -1106,6 +1159,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         ],
     }
 
+    framework = str(appraisal.get("vfm_framework", "2024"))
+    vfm_block = vfm_summary(bcr, framework=framework)
+
     return {
         "npv": npv_block,
         "user_benefits_m": {p: round(purpose_pv[p] / 1e6, 4) for p in PURPOSES}
@@ -1118,7 +1174,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                     "capex_total_m": round(capex_total_m, 4),
                     "opex_m": round(pv_opex / 1e6, 4),
                     "total_m": round(pv_costs / 1e6, 4)},
-        "vfm": vfm_rating(bcr),
+        "vfm": vfm_block["category"],
+        "vfm_detail": vfm_block,
         "tee": {"caption": "Transport Economic Efficiency (TEE), GBP m PV, 2026 prices",
                 "columns": ["Line item", "Business", "Commuter", "Leisure", "Total"],
                 "rows": tee_rows, "total": tee_total},
@@ -1144,8 +1201,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "price_base": int(appraisal.get("price_base", 2026)),
         "days_per_year": int(days),
         "horizon_years": horizon,
-        "discount": {"rate_1": disc["rate_1"], "rate_2": disc["rate_2"],
-                     "switch_year": disc["switch_year"]},
+        "discount": {"vintage": disc.get("vintage"),
+                     "segments": discount_segments(discount_schedule(disc), horizon),
+                     "horizon_years": horizon},
         "cv": cv_block,
         "emdss": emdss,
         "future_mobility": future_mobility,

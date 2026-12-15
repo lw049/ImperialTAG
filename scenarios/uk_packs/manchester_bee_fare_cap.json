@@ -49,7 +49,7 @@
     {"id": "bus-17-scheme", "name": "Bee 17 with £2 cap and integrated Hopper", "mode": "bus", "stops": ["st-mcr-piccadilly", "st-oldham", "st-rochdale"], "headway_min": 8, "speed_kmh": 18, "fare": 2.0, "in_base": false, "in_scheme": true, "policy_target": true, "interchange_penalty_min": 3}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 34.0,

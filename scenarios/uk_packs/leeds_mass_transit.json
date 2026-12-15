@@ -51,7 +51,7 @@
     {"id": "leeds-lrt", "name": "Leeds Mass Transit LRT corridor", "mode": "rail", "stops": ["st-leeds", "st-holbeck-lrt", "st-hunslet-moor", "st-white-rose-lrt", "st-middleton-lrt", "st-st-james-lrt"], "headway_min": 6, "speed_kmh": 30, "fare": 2.4, "in_base": false, "in_scheme": true, "policy_target": true}
   ],
   "assumptions": {
-    "discount": {"rate_1": 0.035, "rate_2": 0.030, "switch_year": 30, "horizon_years": 60},
+    "discount": {"vintage": "2026", "horizon_years": 60},
     "days_per_year": 300,
     "values": {
       "vot_business_hr": 34.0,

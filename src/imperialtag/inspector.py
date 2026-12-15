@@ -20,7 +20,8 @@ import math
 
 import numpy as np
 
-from .cba import discount_factors, ramp_profile
+from .cba import (discount_factors, discount_schedule, discount_segments,
+                  ramp_profile)
 from .distribution import furness, trip_ends
 from .generalised_cost import MODES, PURPOSES, generalised_cost, vot_gbp_per_hour
 from .nested_logit import (DEFAULT_NESTS, compensating_variation, inclusive_values,
@@ -43,7 +44,8 @@ def _profile_sum(run: dict) -> float:
     disc = assumptions["discount"]
     appraisal = assumptions["appraisal"]
     horizon = int(run["appraisal"]["horizon_years"])
-    df = discount_factors(disc["rate_1"], disc["rate_2"], disc["switch_year"], horizon)
+    schedule = discount_schedule(disc)
+    df = discount_factors(horizon_years=horizon, schedule=schedule)
     growth = float(appraisal["demand_growth_pct_per_year"]) / 100.0
     ramp = ramp_profile(horizon, appraisal.get("ramp_up", [1.0]))
     return float(np.sum(df * (1.0 + growth) ** np.arange(horizon) * ramp))
@@ -211,14 +213,18 @@ def trace_od(run: dict, origin: str, destination: str, purpose: str = "commute",
 
     annual = roh * days
     pv_m = annual * profile / 1e6
+    segments = discount_segments(
+        discount_schedule(scenario["assumptions"]["discount"]),
+        int(appraisal["horizon_years"]))
     steps.append({
         "n": 7, "id": "discount", "title": "60-year Green Book discount sum",
         "formula": ("PV = RoH * days_per_year * sum_t df_t (1+g)^t ramp_t; "
-                    "df_t = 1/((1.035)^min(t,30) (1.03)^max(0,t-30))"),
+                    "df_t compounds the discount segments below"),
         "inputs": {"profile_sum": _num(profile, 8),
-                   "rate_1": scenario["assumptions"]["discount"]["rate_1"],
-                   "rate_2": scenario["assumptions"]["discount"]["rate_2"],
-                   "switch_year": scenario["assumptions"]["discount"]["switch_year"],
+                   "rate_1": segments[0][1],
+                   "rate_2": segments[1][1] if len(segments) > 1 else segments[0][1],
+                   "switch_year": segments[0][0],
+                   "discount_segments": segments,
                    "horizon_years": appraisal["horizon_years"]},
         "result": f"PV = £{pv_m:,.6f}m for this O-D pair",
         "units": "GBP m PV",
