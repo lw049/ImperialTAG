@@ -6,7 +6,28 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 ## [Unreleased]
 
-v3.0 platform work. See `ROADMAP.md`.
+v3.0 platform and ecosystem work. See `ROADMAP.md`.
+
+## [2.5.0] - 2026-12-16
+
+Workspace and governance release: the v2.4 blocks are visible in the workspace,
+the API is versioned, and the packaging and community files are in place.
+
+### Added
+
+- Versioned `/api/v1/...` aliases for every workspace route; the unversioned
+  paths still work.
+- Workspace cards for the VfM levels, Carbon Summary Table, place-based
+  analysis and the E1 evaluation plan.
+- Governance kit: code of conduct, security policy, citation metadata,
+  issue/PR templates and an ADR log.
+- Print stylesheet for the appraisal pack.
+
+### Changed
+
+- Python 3.11+ (3.10 is end of life). CI covers 3.11-3.14 on Ubuntu and 3.12 on
+  Windows, with ruff and coverage.
+- `ruff.toml` lint configuration.
 
 ## [2.4.0] - 2026-12-16
 
