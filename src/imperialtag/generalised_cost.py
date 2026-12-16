@@ -415,6 +415,7 @@ class TransportModel:
     values: dict
     legs: dict[str, dict[str, dict[tuple[str, str], Leg]]] = field(default_factory=dict)
     _path_cache: dict = field(default_factory=dict, repr=False)
+    _segment_cache: dict = field(default_factory=dict, repr=False)
     # None derives the switch from this variant's own services/targets; run_model
     # passes one scenario-wide flag so base and scheme always share the choice set.
     cycle_enabled: bool | None = None
@@ -454,6 +455,21 @@ class TransportModel:
     def available_modes(self, purpose: str = "commute") -> list[str]:
         return [m for m in MODES if self.legs.get(purpose, {}).get(m)]
 
+    def _service_segments(self) -> dict[str, list[tuple[str, str, float]]]:
+        """Per-service consecutive-stop segments and lengths (km), computed once."""
+        if "segments" not in self._segment_cache:
+            coords = {sid: (float(st["lon"]), float(st["lat"]))
+                      for sid, st in self.stations.items()}
+            segments = {}
+            for service in self.services:
+                stops = service.get("stops", [])
+                segments[service["id"]] = [
+                    (a, b, haversine_m(*coords[a], *coords[b]) / 1000.0)
+                    for a, b in zip(stops[:-1], stops[1:])
+                    if a in coords and b in coords]
+            self._segment_cache["segments"] = segments
+        return self._segment_cache["segments"]
+
     # -- path size -------------------------------------------------------
     def path_links(self, purpose: str = "commute") -> dict[tuple[str, str], dict[str, dict]]:
         """Per OD pair, each available mode's link->length footprint.
@@ -464,9 +480,7 @@ class TransportModel:
         """
         if purpose in self._path_cache:
             return self._path_cache[purpose]
-        svc = {s["id"]: s for s in self.services}
-        coords = {sid: (float(st["lon"]), float(st["lat"]))
-                  for sid, st in self.stations.items()}
+        segments_by_service = self._service_segments()
         out: dict[tuple[str, str], dict[str, dict]] = {}
         for mode in MODES:
             for (o, d), leg in self.legs.get(purpose, {}).get(mode, {}).items():
@@ -477,12 +491,8 @@ class TransportModel:
                     links[("car", o, d)] = max(float(leg.distance_km), 1e-6)
                 else:
                     for sid in leg.services:
-                        stops = svc.get(sid, {}).get("stops", [])
-                        for a, b in zip(stops[:-1], stops[1:]):
-                            if a not in coords or b not in coords:
-                                continue
+                        for a, b, km in segments_by_service.get(sid, ()):
                             key = (a, b) if a <= b else (b, a)
-                            km = haversine_m(*coords[a], *coords[b]) / 1000.0
                             links[key] = links.get(key, 0.0) + km
                 if not links:
                     continue

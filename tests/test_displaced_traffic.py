@@ -90,3 +90,32 @@ def test_run_model_reports_displaced_traffic(toy_scenario):
     assert block["net_vkm"] == pytest.approx(
         block["induced_vkm"] - block["displaced_vkm"], abs=1e-3)
     assert 1 <= len(block["top_links"]) <= block["n_links"]
+
+
+def test_displaced_traffic_reuses_one_network_when_availability_matches(monkeypatch):
+    from imperialtag import assignment
+
+    calls = []
+    real = assignment.build_od_network
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(assignment, "build_od_network", counting)
+    od_base = np.array([[0.0, 100.0, 50.0], [80.0, 0.0, 30.0], [20.0, 10.0, 0.0]])
+    out = displaced_car_traffic(_zones(), _costs(), _costs() * 0.9, od_base,
+                                od_base * 0.9, k=1)
+    assert len(calls) == 1
+    assert out["n_links"] > 0
+
+
+def test_reused_network_carries_the_scheme_demand():
+    zones, costs = _zones(), _costs()
+    od_base = np.array([[0.0, 100.0, 50.0], [80.0, 0.0, 30.0], [20.0, 10.0, 0.0]])
+    od_scheme = od_base * 0.5
+    base = build_od_network(zones, costs, k=1, od_matrix=od_base)
+    fresh = build_od_network(zones, costs * 0.9, k=1, od_matrix=od_scheme)
+    position = {zone["id"]: i for i, zone in enumerate(zones)}
+    reused = np.array([od_scheme[position[o], position[d]] for o, d in base["od_pairs"]])
+    np.testing.assert_allclose(reused, fresh["od_flows"])

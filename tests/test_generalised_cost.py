@@ -97,3 +97,9 @@ def test_scheme_never_worsens_generalised_cost(toy_scenario):
                 if c1 is None or not (math.isfinite(c0) and math.isfinite(c1)):
                     continue
                 assert c1 <= c0 + 1e-9, (purpose, mode, key, c0, c1)
+
+
+def test_service_segments_are_cached(toy_scenario):
+    model = run_model(toy_scenario, use_osm=False)["base_model"]
+    first = model._service_segments()
+    assert first and first is model._service_segments()

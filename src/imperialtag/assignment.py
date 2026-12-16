@@ -646,8 +646,18 @@ def displaced_car_traffic(zones: list[dict], cost_base, cost_scheme,
     scheme_arr = _demand_array(scheme_od, ids) / occupancy
     base_net = build_od_network(zones, cost_base, k=k, speed_kmh=speed_kmh,
                                 od_matrix=base_arr)
-    scheme_net = build_od_network(zones, cost_scheme, k=k, speed_kmh=speed_kmh,
-                                  od_matrix=scheme_arr)
+    base_avail = np.isfinite(_cost_array(cost_base, ids))
+    scheme_avail = np.isfinite(_cost_array(cost_scheme, ids))
+    if np.array_equal(base_avail, scheme_avail):
+        # The same reachable OD pairs give the same path set, so only the demand
+        # differs: reuse the network instead of running every Dijkstra twice.
+        position = {zone_id: i for i, zone_id in enumerate(ids)}
+        scheme_net = {**base_net,
+                      "od_flows": np.array([scheme_arr[position[o], position[d]]
+                                            for o, d in base_net["od_pairs"]], dtype=float)}
+    else:
+        scheme_net = build_od_network(zones, cost_scheme, k=k, speed_kmh=speed_kmh,
+                                      od_matrix=scheme_arr)
     base_ids = [link.id for link in base_net["links"]]
     if base_ids != [link.id for link in scheme_net["links"]]:
         raise ValueError("base and scheme networks must share link geometry")
