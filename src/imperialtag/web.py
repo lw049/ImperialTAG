@@ -22,8 +22,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
-from .config import (PROJECT_ROOT, SLUG_RE, ScenarioError, apply_overrides, load_scenario,
-                     normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
+from .config import (SLUG_RE, ScenarioError, apply_overrides, load_scenario,
+                     normalise_scenario, outputs_dir, save_scenario, scenarios_dir,
+                     validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
 from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
                           discard_body, is_local_host)
@@ -190,7 +191,7 @@ def scenario_summary(slug: str) -> dict | None:
         return _summary_from_result(cached)
     if slug in _SUMMARY_CACHE:
         return _SUMMARY_CACHE[slug]
-    path = PROJECT_ROOT / "outputs" / slug / "result.json"
+    path = outputs_dir() / slug / "result.json"
     if not path.is_file():
         return None
     try:
@@ -271,7 +272,7 @@ def create_scenario(raw) -> dict:
         _SUMMARY_CACHE.pop(slug, None)
     with _RUN_LOCK:
         result = evaluate(slug, {})
-        out_dir = PROJECT_ROOT / "outputs" / slug
+        out_dir = outputs_dir() / slug
         write_outputs(result["_run"], public_result(result), out_dir)
         with open(out_dir / "state.json", "r", encoding="utf-8") as fh:
             return json.load(fh)
@@ -320,7 +321,7 @@ def delete_scenario(slug: str) -> dict:
             raise ApiError(404, f"Scenario not found: {slug}")
         path.unlink()
         with _RUN_LOCK:  # wait for an in-flight export of this folder
-            shutil.rmtree(PROJECT_ROOT / "outputs" / slug, ignore_errors=True)
+            shutil.rmtree(outputs_dir() / slug, ignore_errors=True)
     _evict(slug)
     _SUMMARY_CACHE.pop(slug, None)
     return {"deleted": slug}
@@ -734,7 +735,7 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         with _RUN_LOCK:
             result = evaluate(slug, {})
             run = result["_run"]
-            out_dir = PROJECT_ROOT / "outputs" / slug
+            out_dir = outputs_dir() / slug
             manifest = write_outputs(run, public_result(result), out_dir)
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

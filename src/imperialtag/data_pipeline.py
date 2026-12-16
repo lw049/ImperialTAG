@@ -68,7 +68,11 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # ---------------------------------------------------------------------------
 def data_dir(root: Path | None = None) -> Path:
     root = root or PROJECT_ROOT
-    d = Path(os.environ.get("IMPERIALTAG_DATA", root / "data")) / "cache"
+    base = root / "data"
+    if root == PROJECT_ROOT and not base.is_dir():
+        # A wheel install has no data beside the package: use the cwd.
+        base = Path.cwd() / "data"
+    d = Path(os.environ.get("IMPERIALTAG_DATA", base)) / "cache"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

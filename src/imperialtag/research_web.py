@@ -114,6 +114,10 @@ def api_bid_rent(payload: dict) -> dict:
     bidders_payload = payload.get("bidders") or []
     if not zones_payload or not bidders_payload:
         raise ValueError("zones and bidders must both be non-empty")
+    # The market is O(zones x bidders x iterations): cap it at the HTTP boundary.
+    limit = 200
+    if len(zones_payload) > limit or len(bidders_payload) > limit:
+        raise ValueError(f"at most {limit} zones and {limit} bidders are accepted")
     zones = [
         Zone(id=str(z.get("id", f"zone-{i}")),
              accessibility=float(z["accessibility"]),
@@ -135,7 +139,7 @@ def api_bid_rent(payload: dict) -> dict:
         reserve_rent=float(payload.get("reserve_rent", 0.0)),
         outside_utility=float(payload.get("outside_utility", 0.0)),
         step=float(payload.get("step", 1.0)),
-        max_iter=min(max(int(payload.get("max_iter", 1000)), 1), 10_000),
+        max_iter=min(max(int(payload.get("max_iter", 1000)), 1), 1_000),
     )
     summary = result.summary()
     summary["allocation"] = result.allocation

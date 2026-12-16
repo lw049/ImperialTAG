@@ -111,6 +111,7 @@ SPEC: dict = {
                               parameters=[_QUERY[k] for k in
                                           ("scenario", "origin", "destination", "purpose")],
                               errors=True),
+        "/api/v1/research/meta": _get("Research Lab metadata", "research"),
         "/api/v1/research/{tool}": {
             **_get("Research Lab tool output for a scenario", "research",
                   parameters=[_QUERY["tool"], _QUERY["scenario"]], errors=True),

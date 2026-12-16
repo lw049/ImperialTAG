@@ -94,7 +94,7 @@ def test_openapi_is_self_consistent():
             continue
         assert path.replace("/api/v1", "/api") in {
             "/api/health", "/api/data", "/api/scenarios", "/api/evaluate",
-            "/api/suggest", "/api/derive"}, path
+            "/api/suggest", "/api/derive", "/api/research/meta"}, path
 
 
 def test_non_local_host_is_rejected(server):

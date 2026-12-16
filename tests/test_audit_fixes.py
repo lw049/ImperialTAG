@@ -231,3 +231,15 @@ def test_save_scenario_does_not_reuse_a_predictable_tmp_file(tmp_path):
     save_scenario(template_scenario("Atomic"), tmp_path / "sc.json")
     assert trap.read_text(encoding="utf-8") == "do not touch"
     assert (tmp_path / "sc.json").is_file()
+
+def test_paths_fall_back_to_the_working_directory(monkeypatch, tmp_path):
+    from imperialtag import config, data_pipeline
+
+    monkeypatch.delenv("IMPERIALTAG_SCENARIOS", raising=False)
+    monkeypatch.delenv("IMPERIALTAG_DATA", raising=False)
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path / "not-a-checkout")
+    monkeypatch.setattr(data_pipeline, "PROJECT_ROOT", tmp_path / "not-a-checkout")
+    monkeypatch.chdir(tmp_path)
+    assert config.scenarios_dir() == tmp_path / "scenarios"
+    assert config.outputs_dir() == tmp_path / "outputs"
+    assert data_pipeline.data_dir() == tmp_path / "data" / "cache"

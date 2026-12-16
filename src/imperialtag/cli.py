@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import (PROJECT_ROOT, ScenarioError, load_scenario, save_scenario,
+from .config import (ScenarioError, load_scenario, outputs_dir, save_scenario,
                      scenarios_dir, template_scenario)
 from .data_pipeline import DATASETS, ensure_all, load_manifest, verify_cache
 from .model import run_model
@@ -71,7 +71,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         ensure_all(online=True)
     run = run_model(scenario)
     result = assemble_result(run)
-    out_dir = Path(args.out) if args.out else PROJECT_ROOT / "outputs" / scenario["slug"]
+    out_dir = Path(args.out) if args.out else outputs_dir() / scenario["slug"]
     manifest = write_outputs(run, result, out_dir)
     if args.json:
         public = {k: v for k, v in result.items() if k != "report_markdown"}
@@ -244,7 +244,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 
     scenario = load_scenario(args.scenario)
     result = assemble_result(run_model(scenario, use_osm=not args.no_osm))
-    default_dir = PROJECT_ROOT / "outputs" / scenario["slug"]
+    default_dir = outputs_dir() / scenario["slug"]
     if args.format == "pptx":
         out = Path(args.out) if args.out else default_dir / "presentation.pptx"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -274,7 +274,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 sc = load_scenario(path)
                 run = run_model(sc)
                 result = assemble_result(run)
-                out = PROJECT_ROOT / "outputs" / sc["slug"]
+                out = outputs_dir() / sc["slug"]
                 m = write_outputs(run, result, out)
                 print(f"  scenario {sc['slug']:<16} BCR {_fmt(result['kpis']['bcr'], '.2f')}  "
                       f"{len(m['files'])} files -> {out}")

@@ -28,7 +28,9 @@ def studio_env(tmp_path, monkeypatch):
     scenarios = tmp_path / "scenarios"
     scenarios.mkdir()
     monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
-    monkeypatch.setattr(web, "PROJECT_ROOT", tmp_path)
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    monkeypatch.setattr(web, "outputs_dir", lambda: outputs)
     web._CACHE.clear()
     web._SUMMARY_CACHE.clear()
     web._SUGGEST_CACHE.clear()

@@ -384,3 +384,13 @@ def test_research_server_rejects_chunked_bodies(server):
 
     r = requests.post(server + "/api/research/bid-rent", data=body(), timeout=10)
     assert r.status_code == 400
+
+def test_bid_rent_payload_is_capped():
+    from imperialtag.research_web import api_bid_rent
+
+    zone = {"accessibility": 1.0, "supply": 10.0}
+    bidder = {"wtp_base": 10.0, "wtp_access": 1.0, "demand": 1.0}
+    with pytest.raises(ValueError, match="at most"):
+        api_bid_rent({"zones": [zone] * 201, "bidders": [bidder]})
+    with pytest.raises(ValueError, match="at most"):
+        api_bid_rent({"zones": [zone], "bidders": [bidder] * 201})

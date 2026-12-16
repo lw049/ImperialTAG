@@ -211,6 +211,7 @@ optimism bias, raw JSON sync, save-and-run, option comparison).
 | DELETE | `/api/scenarios/<slug>` | Delete a user scenario (benchmarks `wlo` and `sl11` are protected) |
 | GET | `/api/suggest?lon=&lat=&q=` | UK place/station name search, nearest NaPTAN stop and LAD/MSOA/LSOA zone |
 | GET | `/api/derive?scenario=&origin=&destination=` | Glass-box O-D derivation trace for one zone pair |
+| GET | `/api/research/meta` | Research Lab metadata (tools and dimensions) |
 | GET | `/api/research/<tool>` | Research Lab tool for a scenario: `sifting`, `switching`, `abm`, `bid-rent`, `flyvbjerg` |
 | POST | `/api/research/{abm,bid-rent,governance}` | Run a research module on a JSON payload |
 | GET | `/research` | Standalone research UI (also served on port 8601 by `research_cli serve`) |

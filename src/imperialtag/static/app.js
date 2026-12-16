@@ -336,6 +336,7 @@
     state.evalError = null;
     state.map = { ...state.map, x: 0, y: 0, k: 1, selected: null, highlight: null, view: null };
     state.derive = { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null };
+    state.research = {};
     renderAll();
     try {
       const data = await getJSON(`/api/scenario/${encodeURIComponent(slug)}`);
@@ -3022,8 +3023,10 @@
       <ol class="trace-list">${steps || '<li class="muted">No trace steps returned.</li>'}</ol>`);
   }
 
+  let deriveSeq = 0;
   async function loadDerivation() {
     if (!state.slug || !state.result) return;
+    const seq = ++deriveSeq;
     const origin = state.derive.origin;
     const destination = state.derive.destination;
     if (!origin || !destination || origin === destination) {
@@ -3036,12 +3039,16 @@
     renderAdvanced();
     try {
       const data = await getJSON(`/api/derive?scenario=${encodeURIComponent(state.slug)}&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&purpose=${encodeURIComponent(state.derive.purpose || 'commute')}`);
+      if (seq !== deriveSeq) return;  // a newer derivation took over
       state.derive.trace = data;
     } catch (error) {
+      if (seq !== deriveSeq) return;
       state.derive.error = error?.message || 'Could not load the derivation.';
     } finally {
-      state.derive.loading = false;
-      renderAdvanced();
+      if (seq === deriveSeq) {
+        state.derive.loading = false;
+        renderAdvanced();
+      }
     }
   }
 
@@ -3483,6 +3490,7 @@
     }).filter(Boolean);
   }
 
+  let placeSeq = 0;
   async function searchPlaces() {
     const input = $('#studio-place-q');
     const place = state.studio.place;
@@ -3494,20 +3502,25 @@
       renderStudio();
       return;
     }
+    const seq = ++placeSeq;
     place.busy = true;
     place.error = null;
     place.selectedIndex = null;
     renderStudio();
     try {
       const data = await getJSON(`/api/suggest?q=${encodeURIComponent(query)}`);
+      if (seq !== placeSeq) return;  // a newer search took over
       place.results = normalisePlaceResults(data);
       if (!place.results.length) place.error = 'No matching UK places were returned.';
     } catch (error) {
+      if (seq !== placeSeq) return;
       place.results = [];
       place.error = error?.message || 'The place search failed.';
     } finally {
-      place.busy = false;
-      renderStudio();
+      if (seq === placeSeq) {
+        place.busy = false;
+        renderStudio();
+      }
     }
   }
 
@@ -4187,7 +4200,10 @@
       state.studio.working = parsed;
       setJsonStatus('Applied to the form.', true);
       clearTimeout(state.studio.jsonTimer);
-      state.studio.jsonTimer = setTimeout(() => refreshStudioForm(), 450);
+      state.studio.jsonTimer = setTimeout(() => {
+        // Never replace the textarea the user is typing in.
+        if (document.activeElement?.id !== 'studio-json') refreshStudioForm();
+      }, 450);
     } catch (error) {
       setJsonStatus(`Not applied: ${error.message}`, false);
     }
@@ -4387,6 +4403,14 @@
       else if (target.matches('[data-shock-field]')) handleShockField(target);
       else if (target.id === 'studio-json') handleRawInput(target.value);
       else if (target.matches('[data-station-field]') && target.dataset.stationField !== 'interchange') handleStationField(target);
+    });
+    document.addEventListener('focusout', (event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.id === 'studio-json') {
+        // The deferred refresh was skipped while typing; do it once on leaving.
+        clearTimeout(state.studio.jsonTimer);
+        refreshStudioForm();
+      }
     });
     document.addEventListener('change', (event) => {
       const target = event.target;

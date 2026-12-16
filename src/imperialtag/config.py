@@ -143,6 +143,17 @@ def scenarios_dir(root: Path | None = None) -> Path:
     else:
         root = root or PROJECT_ROOT
         d = root / "scenarios"
+        if root == PROJECT_ROOT and not d.is_dir():
+            # A wheel install has no scenarios beside the package: use the cwd.
+            d = Path.cwd() / "scenarios"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def outputs_dir() -> Path:
+    """Default output root: the checkout's outputs/, or ./outputs for a wheel install."""
+    root = PROJECT_ROOT if (PROJECT_ROOT / "scenarios").is_dir() else Path.cwd()
+    d = root / "outputs"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
