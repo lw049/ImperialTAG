@@ -8,8 +8,8 @@ on `feat/bicycle-mode`.
 - **Accepted** - a deliberate decision, with the reason and the trigger to revisit.
 - **Partial** - the main risk is closed and the rest is accepted.
 
-Summary: **85 findings - 79 fixed, 6 accepted or partial.** The accepted ones are
-T5, T8, D8, P8, F8 and N6, explained at the end of each table and in
+Summary: **85 findings - 82 fixed, 3 accepted.** The accepted ones are
+D8, F8 and N6, explained at the end of each table and in
 [Accepted risks](#accepted-risks).
 
 Commit key: `1bd80c0` guards/census, `a1afb7d` Kendall tau and security tests,
@@ -32,7 +32,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | S5 | Unbounded research payloads (zones x bidders) | Fixed | `5d489b1` - 200 each, 1,000 iterations |
 | S6 | Predictable temp file names | Fixed | `90f45c4` - `tempfile.mkstemp` |
 
-## Test quality (6 fixed, 2 accepted)
+## Test quality (8/8)
 
 | ID | Finding | Status | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -40,10 +40,10 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | T2 | DELETE Host/Origin guards untested | Fixed | `a1afb7d` |
 | T3 | Tile tests hit the network and write the committed cache | Fixed | `1bd80c0` - downloads disabled in tests |
 | T4 | Discount schedule/vintage validation untested | Fixed | `acea866` |
-| T5 | `discard_body` fallback branches untested | Accepted | Three one-line `close_connection` branches; a stub-handler harness costs more than it protects. Revisit if body handling grows. |
+| T5 | `discard_body` fallback branches untested | Fixed | `5466283` - stub-handler tests for the three close paths and the normal drain |
 | T6 | Wall-clock asserts in correctness tests | Fixed | `f82fd1b` |
 | T7 | Export test depends on repo `outputs/` and can pass on stale files | Fixed | `f82fd1b` |
-| T8 | Assertions that cannot fail (`code in (0, 1)`, bare `assert errors`) | Accepted | Weak, not false; new tests assert specific messages. |
+| T8 | Assertions that cannot fail (`code in (0, 1)`, bare `assert errors`) | Fixed | `5466283` - exit code tied to the validation result and exact error messages asserted |
 
 ## Data integrity (7 fixed, 1 accepted)
 
@@ -58,7 +58,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | D7 | Manifest stored a machine-specific absolute path | Fixed | `8ef7d65` - repo-relative POSIX paths |
 | D8 | `study_area` is documented and carried but read by no code | Accepted | It bounds the scheme for a human reader and is asserted by scenario tests. Revisit when the map or data fetch consumes it. |
 
-## Performance (7 fixed, 1 partial)
+## Performance (8/8)
 
 | ID | Finding | Status | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | P5 | ASC calibration never converged and saturated the logit | Fixed | `6430fb6` - Newton step + feasible-target projection |
 | P6 | Path-size segments recomputed per OD pair and purpose | Fixed | `eb2e88d` - cached per service |
 | P7 | Run cache bounded by entry count, not bytes | Fixed | `90f45c4` - byte budget, base run pinned, pre-run key |
-| P8 | Whole workspace re-renders on every slider tick | Partial | `f541ad4` - the expensive Leaflet rebuild is now lazy; the remaining panels are cheap HTML strings |
+| P8 | Whole workspace re-renders on every slider tick | Fixed | `f541ad4` map lazy; `5466283` every tab renders only when visible |
 
 ## Frontend (9 fixed, 1 accepted)
 
@@ -158,17 +158,12 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 
 ## Accepted risks
 
-1. **T5, T8 (test quality):** the uncovered `discard_body` branches are one-line
-   connection closes, and the weak assertions are weak rather than wrong. A stub
-   handler and message-level asserts are worth adding only if that code changes.
-2. **D8 (`study_area`):** it is schema documentation for the scheme extent. If the
+1. **D8 (`study_area`):** it is schema documentation for the scheme extent. If the
    map or the data fetch starts using it, this becomes a bug, not an accepted field.
-3. **P8 (re-render):** the map is now lazy; the remaining panels build HTML strings,
-   which is cheap at the supported scale. Revisit if a panel starts doing DOM-heavy work.
-4. **F8 (no behavioural JS test):** there is no DOM harness in the project. The
+2. **F8 (no behavioural JS test):** there is no DOM harness in the project. The
    escaping and queue logic are reviewed, syntax-checked and covered by design
    invariants; a headless browser would be the next step.
-5. **N6 (λ/β):** only reachable by tuning `logsum_beta` away from `logit_lambda`, which
+3. **N6 (λ/β):** only reachable by tuning `logsum_beta` away from `logit_lambda`, which
    no scenario does. The fix changes the demand API and every benchmark, so it is
    deferred until that parameter is actually used.
 
