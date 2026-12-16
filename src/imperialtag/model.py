@@ -417,41 +417,38 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
         c1 = (_extended_cost_stack(scheme_model, purpose) if extended
               else _cost_stack(scheme_model, purpose))
         T0 = demand.purposes[purpose]["arrays"]["T0"]
-        for i in range(c0.shape[0]):
-            for j in range(c0.shape[1]):
-                row0, row1 = c0[i, j], c1[i, j]
-                if i == j or not (np.isfinite(row0).any() and np.isfinite(row1).any()):
+        n = c0.shape[0]
+        v0 = np.where(np.isfinite(c0), -lam * c0, -np.inf).reshape(n * n, len(modes))
+        v1 = np.where(np.isfinite(c1), -lam * c1, -np.inf).reshape(n * n, len(modes))
+        weight = T0.ravel().astype(float)
+        diagonal = np.zeros(n * n, dtype=bool)
+        diagonal[::n + 1] = True  # i == j cells are intrazonal
+        weight[diagonal | ~np.isfinite(v0).any(axis=1) | ~np.isfinite(v1).any(axis=1)
+               | (weight <= 0)] = 0.0
+        weight_total += float(weight.sum())
+        comparison = nested_logit.compare_models_matrix(v0, v1, modes, nests, mu, lam)
+        for key, matrix in (("mnl_base", comparison["mnl"]["shares_base"]),
+                            ("mnl_scheme", comparison["mnl"]["shares_scheme"]),
+                            ("nl_base", comparison["nested"]["shares_base"]),
+                            ("nl_scheme", comparison["nested"]["shares_scheme"])):
+            acc[key] += (matrix * weight[:, None]).sum(axis=0)
+        cv_mnl += float((comparison["mnl"]["cv"] * weight).sum())
+        cv_nl += float((comparison["nested"]["cv"] * weight).sum())
+        if sigma > 0:  # the simulated model is opt-in and stays per-cell
+            for row in np.where(weight > 0)[0]:
+                i, j = divmod(int(row), n)
+                common = {m: float(c0[i, j, k]) for k, m in enumerate(modes)
+                          if np.isfinite(c0[i, j, k]) and np.isfinite(c1[i, j, k])}
+                if not common:
                     continue
-                weight = float(T0[i, j])
-                if weight <= 0:
-                    continue
-                v0 = {m: -lam * float(row0[k]) for k, m in enumerate(modes)
-                      if np.isfinite(row0[k])}
-                v1 = {m: -lam * float(row1[k]) for k, m in enumerate(modes)
-                      if np.isfinite(row1[k])}
-                comparison = nested_logit.compare_models(v0, v1, nests, mu, lam)
-                weight_total += weight
-                for key, shares in (("mnl_base", comparison["mnl"]["shares_base"]),
-                                    ("mnl_scheme", comparison["mnl"]["shares_scheme"]),
-                                    ("nl_base", comparison["nested"]["shares_base"]),
-                                    ("nl_scheme", comparison["nested"]["shares_scheme"])):
-                    for k, mode in enumerate(modes):
-                        acc[key][k] += weight * shares.get(mode, 0.0)
-                cv_mnl += weight * comparison["mnl"]["cv"]
-                cv_nl += weight * comparison["nested"]["cv"]
-                if sigma > 0:
-                    common = {m: float(row0[k]) for k, m in enumerate(modes)
-                              if np.isfinite(row0[k]) and np.isfinite(row1[k])}
-                    if common:
-                        mixed = mixed_logit.compare_with_mnl(
-                            common,
-                            {m: float(row1[modes.index(m)]) for m in common},
-                            {m: sigma for m in common}, draws=draws)
-                        for key, mode_shares in (("mx_base", mixed["mixed"]["shares_base"]),
-                                                 ("mx_scheme", mixed["mixed"]["shares_scheme"])):
-                            for m, share in mode_shares.items():
-                                acc[key][modes.index(m)] += weight * share
-                        cv_mixed += weight * mixed["mixed"]["cv"]
+                mixed = mixed_logit.compare_with_mnl(
+                    common, {m: float(c1[i, j, modes.index(m)]) for m in common},
+                    {m: sigma for m in common}, draws=draws)
+                for key, mode_shares in (("mx_base", mixed["mixed"]["shares_base"]),
+                                         ("mx_scheme", mixed["mixed"]["shares_scheme"])):
+                    for m, share in mode_shares.items():
+                        acc[key][modes.index(m)] += weight[row] * share
+                cv_mixed += weight[row] * mixed["mixed"]["cv"]
 
     def shares(key: str) -> dict[str, float]:
         if weight_total <= 0:

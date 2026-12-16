@@ -36,6 +36,8 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 
+import numpy as np
+
 DEFAULT_NESTS: dict[str, tuple[str, ...]] = {
     "public_transport": ("rail", "bus"),
     "active": ("cycle", "walk"),
@@ -176,6 +178,102 @@ def compare_models(v0: Mapping[str, float], v1: Mapping[str, float],
         "cv_difference": nl_cv - mnl_cv,
         "share_difference_scheme": {m: nl1.get(m, 0.0) - mnl1.get(m, 0.0)
                                    for m in sorted(set(nl1) | set(mnl1))},
+    }
+
+
+def _row_logsumexp(values: np.ndarray) -> np.ndarray:
+    """Row log-sum-exp; an all -inf row stays -inf."""
+    values = np.asarray(values, dtype=float)
+    top = values.max(axis=1)
+    safe = np.where(np.isfinite(top), top, 0.0)
+    with np.errstate(divide="ignore"):
+        return safe + np.log(np.exp(values - safe[:, None]).sum(axis=1))
+
+
+def _row_softmax(values: np.ndarray) -> np.ndarray:
+    """Row softmax; an all -inf row is all zeros."""
+    values = np.asarray(values, dtype=float)
+    top = values.max(axis=1)
+    safe = np.where(np.isfinite(top), top, 0.0)
+    weights = np.exp(values - safe[:, None])
+    totals = weights.sum(axis=1, keepdims=True)
+    return np.divide(weights, totals, out=np.zeros_like(weights), where=totals > 0)
+
+
+def _nest_blocks(modes: Sequence[str], nests: Mapping[str, Sequence[str]]) -> list[tuple]:
+    """(nest name, member column indices), with a singleton for every uncovered mode."""
+    index = {m: i for i, m in enumerate(modes)}
+    blocks, covered = [], set()
+    for nest, members in nests.items():
+        columns = np.array([index[m] for m in members if m in index], dtype=int)
+        if columns.size:
+            blocks.append((str(nest), columns))
+            covered.update(columns.tolist())
+    for mode, column in index.items():
+        if column not in covered:
+            blocks.append((mode, np.array([column])))
+    return blocks
+
+
+def nested_logit_shares_matrix(utilities: np.ndarray, modes: Sequence[str],
+                               nests: Mapping[str, Sequence[str]] = DEFAULT_NESTS,
+                               mu: float = 1.0) -> np.ndarray:
+    """Batched P(m) = P(nest) * P(m | nest); non-finite utility means unavailable."""
+    mu = _check_mu(mu)
+    u = np.asarray(utilities, dtype=float)
+    u = np.where(np.isfinite(u), u, -np.inf)
+    shares = np.zeros_like(u)
+    blocks = _nest_blocks(modes, nests)
+    if not blocks or u.shape[0] == 0:
+        return shares
+    iv = np.column_stack([_row_logsumexp(u[:, columns] / mu) for _, columns in blocks])
+    p_nest = _row_softmax(mu * iv)
+    for b, (_, columns) in enumerate(blocks):
+        shares[:, columns] = _row_softmax(u[:, columns] / mu) * p_nest[:, [b]]
+    return shares
+
+
+def nested_logsum_matrix(utilities: np.ndarray, modes: Sequence[str],
+                         nests: Mapping[str, Sequence[str]] = DEFAULT_NESTS,
+                         mu: float = 1.0) -> np.ndarray:
+    """Batched expected maximum utility L = (1/mu) ln sum_nest exp(mu * IV_nest)."""
+    mu = _check_mu(mu)
+    u = np.asarray(utilities, dtype=float)
+    u = np.where(np.isfinite(u), u, -np.inf)
+    blocks = _nest_blocks(modes, nests)
+    if not blocks or u.shape[0] == 0:
+        return np.full(u.shape[0], -np.inf)
+    iv = np.column_stack([_row_logsumexp(u[:, columns] / mu) for _, columns in blocks])
+    return _row_logsumexp(mu * iv) / mu
+
+
+def compare_models_matrix(v0: np.ndarray, v1: np.ndarray, modes: Sequence[str],
+                          nests: Mapping[str, Sequence[str]] = DEFAULT_NESTS,
+                          mu: float = 0.5,
+                          cost_coefficient: float = 1.0) -> dict:
+    """Batched MNL vs nested logit: shares, logsums and CV, one row per choice."""
+    mu = _check_mu(mu)
+    if cost_coefficient <= 0:
+        raise ValueError("cost_coefficient must be positive")
+    u0 = np.where(np.isfinite(np.asarray(v0, dtype=float)), np.asarray(v0, dtype=float), -np.inf)
+    u1 = np.where(np.isfinite(np.asarray(v1, dtype=float)), np.asarray(v1, dtype=float), -np.inf)
+    mnl0, mnl1 = _row_softmax(u0), _row_softmax(u1)
+    nl0 = nested_logit_shares_matrix(u0, modes, nests, mu)
+    nl1 = nested_logit_shares_matrix(u1, modes, nests, mu)
+    with np.errstate(invalid="ignore"):
+        mnl_cv = (_row_logsumexp(u1) - _row_logsumexp(u0)) / cost_coefficient
+        nl_cv = (nested_logsum_matrix(u1, modes, nests, mu)
+                 - nested_logsum_matrix(u0, modes, nests, mu)) / cost_coefficient
+    # Rows with no available alternative have -inf logsums: report zero welfare,
+    # as the scalar implementation did by skipping them.
+    mnl_cv = np.where(np.isfinite(mnl_cv), mnl_cv, 0.0)
+    nl_cv = np.where(np.isfinite(nl_cv), nl_cv, 0.0)
+    return {
+        "mu": float(mu),
+        "mnl": {"shares_base": mnl0, "shares_scheme": mnl1, "cv": mnl_cv},
+        "nested": {"shares_base": nl0, "shares_scheme": nl1, "cv": nl_cv},
+        "share_difference_scheme": nl1 - mnl1,
+        "cv_difference": nl_cv - mnl_cv,
     }
 
 
