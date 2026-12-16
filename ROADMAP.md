@@ -15,7 +15,7 @@ do the slices in the order shown and stop after each release.
 | Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
 | Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
-| CI | `.github/workflows/tests.yml`: pytest only, Python 3.10 and 3.12 |
+| CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
 | Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
 | Working tree | Clean at `v2.4.0` on `feat/bicycle-mode` |
@@ -79,6 +79,7 @@ or claims of DfT sign-off.
 | **v2.2** | May - Jul 2027 | Evidence & calibration | Real (non-fallback) UK datasets, calibration workflow, 12+ scenario packs, bespoke uncertainty scenarios |
 | **v2.3** | Aug - Oct 2027 | Model depth | Path generation, LUTM feedback, mixed logit/tours, junction-coupled assignment |
 | **v2.4** | Nov 2027 - Jan 2028 | Distributional & place-based | A4.3 block, E1 evaluation plan, group-level SDI, portfolio comparison |
+| **v2.5** | Dec 2026 - Jan 2027 | Workspace & governance | v2.4 blocks surfaced in the workspace, WCAG 2.2 AA pass, `/api/v1` aliases, governance kit, Python 3.11-3.14 |
 | **v3.0** | Feb - Jun 2028 | Platform & ecosystem | Stable public API, plugin interface, PyPI + conda-forge, docs site, governance |
 
 **Progress (16 December 2026):** v2.0.1, v2.1.0 and v2.2.0 released. v2.2 delivered the

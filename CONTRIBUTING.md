@@ -13,7 +13,7 @@ minimal changes are worth more than large ones.
 
 ## Setup
 
-Python 3.10+ is supported at v2.4.0 (3.11+ from v3.0).
+Python 3.11+ from v2.5.0 (3.10 reached end of life in October 2026).
 
 ```powershell
 python -m pip install -e ".[dev]"

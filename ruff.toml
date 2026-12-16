@@ -1,0 +1,39 @@
+# Ruff configuration for ImperialTAG.
+#
+# Started from select = ["E", "F", "W", "I", "UP", "B"] and kept every rule the
+# current tree already passes. The rules listed under `ignore` are deferred: they
+# are real findings, but fixing them means editing source, which this change does
+# not do. Re-enable them one at a time during a dedicated cleanup pass.
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = [
+    # E501 - 177 lines exceed 100 columns; the limit applies to new code only for now.
+    "E501",
+    # E741/E702 - legacy style: ambiguous single-letter names, semicolon statements.
+    "E741",
+    "E702",
+    # F401/F541/F841 - unused imports and variables, f-strings without placeholders.
+    "F401",
+    "F541",
+    "F841",
+    # W291/W292 - trailing whitespace, missing final newline.
+    "W291",
+    "W292",
+    # I001 - imports are not uniformly sorted; `ruff check --fix` would rewrite 44 files.
+    "I001",
+    # UP015/UP017/UP031/UP035/UP037 - pyupgrade rewrites (open modes, datetime.UTC,
+    # printf formatting, deprecated imports, quoted annotations).
+    "UP015",
+    "UP017",
+    "UP031",
+    "UP035",
+    "UP037",
+    # B007/B023/B905 - zip(strict=) would change behaviour, and the loop-variable
+    # findings need a real fix, not a mechanical one.
+    "B007",
+    "B023",
+    "B905",
+]

@@ -94,7 +94,7 @@ Built at Imperial College London.
 
 ## Install
 
-Python 3.10+ with `numpy`, `matplotlib`, `networkx` and `pillow` (declared in
+Python 3.11+ with `numpy`, `matplotlib`, `networkx` and `pillow` (declared in
 `pyproject.toml`), plus `pytest` for the test suite. `python-pptx` is only needed for the
 presentation builders in `scripts/` (`pip install -e ".[deck]"`); `requests` is only
 needed for live data downloads and the online tests (`pip install -e ".[online]"`).
