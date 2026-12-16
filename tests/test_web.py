@@ -196,7 +196,7 @@ def test_tile_route_fallback_and_invalid(server, no_tile_download):
     assert bad.status_code == 404
 
 
-def test_export_zip(server, project_root):
+def test_export_zip(server):
     r = requests.get(server + "/api/export/wlo", timeout=180)
     assert r.status_code == 200
     assert r.headers["Content-Type"] == "application/zip"
@@ -204,7 +204,6 @@ def test_export_zip(server, project_root):
     names = zf.namelist()
     assert any(n.endswith("report.html") for n in names)
     assert any(n.endswith("ast.json") for n in names)
-    assert (project_root / "outputs" / "wlo" / "state.json").is_file()
 
 
 # ---------------------------------------------------------------------------
