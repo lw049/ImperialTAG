@@ -87,10 +87,8 @@ Evidence and calibration release. See `ROADMAP.md`.
 - Calibration workflow: `pivot_matrix`, `estimate_od_from_counts` and
   `validation_markdown`, plus `calibrate --matrix/--estimate/--report`.
 - Six UK policy packs (12 total), each validated by `tests/test_uk_packs.py`.
-- `uncertainty.py` and `imperialtag uncertainty` for TAG M4 proportionality and
-  bespoke scenarios.
 - `GET /api/data` and the workspace data-status panel.
-- `docs/DATA_LICENCES.md` and `docs/TAG_PARAMETERS.md`.
+- `docs/DATA_LICENCES.md`.
 
 ### Changed
 

@@ -1,7 +1,7 @@
 # ImperialTAG API
 
 - **API version:** 1.0 (`imperialtag.api.API_VERSION`), shipped with the package,
-  currently 2.5.0.
+  currently 2.6.0.
 - **Status:** stable surface. The rest of the package is internal.
 
 ## The Python API
@@ -21,7 +21,8 @@ api.zip_bundle(result, "outputs/wlo/bundle.zip")
 It re-exports scenario handling (`load_scenario`, `save_scenario`,
 `normalise_scenario`, `validate_scenario`, `apply_overrides`), the appraisal
 pipeline (`run_model`, `assemble_result`, `write_outputs`), exports
-(`csv_bundle`, `json_export`, `html_export`, `zip_bundle`), and the analysis
+(`csv_bundle`, `json_export`, `html_export`, `zip_bundle`, `pptx_export`,
+`export_formats`), and the analysis
 blocks (`carbon_summary`, `vfm_rating`, `vfm_summary`, `provenance`,
 `proportionality_assessment`, `bespoke_scenarios`, `scenario_set`,
 `option_record`, `compare_options`, `efficient_frontier`).

@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | :--- | :--- |
-| 2.x (current: 2.4.0) | Yes |
+| 2.x (latest release) | Yes |
 | < 2.0 | No |
 
 ImperialTAG supports the 2.x series on Python 3.11+. Security fixes are made on

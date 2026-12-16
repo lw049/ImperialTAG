@@ -7,19 +7,19 @@ do the slices in the order shown and stop after each release.
 
 ---
 
-## 1. Where ImperialTAG stands (verified 15 December 2026)
+## 1. Where ImperialTAG stands (verified 16 December 2026)
 
 | Evidence | Verified state |
 | :--- | :--- |
 | Version | `2.6.0` (`src/imperialtag/__init__.py`, tagged `v2.6.0`) |
-| Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
-| Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
-| Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
+| Code | 50 Python modules (~17k lines) plus an offline HTML/CSS/JS workspace |
+| Tests | 678 collected - all passing (`python -m pytest -q`) |
+| Scenarios | 16 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated and 12 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
-| Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
+| Data cache | 15 entries; 3 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
 | Working tree | Clean at `v2.6.0` on `feat/bicycle-mode` |
-| Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
+| Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT, SECURITY, CITATION; 9 files in `docs/` plus the ADR log |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
 active modes A5.1, WEI A2.1, sifting and M4 switching values, M4 uncertainty,
@@ -104,6 +104,8 @@ v3.0 (platform and ecosystem) is next.
 
 Priorities: **P0** wrong numbers / cannot release / data integrity / security ·
 **P1** decision-changing or credibility · **P2** product polish or scale · **P3** research bet.
+Many items below shipped in v2.1-v2.6; the progress line in section 4 and
+`CHANGELOG.md` are authoritative.
 Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ### TAG currency (`TAG`)

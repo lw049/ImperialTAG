@@ -29,6 +29,9 @@ the carbon task** and are deliberately not filled in here.
 
 Current ImperialTAG values are the effective defaults of
 `config.DEFAULT_ASSUMPTIONS`, which reads some of them from the `params.py` registry.
+The "ImperialTAG" column below records the values the benchmark scenarios carried
+when this audit was written; scenario files can override the defaults, so treat it
+as a snapshot, not as the current default set.
 
 ## How to uprate to 2026 prices
 

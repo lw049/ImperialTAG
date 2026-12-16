@@ -69,7 +69,7 @@ further A3 unit numbers to mark.
 | A5.1 | Active modes | Partial | `src/imperialtag/cycling.py`, `src/imperialtag/cba.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/healthy_streets.py` | `tests/test_cycling.py`, `tests/test_bicycle_mode.py`, `tests/test_latent_cycling.py` | Cycle level of service, cycle generalised cost, latent cycling demand, and health/casualty benefits feeding BCR, NPV, AST and SDI. Walking is only an access leg plus Healthy Streets scoring; no walking appraisal (MDL-03). |
 | A5.2 | Aviation appraisal | Out | - | - | Not modelled. |
 | A5.3 | Rail appraisal | Partial | `src/imperialtag/generalised_cost.py`, `src/imperialtag/distribution.py` | `tests/test_generalised_cost.py`, `tests/test_end_to_end.py` | Rail is a modelled mode (in-vehicle time, wait, walk, fares, headway, interchange). No rail-specific appraisal of crowding, reliability or rolling stock. |
-| A5.4 | Marginal external costs | Partial | `src/imperialtag/cba.py`, `src/imperialtag/config.py`, `src/imperialtag/params.py` | `tests/test_cba.py` | Per-vehicle-km values for greenhouse gases, air quality, noise, congestion and accidents, valued in the AMCB. Values are indicative assumptions, not TAG Data Book entries (TAG-02, TAG-04). |
+| A5.4 | Marginal external costs | Partial | `src/imperialtag/cba.py`, `src/imperialtag/config.py`, `src/imperialtag/params.py` | `tests/test_cba.py` | Per-vehicle-km values for greenhouse gases, air quality, noise, congestion and accidents, valued in the AMCB. Values follow TAG Data Book A5.4.2a for cars (2023 prices uprated to 2026), with carbon from A3.4.1 (TAG-02, TAG-04). |
 | A5.5 | Highway appraisal | Out | - | - | Not modelled. Car is a demand mode and BPR assignment exists under M3.1, but there is no A5.5 highway scheme appraisal. |
 
 ## M1 - Modelling principles
@@ -84,7 +84,7 @@ further A3 unit numbers to mark.
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | M2.1 | Variable demand modelling | Implemented | `src/imperialtag/distribution.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/nested_logit.py`, `src/imperialtag/mixed_logit.py`, `src/imperialtag/assignment.py` | `tests/test_distribution.py`, `tests/test_generalised_cost.py`, `tests/test_nested_demand.py`, `tests/test_mixed_logit.py`, `tests/test_strategy.py` | Doubly constrained gravity with a composite logsum, Furness IPF, incremental-logit mode shift, ASC calibration, Path Size Logit, opt-in nested-active choice, opt-in mixed logit and departure-time choice. No frequency choice or formal fitness-for-purpose tests. |
-| M2.2 | Base year matrix development | Partial | `src/imperialtag/calibration.py`, `src/imperialtag/observations.py`, `src/imperialtag/distribution.py` | `tests/test_calibration.py`, `tests/test_observations.py` | Survey record schemas (LTDS, link counts, SP, turning counts, GPS, AVL and more), count-file calibration against assigned flows with GEH/RMSE, and a GLS/IPF `estimate_od_matrix`. `estimate_od_matrix` has no direct test; no expansion factors or prior-matrix workflow (MDL-07). |
+| M2.2 | Base year matrix development | Partial | `src/imperialtag/calibration.py`, `src/imperialtag/observations.py`, `src/imperialtag/distribution.py` | `tests/test_calibration.py`, `tests/test_observations.py` | Survey record schemas (LTDS, link counts, SP, turning counts, GPS, AVL and more), count-file calibration against assigned flows with GEH/RMSE, and a GLS/IPF `estimate_od_matrix`. `estimate_od_matrix` has no direct test; a prior-matrix pivot and count-based OD estimation are wired into the calibration CLI (MDL-07). No expansion factors. |
 
 ## M3 - Assignment modelling
 
@@ -97,7 +97,7 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| M4 | Forecasting and uncertainty | Partial | `src/imperialtag/cba.py`, `src/imperialtag/sifting.py` | `tests/test_cba.py`, `tests/test_sifting.py`, `tests/test_strategy.py` | Monte Carlo (1,000 draws), Tornado, P(BCR>1)/P(BCR>2) with a CDF, a TAG three-group uncertainty log (model parameter error, national demand growth, local dependent-development risk), CAS anchors and switching values. No scenario-set builder, proportionality table or full Uncertainty Toolkit (TAG-05). |
+| M4 | Forecasting and uncertainty | Partial | `src/imperialtag/cba.py`, `src/imperialtag/sifting.py` | `tests/test_cba.py`, `tests/test_sifting.py`, `tests/test_strategy.py` | Monte Carlo (1,000 draws), Tornado, P(BCR>1)/P(BCR>2) with a CDF, a TAG three-group uncertainty log (model parameter error, national demand growth, local dependent-development risk), CAS anchors and switching values. `uncertainty.py` adds the proportionality assessment, bespoke scenario templates and a scenario-set summary; no full Uncertainty Toolkit (TAG-05). |
 
 ## M5 - Advanced modelling
 
@@ -105,7 +105,7 @@ further A3 unit numbers to mark.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | M5.1 | Modelling parking and park-and-ride | Out | - | - | Not modelled. |
 | M5.2 | Modelling smarter choices | Out | - | - | Not modelled as a smarter-choices appraisal. `strategy.py` has ICT/RTI amenity discounts and peak-pricing helpers only. |
-| M5.3 | Supplementary economic modelling | Partial | `src/imperialtag/lutm.py`, `src/imperialtag/bid_rent.py` | `tests/test_audit_fixes.py`, `tests/test_abm_bidrent.py` | Manheim LUTM loop (opt-in, base-year costs shortcut) and an endogenous bid-rent land market as research modules. LUTM has only a bounds test; neither is in the main appraisal path (MDL-02). |
+| M5.3 | Supplementary economic modelling | Partial | `src/imperialtag/lutm.py`, `src/imperialtag/bid_rent.py` | `tests/test_audit_fixes.py`, `tests/test_abm_bidrent.py` | Manheim LUTM loop (opt-in, with congestion feedback, residual convergence and elasticity estimation) and an endogenous bid-rent land market. LUTM runs in the appraisal's curriculum block (`tests/test_lutm_feedback.py`); bid-rent stays a research module (MDL-02). |
 | M5.4 | Agent-based methods and activity-based demand modelling | Partial | `src/imperialtag/tour_abm.py` | `tests/test_abm_bidrent.py` | Six-dimension policy matrix, tour chaining with cold-start emissions, space-time prisms and agent coupling. A research module, not the appraisal demand engine (MDL-05). |
 
 ## E1 - Evaluation
@@ -127,12 +127,12 @@ numbers / cannot release, **P1** decision-changing or credibility, **P2** produc
    that a legacy run reproduces v2.0 BCRs.
 2. **TAG-02 Data Book v2.03 as data (A1.3, A5.4, M2.1)** - values of time, carbon values,
    marginal external costs, deflator and parameters with cell references, version and
-   effective date. Today these are built-in assumptions (`params.py` records which ones
-   are not official).
+   effective date. `params.py` now carries verified Data Book values (values of time, car
+   marginal external costs, carbon) with provenance; the rest are marked as assumptions.
 3. **TAG-03 VfM framework (A1.1)** - the 2024 Initial/Adjusted/Indicative framework and the
    December 2026 single-BCR presentation, behind a flag, keeping the legacy bands for
    coursework comparability. `src/imperialtag/vfm.py` holds the 2024 bands; the appraisal
-   still reports the legacy rating.
+   uses them by default and the legacy rating stays selectable.
 4. **TAG-07 Coverage matrix (this document)** - keep it current each release.
 
 ### P1 - decision-changing or credibility
