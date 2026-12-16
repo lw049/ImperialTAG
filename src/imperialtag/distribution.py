@@ -511,14 +511,19 @@ def _extended_cost_stack(model: TransportModel, purpose: str) -> np.ndarray:
 
 def nested_mode_choice(costs: np.ndarray, asc: np.ndarray, extra: np.ndarray | None,
                        modes: list[str], nests: dict | None = None,
-                       mu: float = 0.5, lam: float = 0.08) -> tuple[np.ndarray, np.ndarray]:
+                       mu: float = 0.5, lam: float = 0.08,
+                       beta: float | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Nested-logit shares and log-sum composite cost for every OD pair.
 
     ``costs`` is (n, n, modes), ``asc`` and ``extra`` are indexed by the same
     mode order (``extra`` is flattened row-major as i*n+j).  Returns
     ``(probabilities, composite_cost_gbp)``; the composite cost is
-    ``-logsum / lam`` because utilities are ``-lam * cost``.
+    ``-logsum / beta`` (``beta`` defaults to ``lam``) because utilities are
+    ``-lam * cost`` and ``beta`` is the marginal utility of income.
     """
+    beta = lam if beta is None else float(beta)
+    if beta <= 0:
+        raise ValueError("beta must be positive")
     costs = np.asarray(costs, dtype=float)
     nests = DEFAULT_NESTS if nests is None else nests
     n_i, n_j, n_m = costs.shape
@@ -543,7 +548,7 @@ def nested_mode_choice(costs: np.ndarray, asc: np.ndarray, extra: np.ndarray | N
             logsum = nested_logsum(cost_utilities, nests, mu)
             for k in range(n_m):
                 probs[i, j, k] = shares.get(modes[k], 0.0)
-            composite[i, j] = -logsum / lam
+            composite[i, j] = -logsum / beta
     return probs, composite
 
 
@@ -642,8 +647,10 @@ def build_demand(scenario: dict, base_model: TransportModel,
                 c0.reshape(-1, width), choice_modes, targets, lam, extra0,
                 weights=row_weights)
             asc[purpose] = asc_p
-            p0, C0 = nested_mode_choice(c0, asc_p, extra0, choice_modes, nests, mu, lam)
-            p1, C1 = nested_mode_choice(c1, asc_p, extra1, choice_modes, nests, mu, lam)
+            p0, C0 = nested_mode_choice(c0, asc_p, extra0, choice_modes, nests, mu, lam,
+                                        beta=beta)
+            p1, C1 = nested_mode_choice(c1, asc_p, extra1, choice_modes, nests, mu, lam,
+                                        beta=beta)
         else:
             asc_p = calibrate_asc_matrix(c0.reshape(-1, len(MODES)), list(MODES), targets,
                                          lam, extra_p, weights=row_weights)

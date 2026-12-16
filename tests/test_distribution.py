@@ -109,3 +109,17 @@ def test_furness_rejects_a_non_positive_max_iter():
 
     with pytest.raises(ValueError):
         furness(np.ones((2, 2)), [1.0, 1.0], [1.0, 1.0], max_iter=0)
+
+def test_nested_composite_cost_uses_beta():
+    from imperialtag.distribution import nested_mode_choice
+    from imperialtag.nested_logit import mnl_logsum
+
+    costs = np.array([[[1.0, 2.0, 3.0]]])  # one OD pair, three modes
+    modes = ["rail", "bus", "car"]
+    utilities = {m: -0.08 * c for m, c in zip(modes, costs[0, 0])}
+    _, composite = nested_mode_choice(costs, np.zeros(3), None, modes, mu=1.0,
+                                      lam=0.08, beta=0.10)
+    assert composite[0, 0] == pytest.approx(-mnl_logsum(utilities) / 0.10)
+    # Default beta is lam, so the old behaviour is unchanged.
+    _, legacy = nested_mode_choice(costs, np.zeros(3), None, modes, mu=1.0, lam=0.08)
+    assert legacy[0, 0] == pytest.approx(-mnl_logsum(utilities) / 0.08)
