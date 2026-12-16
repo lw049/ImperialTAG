@@ -233,3 +233,17 @@ def test_create_runs_uk_creator_scenario(server, studio_env, toy_scenario):
     assert len(files) == 20, files
     saved = json.loads((studio_env / "scenarios" / "studio-uk-toy.json").read_text(encoding="utf-8"))
     assert {zone["borough"] for zone in saved["zones"]} == {"Manchester", "Leeds", "Birmingham"}
+
+
+def test_benchmark_slug_is_protected_even_without_its_file(server, studio_env, toy_scenario):
+    saved = {name: studio_env / "scenarios" / name for name in ("wlo.json", "sl11.json")}
+    backups = {name: path.read_bytes() for name, path in saved.items() if path.exists()}
+    for path in saved.values():
+        path.unlink(missing_ok=True)
+    try:
+        r = requests.post(server + "/api/scenarios", timeout=120,
+                          json=_payload(toy_scenario, "wlo"))
+        assert r.status_code == 403
+    finally:
+        for name, data in backups.items():
+            saved[name].write_bytes(data)

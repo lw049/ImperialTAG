@@ -91,9 +91,13 @@ def _coefficient_matrix(alternatives: list[str], sigma: Mapping[str, float],
 
 def _softmax(utilities: np.ndarray) -> np.ndarray:
     """Row-wise softmax of a (draws, alternatives) utility matrix."""
-    shifted = utilities - utilities.max(axis=1, keepdims=True)
-    weights = np.exp(shifted)
-    return weights / weights.sum(axis=1, keepdims=True)
+    utilities = np.where(np.isfinite(np.asarray(utilities, dtype=float)),
+                         np.asarray(utilities, dtype=float), -np.inf)
+    top = utilities.max(axis=1, keepdims=True)
+    safe = np.where(np.isfinite(top), top, 0.0)
+    weights = np.exp(utilities - safe)
+    totals = weights.sum(axis=1, keepdims=True)
+    return np.divide(weights, totals, out=np.zeros_like(weights), where=totals > 0)
 
 
 def mixed_logit_shares(costs: Mapping[str, float], sigma: Mapping[str, float],

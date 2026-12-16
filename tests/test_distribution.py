@@ -102,3 +102,10 @@ def test_asc_calibration_projects_an_infeasible_target():
     assert np.max(np.abs(asc)) < 20.0
     shares = logit_share_matrix(costs, 0.08, asc)
     assert shares[:, 1].mean() == pytest.approx(0.1, abs=0.01)  # the feasible cap
+
+
+def test_furness_rejects_a_non_positive_max_iter():
+    from imperialtag.distribution import furness
+
+    with pytest.raises(ValueError):
+        furness(np.ones((2, 2)), [1.0, 1.0], [1.0, 1.0], max_iter=0)

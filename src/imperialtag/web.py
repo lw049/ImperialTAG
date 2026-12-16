@@ -239,7 +239,7 @@ def create_scenario(raw) -> dict:
     path = _scenario_file(slug)
     path = _find_scenario(slug) or path  # an existing copy may sit under another file name
     with _STUDIO_LOCK:
-        if path.exists() and slug in BENCHMARK_SLUGS:
+        if slug in BENCHMARK_SLUGS:  # protected even when the file is absent here
             raise ApiError(403, f"Benchmark scenario '{slug}' is protected")
         if path.exists() and not overwrite:
             raise ApiError(409, f"Scenario already exists: {slug}")

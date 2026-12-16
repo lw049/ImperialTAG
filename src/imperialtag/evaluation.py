@@ -298,6 +298,8 @@ def evaluation_design(result: dict, design: str = "quasi_experimental") -> dict:
     result = result if isinstance(result, dict) else {}
     kpis = result.get("kpis") or {}
     capex = _num((result.get("costs_m") or {}).get("capex_total_m"))
+    if capex is None:  # the assembled result keeps costs in the KPI block
+        capex = _num(kpis.get("costs_m"))
     npv = _num(kpis.get("npv_m"))
     magnitude = max(abs(capex or 0.0), abs(npv or 0.0))
     band, recommended = _scale_band(magnitude)

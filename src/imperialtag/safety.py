@@ -42,13 +42,18 @@ def _total(records: Any) -> int:
     return len(records)
 
 
-def _tally(records: Any, key: str, default: str) -> dict[str, int]:
+def _tally(records: Any, key: str, default: str, normalise=None) -> dict[str, int]:
     """Count records by one field; a plain count carries no breakdown."""
     if isinstance(records, (int, float)):
         return {}
     counts: Counter[str] = Counter()
     for record in records:
         label = record.get(key, default) if isinstance(record, Mapping) else record
+        if normalise is not None:
+            try:
+                label = normalise(label)
+            except (TypeError, ValueError):
+                pass
         counts[str(label)] += 1
     return dict(sorted(counts.items()))
 
@@ -199,7 +204,8 @@ def near_miss_analysis(
         "near_misses": near_total, "collisions": collision_total,
         "near_miss_by_type": _tally(near_misses, "type", "unknown"),
         "near_miss_by_severity": _tally(near_misses, "severity", "unclassified"),
-        "collision_by_severity": _tally(collisions, "severity", "collision"),
+        "collision_by_severity": _tally(collisions, "severity", "collision",
+                                        normalise=_severity_label),
         "near_miss_per_collision": near_total / collision_total if collision_total else None,
         "near_miss_rate_per_million_vkm": near_rate,
         "collision_rate_per_million_vkm": collision_rate,

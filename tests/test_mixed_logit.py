@@ -110,3 +110,12 @@ def test_compare_with_mnl_reports_differences():
 def test_mismatched_alternatives_raise():
     with pytest.raises(ValueError):
         mixed_logit_cv({"a": 1.0}, {"b": 1.0}, {"a": 0.0})
+
+
+def test_unavailable_alternatives_give_zero_shares():
+    import math
+
+    from imperialtag.mixed_logit import mixed_logit_shares
+
+    out = mixed_logit_shares({"a": math.inf, "b": math.inf}, {})
+    assert out["shares"] == {"a": 0.0, "b": 0.0}

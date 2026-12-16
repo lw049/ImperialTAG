@@ -66,6 +66,8 @@ def carbon_summary(vkm_saved, years, df, npv_m: float | None = None) -> dict:
     df = np.asarray(df, dtype=float)
     if not (len(saved) == len(years) == len(df)):
         raise ValueError("vkm_saved, years and df must have the same length")
+    if not years:
+        raise ValueError("carbon_summary needs at least one year")
     saved_tonnes = saved * CAR_EMISSIONS_KG_PER_KM / 1000.0
     change = -saved_tonnes  # TAG convention: scheme minus base
     pv = {name: float(np.sum(saved_tonnes

@@ -173,3 +173,9 @@ def test_evaluation_plan_is_in_the_report(toy_scenario):
     result = assemble_result(run_model(toy_scenario, use_osm=False))
     assert result["evaluation"]["indicators"]
     assert "Monitoring and evaluation (TAG E1)" in result["report_markdown"]
+
+
+def test_design_uses_kpi_costs_when_capex_is_absent():
+    out = evaluation.evaluation_design({"kpis": {"npv_m": 20.0, "costs_m": 400.0}})
+    assert out["scale"]["band"] == "Large"
+    assert out["recommended"] == "randomised"

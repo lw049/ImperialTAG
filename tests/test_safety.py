@@ -243,3 +243,12 @@ def test_normalise_stats19_rejects_missing_or_partial_fields():
             {"date": "2023-04-01", "severity": 2},
             casualties=[{"casualty_class": 1}],
         )
+
+
+def test_collision_severity_keys_are_normalised():
+    from imperialtag.safety import safety_report
+
+    block = safety_report({"near_misses": [],
+                           "collisions": [{"severity": 2}, {"severity": "slight"}]}
+                          )["near_misses"]
+    assert block["collision_by_severity"] == {"serious": 1, "slight": 1}

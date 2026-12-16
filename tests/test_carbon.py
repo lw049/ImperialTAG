@@ -67,3 +67,10 @@ def test_appraisal_uses_carbon_and_can_be_disabled(toy_scenario):
     ap_off = run_model(off, use_osm=False)["appraisal"]
     assert ap_off["carbon"] == {"enabled": False,
                                 "reason": "appraisal.carbon_enabled is false"}
+
+
+def test_carbon_summary_rejects_an_empty_horizon():
+    from imperialtag.carbon import carbon_summary
+
+    with pytest.raises(ValueError):
+        carbon_summary([], [], [])

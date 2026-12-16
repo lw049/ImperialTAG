@@ -72,6 +72,8 @@ def furness(seed: np.ndarray, row_targets: np.ndarray, col_targets: np.ndarray,
         raise ValueError("marginals must be non-negative")
     if seed.sum() <= 0:
         raise ValueError("seed matrix must have positive total")
+    if int(max_iter) < 1:
+        raise ValueError("max_iter must be at least 1")
 
     with np.errstate(divide="ignore"):
         log_m = np.where(seed > 0, np.log(seed), -np.inf)
