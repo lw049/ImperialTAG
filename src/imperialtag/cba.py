@@ -18,7 +18,7 @@ from .carbon import carbon_price, carbon_summary, emissions_tonnes
 from .distribution import DemandResult
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 from .params import DISCOUNT_VINTAGES
-from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, sdi_a42
+from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, sdi_a42, sdi_group_report
 from .vfm import vfm_summary
 
 HORIZON_DEFAULT = 60
@@ -220,7 +220,7 @@ def ramp_profile(n_years: int, ramp: list[float]) -> np.ndarray:
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
               equity_flags: list[dict], healthy_streets: dict | None = None,
-              cycle: dict | None = None) -> dict:
+              cycle: dict | None = None, zones: list[dict] | None = None) -> dict:
     """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3.
 
     Runs the TAG A4.2 workflow in :mod:`imperialtag.sdi` (screening,
@@ -267,7 +267,8 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
                   cycle=cycle)
     return {"groups": SDI_GROUPS, "impacts": SDI_IMPACTS, "matrix": a42["matrix"],
             "scale": {str(k): v for k, v in SDI_SCALE.items()},
-            "equity_flags": equity_flags, "a42": a42}
+            "equity_flags": equity_flags, "a42": a42,
+            **({"group_report": sdi_group_report(zones, base)} if zones else {})}
 
 
 # ---------------------------------------------------------------------------
@@ -1072,7 +1073,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                         / max(demand.totals["trips_base_daily"], 1e-9) * 100.0)
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
                     trips_change_pct, equity_flags, healthy_streets=healthy,
-                    cycle=cycle_block)
+                    cycle=cycle_block, zones=base_model.zones)
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "active": health_stream + safety_stream,
                "capex": capex_stream, "opex": opex_stream,

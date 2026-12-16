@@ -286,3 +286,221 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
             "mitigation_actions": len(mitigation),
         },
     }
+
+
+# Bounds for the profile-adjusted sensitivity factors: wide enough to reflect
+# A4.2's qualitative differences, narrow enough that one assumption cannot
+# dominate the seven-point matrix.
+SENSITIVITY_BOUNDS: tuple[float, float] = (0.5, 2.0)
+
+
+def _zone_number(zone: dict, key: str, default: float) -> float:
+    """Read a finite number from a zone, falling back to ``default``."""
+    try:
+        value = float(zone.get(key, default))
+    except (TypeError, ValueError):
+        return float(default)
+    return value if math.isfinite(value) else float(default)
+
+
+def group_profiles(zones: list[dict], population_key: str = "population",
+                   imd_key: str = "imd_decile",
+                   car_key: str = "car_ownership") -> dict:
+    """Summarise the zone mix into one planning profile per SDI group.
+
+    Each zone supplies a population, an IMD decile (1 = most deprived,
+    10 = least) and a car-ownership rate (0..1); missing fields fall back to
+    the IMD midpoint and zero car ownership, as elsewhere in the app.  The
+    group weights are transparent planning heuristics, **not** official
+    statistics:
+
+    * ``Low income`` is weighted by deprivation, ``(11 - decile) / 10``, so
+      the most deprived decile gets the full weight and the least a tenth.
+    * ``Car-free households`` is weighted by ``1 - car ownership``.
+    * The other groups have no proxy in these inputs and keep a neutral
+      weight of 1, i.e. they receive the plain population share.
+
+    ``population`` is therefore a weighted population proxy, ``share`` its
+    normalised share, ``mean_imd_decile``/``car_ownership`` are weighted
+    means, and ``deprivation_weight`` is the 0..1 mean deprivation experienced
+    by the group (1 = most deprived).  Deterministic; planning weights only.
+    """
+    totals = {group: 0.0 for group in SDI_GROUPS}
+    deciles = {group: 0.0 for group in SDI_GROUPS}
+    cars = {group: 0.0 for group in SDI_GROUPS}
+    deprivations = {group: 0.0 for group in SDI_GROUPS}
+
+    def group_weight(group: str, decile: float, car: float) -> float:
+        if group == "Low income":
+            return (11.0 - decile) / 10.0
+        if group == "Car-free households":
+            return 1.0 - car
+        return 1.0
+
+    for zone in zones or []:
+        population = max(0.0, _zone_number(zone, population_key, 0.0))
+        if population == 0.0:
+            continue
+        decile = min(10.0, max(1.0, _zone_number(zone, imd_key, 5.0)))
+        car = min(1.0, max(0.0, _zone_number(zone, car_key, 0.0)))
+        deprivation = (11.0 - decile) / 10.0
+        for group in SDI_GROUPS:
+            weight = population * group_weight(group, decile, car)
+            if weight <= 0.0:
+                continue
+            totals[group] += weight
+            deciles[group] += weight * decile
+            cars[group] += weight * car
+            deprivations[group] += weight * deprivation
+
+    grand_total = sum(totals.values())
+    profiles = {}
+    for group in SDI_GROUPS:
+        total = totals[group]
+        profiles[group] = {
+            "population": total,
+            "share": total / grand_total if grand_total else 0.0,
+            "mean_imd_decile": round(deciles[group] / total, 3) if total else None,
+            "car_ownership": round(cars[group] / total, 3) if total else None,
+            "deprivation_weight": round(deprivations[group] / total, 4) if total else 0.0,
+        }
+    return profiles
+
+
+def group_sensitivities(profiles: dict) -> dict:
+    """Multiplicative sensitivity per group and impact, from the profiles.
+
+    Starts from :data:`GROUP_SENSITIVITY` (TAG A4.2 planning assumptions) and
+    adjusts it with the profile's 0..1 deprivation weight and car ownership in
+    the direction A4.2 describes qualitatively:
+
+    * more deprived groups are more sensitive to affordability (fares),
+      accessibility, accidents, physical activity and noise;
+    * groups with higher car ownership are less sensitive to severance and
+      accessibility, because they rely less on the walking network.
+
+    Missing profile values leave the TAG assumption unchanged.  Every factor
+    is bounded to :data:`SENSITIVITY_BOUNDS` so no single assumption dominates
+    the matrix.  These are planning assumptions, not estimated parameters.
+    """
+    profiles = profiles or {}
+    low, high = SENSITIVITY_BOUNDS
+    result = {}
+    for group in SDI_GROUPS:
+        profile = profiles.get(group) or {}
+        deprivation = min(1.0, max(
+            0.0, float(profile.get("deprivation_weight") or 0.0)))
+        car = min(1.0, max(0.0, float(profile.get("car_ownership") or 0.0)))
+        row = {}
+        for index, impact in enumerate(SDI_IMPACTS):
+            value = GROUP_SENSITIVITY[group][index]
+            if impact == "Affordability":
+                value *= 1.0 + 0.5 * deprivation
+            elif impact == "Accessibility":
+                value *= 1.0 + 0.3 * deprivation - 0.2 * car
+            elif impact == "Severance":
+                value *= 1.0 - 0.3 * car
+            elif impact in ("Accidents", "Noise", "Physical activity"):
+                value *= 1.0 + 0.2 * deprivation
+            row[impact] = round(min(high, max(low, value)), 3)
+        result[group] = row
+    return result
+
+
+WEIGHTED_METHOD = (
+    "Scores are multiplied by the group sensitivity and clipped to the DfT "
+    "seven-point scale, then compared with the population-share-weighted mean; "
+    "a group is disproportionate when its score is adverse and at least one "
+    "point below that mean."
+)
+
+
+def distributional_analysis_weighted(matrix: list[list[int]],
+                                     groups: list[str] | None = None,
+                                     profiles: dict | None = None,
+                                     sensitivities: dict | None = None) -> dict:
+    """Distributional analysis with population shares and sensitivities.
+
+    Each score is multiplied by the group's sensitivity for that impact and
+    clipped to the seven-point scale.  The cross-group mean is weighted by
+    population share (equal shares when no profile is supplied), and the
+    disproportionate/significant tests match :func:`distributional_analysis`.
+    The matrix must be groups x :data:`SDI_IMPACTS`.
+    """
+    groups = list(groups or SDI_GROUPS)
+    if not groups:
+        raise ValueError("matrix must be groups x impacts")
+    profiles = profiles or {}
+    sensitivities = sensitivities or group_sensitivities(profiles)
+    shares = [float((profiles.get(group) or {}).get("share") or 0.0)
+              for group in groups]
+    total = sum(shares)
+    if total > 0.0:
+        shares = [share / total for share in shares]
+    else:
+        shares = [1.0 / len(groups)] * len(groups)
+
+    adjusted = [
+        [clip7(value * float((sensitivities.get(group) or {}).get(impact, 1.0)))
+         for impact, value in zip(SDI_IMPACTS, row)]
+        for group, row in zip(groups, matrix)
+    ]
+    result = distributional_analysis(adjusted, groups, SDI_IMPACTS)
+    for index, impact in enumerate(SDI_IMPACTS):
+        column = [row[index] for row in adjusted]
+        mean = sum(share * value for share, value in zip(shares, column))
+        row = result["by_impact"][impact]
+        row["mean_score"] = round(mean, 3)
+        row["disproportionate_groups"] = [
+            groups[i] for i, value in enumerate(column)
+            if value < 0 and value <= mean - 1.0]
+    result["impacts_with_disproportionate_effect"] = [
+        impact for impact, row in result["by_impact"].items()
+        if row["disproportionate_groups"]]
+    worst_groups: dict[str, int] = {}
+    for row in result["by_impact"].values():
+        for group in row["disproportionate_groups"]:
+            worst_groups[group] = worst_groups.get(group, 0) + 1
+    result["groups_most_affected"] = sorted(
+        worst_groups, key=worst_groups.get, reverse=True)
+    result["any_adverse"] = any(
+        row["adverse_groups"] for row in result["by_impact"].values())
+    result.update({"profiles": profiles, "sensitivities": sensitivities,
+                   "method": WEIGHTED_METHOD})
+    return result
+
+
+def sdi_group_report(zones: list[dict], base_scores: dict | None = None, *,
+                     groups: list[str] | None = None,
+                     profiles: dict | None = None,
+                     sensitivities: dict | None = None) -> dict:
+    """One report block: profiles, sensitivities, weighted analysis, mitigation.
+
+    Profiles and sensitivities are derived from ``zones`` unless supplied
+    (e.g. from a previous run).  ``base_scores`` are the appraisal's impact
+    magnitudes by SDI impact, as in :func:`sdi_a42`.
+    """
+    groups = list(groups or SDI_GROUPS)
+    profiles = group_profiles(zones) if profiles is None else profiles
+    sensitivities = (group_sensitivities(profiles)
+                     if sensitivities is None else sensitivities)
+    rows = {group: [float((sensitivities.get(group) or {}).get(impact, 1.0))
+                    for impact in SDI_IMPACTS]
+            for group in groups}
+    assessment = assess_matrix(base_scores or {}, groups, SDI_IMPACTS, rows)
+    distributional = distributional_analysis_weighted(
+        assessment["matrix"], groups, profiles, sensitivities)
+    mitigation = mitigation_actions(distributional)
+    return {
+        "unit": "DfT TAG Unit A4.2 - group-level distributional analysis",
+        "profiles": profiles,
+        "sensitivities": sensitivities,
+        "matrix": assessment["matrix"],
+        "distributional": distributional,
+        "mitigation": mitigation,
+        "summary": {
+            "impacts_flagged": distributional["impacts_with_disproportionate_effect"],
+            "groups_most_affected": distributional["groups_most_affected"],
+            "mitigation_actions": len(mitigation),
+        },
+    }
