@@ -16,7 +16,7 @@ do the slices in the order shown and stop after each release.
 | Tests | 678 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 16 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated and 12 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
-| Data cache | 15 entries; 3 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
+| Data cache | 15 entries; 3 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, pinned to a west-London extent); the tile manifest covers all 2,110 committed PNGs (724 OSM, 61 fallback, 1,325 unrecorded) |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
 | Working tree | Clean at `v2.6.0` on `feat/bicycle-mode` |
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT, SECURITY, CITATION; 9 files in `docs/` plus the ADR log |

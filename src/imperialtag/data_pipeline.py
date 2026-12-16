@@ -605,6 +605,9 @@ def fallback_naptan_uk(ctx: dict) -> list[dict]:
     return stops
 
 
+# The committed fallback graphs were generated for a west-London patch
+# (-0.40, 51.46, -0.34, 51.50) and the manifest records that extent.
+# Regenerate with the current bbox only when the much larger graphs are acceptable.
 def fallback_osm_graph(kind: str, ctx: dict):
     import networkx as nx
 
