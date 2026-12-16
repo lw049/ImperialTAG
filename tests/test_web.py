@@ -52,6 +52,40 @@ def test_openapi_document(server):
     assert "post" in doc["paths"]["/api/v1/evaluate"]
 
 
+def test_openapi_is_self_consistent():
+    from imperialtag.openapi import spec
+
+    doc = spec()
+    refs: list[str] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                refs.append(value) if key == "$ref" else walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(doc)
+    assert refs
+    for ref in refs:
+        node = doc
+        for part in ref.removeprefix("#/").split("/"):
+            node = node[part]  # a dangling $ref raises here
+    for path, operations in doc["paths"].items():
+        assert path.startswith("/api/v1/"), path
+        for method, operation in operations.items():
+            assert method in {"get", "post", "delete"}, (path, method)
+            assert operation["responses"], (path, method)
+    # The documented /api/v1 paths exist as aliases of /api routes.
+    for path in doc["paths"]:
+        if "{" in path or path.endswith("openapi.json"):
+            continue
+        assert path.replace("/api/v1", "/api") in {
+            "/api/health", "/api/data", "/api/scenarios", "/api/evaluate",
+            "/api/suggest", "/api/derive"}, path
+
+
 def test_non_local_host_is_rejected(server):
     r = requests.get(server + "/api/health", timeout=10, headers={"Host": "evil.example"})
     assert r.status_code == 403
