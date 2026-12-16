@@ -92,6 +92,7 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "mode_choice": "mnl",             # mnl | nested (adds walk + active nest)
         "assignment": "both",             # ue | so | both | off
         "column_generation": False,       # expand the path set at equilibrium
+        "multi_class": False,             # multi-class MSA assignment
         "accessibility": "log_sum",       # log_sum | cumulative | hansen
         "access_threshold_min": 30.0,
         "lutm_enabled": False,

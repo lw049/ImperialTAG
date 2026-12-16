@@ -232,8 +232,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
         try:
-            from .assignment import (build_od_network, column_generation,
-                                     displaced_car_traffic, frank_wolfe,
+            from .assignment import (build_od_network, class_share_summary,
+                                     column_generation, displaced_car_traffic,
+                                     frank_wolfe, multi_class_msa,
                                      price_of_anarchy, stochastic_user_equilibrium)
             network = build_od_network(base_zones, C1, k=2,
                                        speed_kmh=float(values.get("car_speed_kmh", 30.0)))
@@ -278,6 +279,18 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                     "gap": cg["gap"], "converged": cg["converged"],
                     "total_time": cg["total_time"], "added_paths": cg["added_paths"],
                     "gap_history": cg["gap_history"],
+                }
+            if bool(curriculum.get("multi_class", False)):
+                classes = {"car": (0.9, 1.0), "hgv": (0.1, 2.0)}
+                mc = multi_class_msa(
+                    network["links"], network["paths"],
+                    {name: network["od_flows"] * share for name, (share, _) in classes.items()},
+                    {name: vot for name, (_, vot) in classes.items()},
+                    max_iter=200, tol=1e-3)
+                assignment_block["multi_class"] = {
+                    "classes": class_share_summary(mc), "iterations": mc["iterations"],
+                    "gap": mc["gap"], "per_class_gap": mc["per_class_gap"],
+                    "converged": mc["converged"], "total_time": mc["total_time"],
                 }
             # Displaced traffic: reassign the car share of the demand OD matrices
             # on the base and scheme networks and diff the link flows.

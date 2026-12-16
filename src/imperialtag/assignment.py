@@ -437,6 +437,117 @@ def stochastic_user_equilibrium(links: list[Link], paths: list[list[str]], od_fl
             "objective_value": sptt}
 
 
+# ---------------------------------------------------------------------------
+# Multi-class assignment: every class shares the BPR link times of the total
+# flow but values time at its own rate, so its perceived path cost is
+# sum_a t_a(v) * vot_c.  Method of successive averages with Blum's 1/k step.
+# ---------------------------------------------------------------------------
+def _class_path_group(n_paths: int, od: np.ndarray) -> int:
+    """Paths per OD pair for one class's demand vector (the frank_wolfe convention)."""
+    if od.size == n_paths:
+        return 1
+    if od.size > 0 and n_paths % od.size == 0:
+        return n_paths // od.size
+    raise ValueError("od_flows must have one entry per path or divide the path set")
+
+
+def multi_class_msa(links: list[Link], paths: list[list[str]],
+                    od_flows_by_class: dict[str, list[float] | np.ndarray],
+                    value_of_time_by_class: dict[str, float] | None = None,
+                    max_iter: int = 500, tol: float = 1e-4) -> dict:
+    """Multi-class user equilibrium by MSA: shared BPR times, class-specific value of time."""
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    votes = value_of_time_by_class or {}
+    names = list(od_flows_by_class)
+    vot: dict[str, float] = {}
+    od: dict[str, np.ndarray] = {}
+    group: dict[str, int] = {}
+    for name in names:
+        w = float(votes.get(name, 1.0))
+        if not math.isfinite(w) or w <= 0:
+            raise ValueError(f"value of time for class {name!r} must be positive")
+        vot[name] = w
+        od[name] = np.asarray(od_flows_by_class[name], dtype=float).ravel()
+        group[name] = _class_path_group(P.shape[1], od[name])
+
+    n_links = len(links)
+    class_flows = {name: np.zeros(n_links) for name in names}
+    v = np.zeros(n_links)
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    for name in names:
+        if od[name].size and od[name].sum() > 0:
+            class_flows[name] = network_load(
+                P, _aon_path_flows(P, od[name], group[name], t * vot[name]))
+            v = v + class_flows[name]
+
+    def aon_gaps(times: np.ndarray) -> tuple[dict[str, np.ndarray], dict[str, float]]:
+        """All-or-nothing loads and relative gaps per class at the given link times."""
+        loads: dict[str, np.ndarray] = {}
+        gaps: dict[str, float] = {}
+        for name in names:
+            if od[name].size == 0 or od[name].sum() <= 0:
+                loads[name] = np.zeros(n_links)
+                gaps[name] = 0.0
+                continue
+            cost = times * vot[name]
+            y = network_load(P, _aon_path_flows(P, od[name], group[name], cost))
+            loaded = float(class_flows[name] @ cost)
+            shortest = float(y @ cost)
+            loads[name] = y
+            gaps[name] = (loaded - shortest) / loaded if loaded > 0 else 0.0
+        return loads, gaps
+
+    it = 0
+    converged = False
+    while it < max_iter:
+        it += 1
+        t = bpr_time(v, t0, cap, alpha, gamma)
+        loads, gaps = aon_gaps(t)
+        if max(gaps.values(), default=0.0) < tol:
+            converged = True
+            break
+        for name in names:
+            class_flows[name] = class_flows[name] + (loads[name] - class_flows[name]) / it
+        v = np.zeros(n_links)
+        for name in names:
+            v = v + class_flows[name]
+
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    _, gaps = aon_gaps(t)
+    classes = {}
+    for name in names:
+        q = float(od[name].sum())
+        total = float(class_flows[name] @ t)
+        classes[name] = {"link_flows": class_flows[name], "total_time": total,
+                         "mean_path_cost": vot[name] * total / q if q > 0 else 0.0}
+    return {"classes": classes, "link_flows": v, "link_times": t,
+            "total_time": float(v @ t), "iterations": it,
+            "gap": float(max(gaps.values(), default=0.0)),
+            "per_class_gap": {name: float(gaps[name]) for name in names},
+            "converged": bool(converged), "vot": vot}
+
+
+def class_share_summary(result: dict) -> list[dict]:
+    """Per-class report rows: flow share, mean travel time (min) and value of time."""
+    total = float(np.asarray(result.get("link_flows", []), dtype=float).sum())
+    votes = result.get("vot", {})
+    rows = []
+    for name, block in result.get("classes", {}).items():
+        w = float(votes.get(name, 1.0))
+        flow = float(np.asarray(block["link_flows"], dtype=float).sum())
+        cost = float(block.get("mean_path_cost", 0.0))
+        rows.append({"class": name,
+                     "link_vkm_share": flow / total if total > 0 else 0.0,
+                     "mean_time_min": cost / w if w > 0 else 0.0,
+                     "vot": w})
+    return rows
+
+
 def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
     """Price of Anarchy UE/SO (CIVE70120 inefficiency of selfish routing).
 
