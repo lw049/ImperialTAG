@@ -1,7 +1,7 @@
 # TAG Coverage Matrix
 
 - **Date:** 15 December 2026
-- **Version:** v2.1 (roadmap item TAG-07).
+- **Version:** v2.2 (roadmap item TAG-07).
 - **TAG reference:** DfT Transport Analysis Guidance index, last updated 28 May 2026
   (<https://www.gov.uk/guidance/transport-analysis-guidance-webtag>). Unit numbers and
   family names follow that index; only units with a code or test justification are listed.

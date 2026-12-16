@@ -6,7 +6,11 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 ## [Unreleased]
 
-v2.2 evidence and calibration work (not yet tagged). See `ROADMAP.md`.
+v2.3 model-depth work. See `ROADMAP.md`.
+
+## [2.2.0] - 2026-12-16
+
+Evidence and calibration release. See `ROADMAP.md`.
 
 ### Added
 
