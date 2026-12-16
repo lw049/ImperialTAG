@@ -91,3 +91,26 @@ def test_zero_flow_approach_has_unit_cost_factor():
     restrained = capacity_restraint(_single(0))["approaches"]["a"]
     assert restrained["cost_factor"] == 1.0
     assert restrained["effective_capacity_vph"] == pytest.approx(row["capacity_vph"])
+
+
+def test_junction_restraint_reaches_the_assignment(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+
+    base = run_model(toy_scenario, use_osm=False)["assignment"]
+    assert base["junction_restraint"]["enabled"] is False
+
+    scenario = copy.deepcopy(toy_scenario)
+    zone_ids = [zone["id"] for zone in scenario["zones"]]
+    scenario["junction"] = {
+        "id": "test-junction",
+        "approaches": [{"id": z, "flow_vph": 1200, "saturation_vph": 1800}
+                       for z in zone_ids],
+        "stages": [{"id": f"stage-{z}", "movements": [z], "min_green_s": 8}
+                   for z in zone_ids],
+    }
+    block = run_model(scenario, use_osm=False)["assignment"]["junction_restraint"]
+    assert block["enabled"]
+    assert block["cost_factors"]
+    assert block["links_restrained"] >= 1

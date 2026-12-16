@@ -12,6 +12,7 @@ from .distribution import _cost_stack, _extended_cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
+from .junction import apply_capacity_restraint, capacity_restraint, junction_from_dict
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
 from .cba import appraise
@@ -190,6 +191,20 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             curriculum_block["lutm"] = {"error": f"{type(exc).__name__}: {exc}"}
 
     # CIVE70120: WP1/WP2 assignment and the Price of Anarchy on the commute OD.
+    # v2.3: an optional scenario "junction" block restrains link travel times by
+    # its approach cost factors (matched on link id or head node).
+    junction_block = scenario.get("junction")
+    junction_factors: dict[str, float] = {}
+    junction_summary: dict = {"enabled": False}
+    if junction_block:
+        restraint = capacity_restraint(junction_from_dict(junction_block))
+        junction_factors = {aid: float(row["cost_factor"])
+                            for aid, row in restraint["approaches"].items()}
+        junction_summary = {"enabled": True, "converged": restraint["converged"],
+                            "oversaturated": restraint["oversaturated"],
+                            "total_delay_veh_h": restraint["total_delay_veh_h"],
+                            "cost_factors": junction_factors}
+    junction_links_restrained = 0
     assignment_mode = str(curriculum.get("assignment", "both")).lower()
     if assignment_mode == "off":
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
@@ -199,6 +214,11 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                                      price_of_anarchy, stochastic_user_equilibrium)
             network = build_od_network(base_zones, C1, k=2,
                                        speed_kmh=float(values.get("car_speed_kmh", 30.0)))
+            if junction_factors:
+                before = [link.t0 for link in network["links"]]
+                network["links"] = apply_capacity_restraint(network["links"], junction_factors)
+                junction_links_restrained = sum(
+                    1 for old, link in zip(before, network["links"]) if old != link.t0)
             ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="ue", max_iter=100, tol=1e-5)
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
@@ -240,6 +260,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         except Exception as exc:  # parallel module may still be landing
             assignment_block = {"enabled": True, "requested": assignment_mode,
                                 "error": f"{type(exc).__name__}: {exc}"}
+    assignment_block["junction_restraint"] = junction_summary | {
+        "links_restrained": junction_links_restrained}
 
     # Frequency-weighted stop access and the equity/severance audit.
     zone_map = {z["id"]: z for z in base_zones}
