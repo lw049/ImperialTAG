@@ -210,7 +210,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
         try:
-            from .assignment import (build_od_network, displaced_car_traffic, frank_wolfe,
+            from .assignment import (build_od_network, column_generation,
+                                     displaced_car_traffic, frank_wolfe,
                                      price_of_anarchy, stochastic_user_equilibrium)
             network = build_od_network(base_zones, C1, k=2,
                                        speed_kmh=float(values.get("car_speed_kmh", 30.0)))
@@ -247,6 +248,15 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                     round((sue["total_time"] - ue["total_time"]) / ue["total_time"] * 100.0, 4)
                     if ue["total_time"] > 0 else 0.0),
             }
+            if bool(curriculum.get("column_generation", False)):
+                cg = column_generation(network["links"], network["od_pairs"],
+                                       network["od_flows"], k=2, max_iter=10)
+                assignment_block["column_generation"] = {
+                    "paths": len(cg["paths"]), "iterations": cg["iterations"],
+                    "gap": cg["gap"], "converged": cg["converged"],
+                    "total_time": cg["total_time"], "added_paths": cg["added_paths"],
+                    "gap_history": cg["gap_history"],
+                }
             # Displaced traffic: reassign the car share of the demand OD matrices
             # on the base and scheme networks and diff the link flows.
             car_col = MODES.index("car")

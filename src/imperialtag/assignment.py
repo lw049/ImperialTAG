@@ -71,6 +71,50 @@ def network_load(path_incidence: np.ndarray, path_flows: np.ndarray) -> np.ndarr
     return np.asarray(path_incidence, dtype=float) @ np.asarray(path_flows, dtype=float)
 
 
+def shortest_path(links: list[Link], origin: str, destination: str,
+                  times=None) -> list[str] | None:
+    """Dijkstra link-id path from origin to destination (free-flow times unless ``times`` is given)."""
+    if origin == destination:
+        return []
+    if times is None:
+        cost = {link.id: float(link.t0) for link in links}
+    elif isinstance(times, dict):
+        cost = {link.id: float(times.get(link.id, link.t0)) for link in links}
+    else:
+        arr = np.asarray(times, dtype=float).ravel()
+        if arr.size != len(links):
+            raise ValueError("times must be a dict of link times or one value per link")
+        cost = {link.id: float(arr[i]) for i, link in enumerate(links)}
+    adj: dict[str, list[tuple[str, str]]] = {}
+    for link in links:
+        adj.setdefault(link.tail, []).append((link.head, link.id))
+    dist = {origin: 0.0}
+    prev: dict[str, tuple[str, str]] = {}
+    pq: list[tuple[float, str]] = [(0.0, origin)]
+    settled: set[str] = set()
+    while pq:
+        d, node = heapq.heappop(pq)
+        if node in settled:
+            continue
+        settled.add(node)
+        if node == destination:
+            break
+        for head, lid in adj.get(node, []):
+            nd = d + cost[lid]
+            if nd < dist.get(head, math.inf) - 1e-12:
+                dist[head] = nd
+                prev[head] = (node, lid)
+                heapq.heappush(pq, (nd, head))
+    if destination not in settled:
+        return None
+    path: list[str] = []
+    node = destination
+    while node != origin:
+        node, lid = prev[node]
+        path.append(lid)
+    return path[::-1]
+
+
 def _aon_path_flows(P: np.ndarray, od: np.ndarray, group: int,
                     times: np.ndarray) -> np.ndarray:
     """All-or-nothing path flows: each OD sends all demand to its fastest path."""
@@ -187,6 +231,115 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
             "total_time": total_time, "total_cost": total_time,
             "iterations": it, "gap": float(gap), "converged": bool(converged),
             "objective_value": objective_value}
+
+
+def relative_gap(link_flows, link_times, od_path_costs) -> float:
+    """Relative UE gap (TSTT - SPTT) / TSTT; od_path_costs maps an OD pair to (demand, least path cost)."""
+    v = np.asarray(link_flows, dtype=float)
+    t = np.asarray(link_times, dtype=float)
+    tstt = float(v @ t)
+    if tstt <= 0:
+        return 0.0
+    sptt = sum(float(q) * float(c) for q, c in od_path_costs.values())
+    return (tstt - sptt) / tstt
+
+
+def _path_cost(path: list[str], times: dict[str, float]) -> float:
+    """Sum of link times along a link-id path."""
+    return float(sum(times[lid] for lid in path))
+
+
+def _k_shortest_paths(links: list[Link], origin: str, destination: str,
+                      k: int) -> list[list[str]]:
+    """Distinct paths by repeated Dijkstra with a growing penalty on already-used links."""
+    paths: list[list[str]] = []
+    penalty: dict[str, float] = {}
+    for _ in range(max(1, int(k))):
+        times = {link.id: link.t0 * penalty.get(link.id, 1.0) for link in links}
+        path = shortest_path(links, origin, destination, times)
+        if path is None or path in paths:
+            break
+        paths.append(path)
+        for lid in path:
+            penalty[lid] = penalty.get(lid, 1.0) * 2.0
+    return paths
+
+
+def _flatten_groups(groups: list[list[list[str]]]) -> list[list[str]]:
+    """Flatten OD path groups, padding each with its first path to equal size for Frank-Wolfe."""
+    size = max(len(group) for group in groups)
+    return [p for group in groups for p in group + [group[0]] * (size - len(group))]
+
+
+def column_generation(links: list[Link], od_pairs, od_flows,
+                      k: int = 2, max_iter: int = 20, tol: float = 1e-4) -> dict:
+    """Frank-Wolfe UE with path column generation from k shortest paths per OD pair."""
+    flows = np.asarray(od_flows, dtype=float).ravel()
+    pairs = [tuple(pair) for pair in od_pairs]
+    if len(pairs) != flows.size:
+        raise ValueError("od_pairs and od_flows must have the same length")
+    groups: list[list[list[str]]] = []
+    used_pairs: list[tuple[str, str]] = []
+    used_flows: list[float] = []
+    for (origin, destination), q in zip(pairs, flows):
+        if q <= 0 or origin == destination:
+            continue
+        init = _k_shortest_paths(links, origin, destination, k)
+        if not init:
+            continue  # unreachable OD pairs carry no assignable demand
+        groups.append(init)
+        used_pairs.append((origin, destination))
+        used_flows.append(float(q))
+
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    capacity = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    v = np.zeros(len(links))
+    t = bpr_time(v, t0, capacity, alpha, gamma)
+    gap_history: list[float] = []
+    added_paths: list[list[str]] = []
+    iterations = 0
+    gap = 0.0
+    converged = not groups
+    while groups and iterations < max_iter:
+        iterations += 1
+        ue = frank_wolfe(links, _flatten_groups(groups), used_flows,
+                         objective="ue", max_iter=200, tol=1e-6)
+        v = np.asarray(ue["link_flows"], dtype=float)
+        t = np.asarray(ue["link_times"], dtype=float)
+        times = {link.id: float(t[i]) for i, link in enumerate(links)}
+        shortest: dict[tuple[str, str], tuple[float, float]] = {}
+        grew = False
+        for i, (origin, destination) in enumerate(used_pairs):
+            path = shortest_path(links, origin, destination, times)
+            if path is None:
+                continue
+            cost = _path_cost(path, times)
+            best = min(_path_cost(p, times) for p in groups[i])
+            shortest[used_pairs[i]] = (used_flows[i], cost)
+            if best > 0 and (best - cost) / best > tol and path not in groups[i]:
+                groups[i].append(path)
+                added_paths.append(path)
+                grew = True
+        gap = relative_gap(v, t, shortest)
+        gap_history.append(gap)
+        if gap <= tol:
+            converged = True
+            break
+        if not grew:
+            break
+
+    path_od = [i for i, group in enumerate(groups) for _ in group]
+    return {"paths": [p for group in groups for p in group],
+            "path_od": path_od,
+            "od_pairs": used_pairs,
+            "od_flows": np.asarray(used_flows, dtype=float),
+            "link_flows": v, "link_times": t,
+            "total_time": float(v @ t),
+            "iterations": iterations, "gap": float(gap),
+            "converged": bool(converged),
+            "added_paths": added_paths, "gap_history": gap_history}
 
 
 def _logit_path_flows(P: np.ndarray, od: np.ndarray, group: int,
