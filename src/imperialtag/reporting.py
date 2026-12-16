@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import PROJECT_ROOT
+from .evaluation import evaluation_plan
 from .healthy_streets import appraisal_summary
 from .strategy import strategy_package
 
@@ -349,6 +350,7 @@ def assemble_result(run: dict) -> dict:
         "amcb": ap["amcb"],
         "sdi": ap["sdi"],
         "vfm": ap.get("vfm_detail"),
+        "carbon": ap.get("carbon"),
         "advanced": ap.get("advanced", {}),
         "tornado": ap["tornado"],
         "monte_carlo": ap["monte_carlo"],
@@ -376,6 +378,7 @@ def assemble_result(run: dict) -> dict:
             "equity": run["equity"],
         },
     }
+    result["evaluation"] = evaluation_plan(result)
     result["report_markdown"] = render_report_markdown(result, run)
     return jsonable(result)
 
@@ -444,6 +447,61 @@ def _place_based_markdown(result: dict) -> list[str]:
             f"{float(summary.get('gini_per_capita_benefit', 0)):.3f}. "
             f"Most benefiting place: {summary.get('most_benefiting_place')}; least: "
             f"{summary.get('least_benefiting_place')}."]
+
+
+def _carbon_markdown(result: dict) -> list[str]:
+    """Carbon Summary Table: emissions change by period and the value scenarios."""
+    carbon = result.get("carbon") or {}
+    if not carbon.get("enabled"):
+        return []
+    pv = carbon.get("pv_m") or {}
+    periods = carbon.get("by_period_tonnes") or {}
+    rows = [[label, f"{float(value):,.1f}"] for label, value in periods.items()]
+    metrics = [
+        ["Net CO2e change (t)", f"{float(carbon.get('net_tonnes', 0)):,.1f}",
+         "negative = net saving"],
+        ["PV central (£m)", f"{float(pv.get('central', 0)):,.2f}", "positive = benefit"],
+        ["PV low / high (£m)",
+         f"{float(pv.get('low', 0)):,.2f} / {float(pv.get('high', 0)):,.2f}",
+         "A3.4.1 value range"],
+        ["Weighted average carbon cost (£/t)",
+         f"{float(carbon.get('wacc_gbp_per_tonne') or 0):,.2f}", "PV / tonnes"],
+        ["Non-carbon NPV (£m)",
+         f"{float(carbon.get('non_carbon_npv_m') or 0):,.2f}", "NPV less carbon"],
+        ["Price base", str(carbon.get("price_base")), "A3.4.1 rebased"],
+        ["Car emissions (kg CO2e/vkm)",
+         f"{float(carbon.get('emissions_kg_per_vkm', 0)):.3f}", "tailpipe"],
+    ]
+    return ["", "## Carbon Summary Table (TAG A3)", "",
+            _md_table(rows, ["Carbon-budget period", "CO2e change (t)"]),
+            "",
+            _md_table(metrics, ["Metric", "Value", "Note"]),
+            "",
+            "Car tailpipe emissions only (non-traded); factor-cost values."]
+
+
+def _evaluation_markdown(result: dict) -> list[str]:
+    """TAG E1 evaluation plan: indicators, recommended design and reports."""
+    plan = result.get("evaluation") or {}
+    if not plan:
+        return []
+    design = plan.get("design") or {}
+
+    def cell(value) -> str:
+        return "" if value is None else str(value)
+
+    rows = [[cell(row.get("id")), cell(row.get("indicator")), cell(row.get("unit")),
+             cell(row.get("baseline")), cell(row.get("target")), cell(row.get("frequency"))]
+            for row in plan.get("indicators") or []]
+    milestones = ", ".join(f"{m.get('report')} ({m.get('when')})"
+                           for m in plan.get("milestones") or [])
+    return ["", "## Monitoring and evaluation (TAG E1)", "",
+            f"Recommended design: **{design.get('recommended')}**. "
+            f"{design.get('rationale', '')}",
+            "",
+            _md_table(rows, ["ID", "Indicator", "Unit", "Baseline", "Target", "Frequency"]),
+            "",
+            f"Reports: {milestones}."]
 
 
 def _discount_phrase(meta: dict | None) -> str:
@@ -735,6 +793,8 @@ def render_report_markdown(result: dict, run: dict) -> str:
     ]
     lines += _sdi_groups_markdown(result)
     lines += _place_based_markdown(result)
+    lines += _carbon_markdown(result)
+    lines += _evaluation_markdown(result)
     flags = result["sdi"].get("equity_flags", [])
     if flags:
         lines += ["", "### Severance flags", "",

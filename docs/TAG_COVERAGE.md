@@ -24,8 +24,8 @@ currency is tracked separately in `ROADMAP.md`.
 | Status | Count | Units |
 | :--- | ---: | :--- |
 | Implemented | 2 | A1.1, M2.1 |
-| Partial | 16 | A1.2, A1.3, A2.1, A3, A4.1, A4.2, A5.1, A5.3, A5.4, M1.2, M2.2, M3.1, M3.2, M4, M5.3, M5.4 |
-| Out | 10 | A2.2, A2.3, A2.4, A4.3, A5.2, A5.5, M1.1, M5.1, M5.2, E1 |
+| Partial | 18 | A1.2, A1.3, A2.1, A3, A4.1, A4.2, A4.3, A5.1, A5.3, A5.4, M1.2, M2.2, M3.1, M3.2, M4, M5.3, M5.4, E1 |
+| Out | 8 | A2.2, A2.3, A2.4, A5.2, A5.5, M1.1, M5.1, M5.2 |
 
 ## A1 - Cost-benefit analysis
 
@@ -60,7 +60,7 @@ further A3 unit numbers to mark.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | A4.1 | Social impact appraisal | Partial | `src/imperialtag/reporting.py`, `src/imperialtag/sdi.py`, `src/imperialtag/healthy_streets.py`, `src/imperialtag/safety.py` | `tests/test_healthy_streets.py`, `tests/test_safety.py`, `tests/test_sdi.py` | AST social rows, SDI impacts, the TfL Healthy Streets junction audit and STATS19/empirical-Bayes safety tools (the latter through the research CLI/UI). Many social impacts are qualitative; no full A4.1 worksheet set. |
 | A4.2 | Distributional impact appraisal | Partial | `src/imperialtag/sdi.py`, `src/imperialtag/spatial.py` | `tests/test_sdi.py`, `tests/test_spatial.py` | Screening, scoping, 7-point assessment, distributional analysis, mitigation and summary, plus the zone severance audit. Group sensitivities are planning assumptions and group inputs are not derived from Census/IMD (APP-03). |
-| A4.3 | Place-based analysis | Out | - | - | Not modelled (APP-04). The ethical lenses (utilitarian/egalitarian/sufficientarian) in `cba.py` are not an A4.3 place-based analysis. |
+| A4.3 | Place-based analysis | Partial | `src/imperialtag/place_based.py` | `tests/test_place_based.py` | Place profiles, benefit distribution with Gini, regeneration scores, AST-ready place impacts and accessibility by group, rendered in the report. No land-value capture or full A4.3 economic analysis. |
 
 ## A5 - Uni-modal appraisal
 
@@ -112,7 +112,7 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| E1 | Evaluation | Out | - | - | No monitoring or evaluation plan (APP-05). The governance audit in `flyvbjerg_audit.py` covers Transport Business Case assurance, not E1. |
+| E1 | Evaluation | Partial | `src/imperialtag/evaluation.py` | `tests/test_evaluation.py` | Logic model, 12 monitoring indicators derived from the appraisal, evaluation questions, a design recommendation and a five-year reporting plan, rendered into the report. No post-opening data collection yet. |
 
 ## Known gaps, prioritised
 

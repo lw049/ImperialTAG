@@ -59,6 +59,10 @@ Built at Imperial College London.
 │   ├── carbon.py               # CO2e accounting and the TAG A3.4.1 Carbon Summary Table
 │   ├── uncertainty.py          # TAG M4 proportionality and bespoke uncertainty scenarios
 │   ├── sdi.py                  # TAG A4.2 screening, impact matrix, distributional analysis, mitigation
+│   ├── place_based.py          # TAG A4.3 place profiles, benefit distribution, regeneration scores
+│   ├── evaluation.py           # TAG E1 monitoring and evaluation plan
+│   ├── portfolio.py            # option comparison, efficient frontier, staged decisions
+│   ├── exports.py              # portable CSV/JSON/HTML/ZIP export bundle
 │   ├── sifting.py              # Stage 1 EAST sifting + TAG M4 switching values
 │   ├── wei.py                  # Wider Economic Impacts (TAG A2.1)
 │   ├── strategy.py             # methodology and data strategy advisor (TAG M1.2)

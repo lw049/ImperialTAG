@@ -23,6 +23,13 @@ junction-coupled assignment.
 - LUTM congestion feedback, per-year residuals and `estimate_elasticities`.
 - `scripts/benchmark.py`, enforcing the 60 s scenario budget (measured 16
   scenarios in 10.1 s).
+- A4.3 place-based analysis (`place_based.py`) with accessibility by group,
+  rendered in the report.
+- E1 monitoring and evaluation plan (`evaluation.py`), rendered in the report.
+- Group-level SDI profiles and weighted distributional analysis (`sdi.py`).
+- Portfolio comparison (`portfolio.py`) and `imperialtag portfolio`.
+- Portable export bundle (`exports.py`) and `imperialtag export`
+  (CSV/JSON/HTML/ZIP).
 
 ## [2.2.0] - 2026-12-16
 

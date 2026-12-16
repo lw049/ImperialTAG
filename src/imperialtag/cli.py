@@ -238,6 +238,18 @@ def cmd_portfolio(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    from .exports import zip_bundle
+
+    scenario = load_scenario(args.scenario)
+    result = assemble_result(run_model(scenario, use_osm=not args.no_osm))
+    out = (Path(args.out) if args.out
+           else PROJECT_ROOT / "outputs" / scenario["slug"] / "export.zip")
+    path = zip_bundle(result, out)
+    print(f"wrote {path}")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     ok, problems = verify_cache()
     manifest = load_manifest()
@@ -344,6 +356,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="use the deterministic walk network")
     pf.add_argument("--json", action="store_true", help="print the full report JSON")
     pf.set_defaults(func=cmd_portfolio)
+
+    ex = sub.add_parser("export", help="write a portable appraisal bundle (ZIP)")
+    ex.add_argument("--scenario", required=True, help="scenario JSON path or slug")
+    ex.add_argument("--out", help="output ZIP path (default outputs/<slug>/export.zip)")
+    ex.add_argument("--no-osm", action="store_true",
+                    help="use the deterministic walk network")
+    ex.set_defaults(func=cmd_export)
 
     r = sub.add_parser("research",
                        help="research modules (ABM, bid-rent, governance)")
