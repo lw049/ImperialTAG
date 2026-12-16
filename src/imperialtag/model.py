@@ -19,6 +19,8 @@ from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
 from .cba import appraise
 from . import consensus, cycling, data_fusion, inspector, mixed_logit, nested_logit, wei
 
+_PLUGINS_LOADED = False
+
 
 def build_walk_network(scenario: dict, use_osm: bool = True) -> WalkNetwork:
     osm = None
@@ -103,6 +105,25 @@ def _lutm_transport_fn(zone_ids, cost, hansen, stations, services, trips):
 def _finite_mean(values) -> float:
     vals = [float(v) for v in (values or {}).values() if math.isfinite(float(v))]
     return float(np.mean(vals)) if vals else 0.0
+
+
+def _apply_appraisal_plugins(scenario: dict, appraisal: dict) -> dict:
+    """Run registered appraisal plugins and merge their output under 'plugins'."""
+    from . import plugins as plugin_registry
+
+    global _PLUGINS_LOADED
+    if not _PLUGINS_LOADED:
+        plugin_registry.load_entry_points()
+        _PLUGINS_LOADED = True
+    results = {}
+    for plugin in plugin_registry.available("appraisal"):
+        try:
+            results[plugin.name] = plugin.func(scenario, appraisal)
+        except Exception as exc:  # noqa: BLE001 - a plugin must not break an appraisal
+            results[plugin.name] = {"error": f"{type(exc).__name__}: {exc}"}
+    if results:
+        appraisal["plugins"] = results
+    return appraisal
 
 
 def run_model(scenario: dict, use_osm: bool = True) -> dict:
@@ -287,6 +308,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     appraisal = appraise(scenario, demand, base_model, scheme_model, equity_flags)
     appraisal["advanced"] = _advanced_appraisal(scenario, demand, base_model, scheme_model,
                                                 base_zones, scheme_zones, appraisal)
+    _apply_appraisal_plugins(scenario, appraisal)
 
     # Zone-level access change for the choropleth/map.
     # access_min: employment-weighted mean door-to-door minutes (in-vehicle +
