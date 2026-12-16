@@ -86,6 +86,12 @@ def _atomic_write_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _portable_path(path: Path) -> str:
+    """Repo-relative POSIX path for a manifest entry (portable across machines)."""
+    return (path.relative_to(PROJECT_ROOT).as_posix()
+            if path.is_relative_to(PROJECT_ROOT) else path.as_posix())
+
+
 def load_manifest(root: Path | None = None) -> dict:
     p = _manifest_path(root)
     if p.exists():
@@ -1434,7 +1440,7 @@ def _ensure_tiles_dataset(online: bool, force: bool, ctx: dict, root: Path | Non
                               timeout=int(ctx.get("timeout", TILE_TIMEOUT)))
     entry = {
         "name": "tiles", "kind": "tiles", "format": "tiles",
-        "path": str(tiles_dir(root)),
+        "path": _portable_path(tiles_dir(root)),
         "source": tiles["source"],
         "status": "online" if tiles["counts"]["real"] > 0 else "fallback",
         "error": None,
@@ -1557,7 +1563,7 @@ def _adopt_entry(name: str, path: Path, spec: dict) -> dict:
         records = 0
     return {
         "name": name, "kind": spec["kind"], "format": spec["format"],
-        "path": str(path.relative_to(PROJECT_ROOT)) if path.is_relative_to(PROJECT_ROOT) else str(path),
+        "path": _portable_path(path),
         "source": spec["source"], "status": "adopted", "error": None,
         "records": records, "bytes": path.stat().st_size,
         "sha256": sha256_file(path),
@@ -1618,7 +1624,7 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         "name": name,
         "kind": spec["kind"],
         "format": spec["format"],
-        "path": str(path.relative_to(PROJECT_ROOT)) if path.is_relative_to(PROJECT_ROOT) else str(path),
+        "path": _portable_path(path),
         "source": spec["source"],
         "status": status,
         "error": error,

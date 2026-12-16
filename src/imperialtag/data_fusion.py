@@ -117,9 +117,11 @@ def fuse_thick_thin(thin: np.ndarray, thick: list[dict], row_field: str = "origi
         except ValueError:
             continue
         layers[attr] = layer.matrix
+        floor = 1e-9 * float(balanced.matrix.max()) if balanced.matrix.size else 0.0
         with np.errstate(divide="ignore", invalid="ignore"):
-            means[attr] = np.where(balanced.matrix > 0,
-                                   layer.matrix / balanced.matrix, 0.0)
+            # Ratios of two tiny IPF residuals in an empty cell are arbitrary.
+            means[attr] = np.where(balanced.matrix > floor,
+                                   layer.matrix / np.maximum(balanced.matrix, floor), 0.0)
         iterations = max(iterations, layer.iterations)
         max_error = max(max_error, layer.max_error)
 

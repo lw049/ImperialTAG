@@ -160,3 +160,10 @@ def test_wei_uplift_stays_bounded_for_the_wlo_benchmark(project_root):
     # Before the signed-cost fix this was quadrillions; it must stay below the core benefits.
     assert abs(wei["wei_uplift_m"]) < wei["levels"]["level_1_core"]["benefits_m"]
     assert -100.0 <= wei["agglomeration"]["mean_change_pct"] <= 100.0
+
+def test_fused_attribute_means_are_bounded_on_empty_cells():
+    thin = np.array([[10.0, 5.0], [0.0, 8.0]])
+    thick = [{"origin": "A", "destination": "A", "weight": 4, "car_ownership": 0.2}]
+    fused = fuse_thick_thin(thin, thick, row_ids=["A", "B"], col_ids=["A", "B"])
+    for attribute, matrix in fused.attribute_means.items():
+        assert np.all(np.asarray(matrix) < 1e6), (attribute, matrix)
