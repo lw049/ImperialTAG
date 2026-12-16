@@ -275,3 +275,29 @@ def test_frontend_surfaces_the_v24_blocks(server):
     for marker in ("vfmCard(result.vfm)", "carbonCard(result.carbon)",
                    "placeBasedCard(advanced.place_based)", "evaluationCard("):
         assert marker in js, marker
+
+
+def test_cross_site_get_side_effects_are_rejected(server):
+    headers = {"Sec-Fetch-Site": "cross-site"}
+    assert requests.get(server + "/api/export/wlo", headers=headers,
+                        timeout=10).status_code == 403
+    assert requests.get(server + "/tiles/10/487/292.png", headers=headers,
+                        timeout=10).status_code == 403
+    # Routes without side effects are unaffected.
+    assert requests.get(server + "/api/health", headers=headers, timeout=10).status_code == 200
+
+
+def test_run_cache_is_bounded_by_bytes_and_pins_the_base():
+    from imperialtag import web
+
+    web._CACHE.clear()
+    base = web._cache_key("wlo", {})
+    try:
+        web._CACHE[base] = ({"base": True}, 1_000_000)
+        for i in range(web._CACHE_MAX_ENTRIES):
+            web._CACHE[f'wlo:1:{{"i": {i}}}'] = ({"x": i}, 10_000_000)
+        web._store("wlo", {"capex_m": 1}, {"new": True})
+        assert sum(size for _, size in web._CACHE.values()) <= web._CACHE_MAX_BYTES
+        assert base in web._CACHE
+    finally:
+        web._CACHE.clear()

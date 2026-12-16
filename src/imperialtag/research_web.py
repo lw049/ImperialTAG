@@ -232,7 +232,31 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
             ctype += "; charset=utf-8"
         self._send(200, target.read_bytes(), ctype)
 
+    def _discard_chunked(self, limit: int = 2_000_000) -> None:
+        """Read and discard a chunked request body (the stdlib does not decode it)."""
+        total = 0
+        while True:
+            line = self.rfile.readline(65536).strip()
+            try:
+                size = int(line.split(b";")[0], 16)
+            except ValueError:
+                self.close_connection = True
+                return
+            if size == 0:
+                self.rfile.readline(65536)  # trailer section
+                return
+            total += size
+            if total > limit:
+                self.close_connection = True
+                return
+            self.rfile.read(size)
+            self.rfile.read(2)  # CRLF after each chunk
+
     def _read_json(self, limit: int = 2_000_000) -> dict:
+        if self.headers.get("Transfer-Encoding"):
+            # Drain the body so the connection stays in sync, then reject it.
+            self._discard_chunked(limit)
+            raise ValueError("chunked request bodies are not supported")
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except (TypeError, ValueError):

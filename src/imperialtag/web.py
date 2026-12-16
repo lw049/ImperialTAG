@@ -37,10 +37,12 @@ from .spatial import haversine_m
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 TILE_ROUTE = re.compile(r"^/tiles/(\d{1,2})/(\d+)/(\d+)\.png$")
-_CACHE: dict[str, dict] = {}
+_CACHE: dict[str, tuple[dict, int]] = {}
 _CACHE_LOCK = threading.Lock()
-# Each entry keeps the full run (~4 MB), so a small cap bounds memory.
-_CACHE_MAX = 8
+# Bound by bytes as well as entries: a run is ~1 MB at 21 zones but ~24 MB at
+# 105 zones, so an entry cap alone does not cap memory.
+_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_CACHE_MAX_ENTRIES = 16
 _STUDIO_LOCK = threading.Lock()
 _RUN_LOCK = threading.RLock()
 _SUMMARY_CACHE: dict[str, dict] = {}
@@ -79,22 +81,43 @@ def _cache_key(slug: str, overrides: dict) -> str:
     return f"{slug}:{_scenario_stamp(slug)}:" + json.dumps(overrides or {}, sort_keys=True)
 
 
-def _cached(slug: str, overrides: dict) -> dict | None:
-    key = _cache_key(slug, overrides)
+def _result_bytes(result: dict) -> int:
+    """Approximate memory held by one cached run (pickle length, fixed fallback)."""
+    try:
+        import pickle
+
+        return len(pickle.dumps(result, protocol=4))
+    except Exception:  # noqa: BLE001 - the size is only a budget hint
+        return 1_000_000
+
+
+def _is_base_key(key: str) -> bool:
+    """True for a run with no overrides (the scenario's own result)."""
+    return key.endswith(":{}")
+
+
+def _cached(slug: str, overrides: dict, key: str | None = None) -> dict | None:
+    key = key or _cache_key(slug, overrides)
     with _CACHE_LOCK:
-        result = _CACHE.pop(key, None)
-        if result is not None:
-            _CACHE[key] = result  # most recently used goes last
-        return result
+        item = _CACHE.pop(key, None)
+        if item is not None:
+            _CACHE[key] = item  # most recently used goes last
+        return item[0] if item is not None else None
 
 
-def _store(slug: str, overrides: dict, result: dict) -> None:
-    key = _cache_key(slug, overrides)
+def _store(slug: str, overrides: dict, result: dict, key: str | None = None) -> None:
+    key = key or _cache_key(slug, overrides)
+    size = _result_bytes(result)
     with _CACHE_LOCK:
         _CACHE.pop(key, None)
-        if len(_CACHE) >= _CACHE_MAX:
-            _CACHE.pop(next(iter(_CACHE)))
-        _CACHE[key] = result
+        _CACHE[key] = (result, size)
+        while (len(_CACHE) > _CACHE_MAX_ENTRIES
+               or sum(entry[1] for entry in _CACHE.values()) > _CACHE_MAX_BYTES):
+            # Keep the base run: reverting to the scenario default should hit.
+            victim = next((k for k in _CACHE if not _is_base_key(k)), None)
+            if victim is None or len(_CACHE) == 1:
+                break
+            _CACHE.pop(victim)
 
 
 def _evict(slug: str) -> None:
@@ -357,11 +380,14 @@ def suggest_location(lon: float | None, lat: float | None, q: str | None = None,
 def evaluate(slug: str, overrides: dict | None = None) -> dict:
     _scenario_file(slug)  # reject path separators before touching the filesystem
     overrides = overrides or {}
-    cached = _cached(slug, overrides)
+    # One key for the whole call: the scenario file may be saved mid-run, and
+    # storing under the new stamp would serve a result built from the old file.
+    key = _cache_key(slug, overrides)
+    cached = _cached(slug, overrides, key)
     if cached is not None:
         return cached
     with _RUN_LOCK:  # one full run at a time; re-check because another request may have finished
-        cached = _cached(slug, overrides)
+        cached = _cached(slug, overrides, key)
         if cached is not None:
             return cached
         scenario = apply_overrides(load_scenario(slug), overrides)
@@ -371,7 +397,7 @@ def evaluate(slug: str, overrides: dict | None = None) -> dict:
         # assembled blocks (assemble_result already nests it under each case).
         result.setdefault("five_cases", (run.get("appraisal") or {}).get("five_cases"))
         result["_run"] = run
-        _store(slug, overrides, result)
+        _store(slug, overrides, result, key)
         return result
 
 
@@ -491,6 +517,14 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return bool(origin) and origin != f"http://{self.headers.get('Host', '')}"
 
+    def _cross_site(self) -> bool:
+        """True when the browser marks the request as coming from another site.
+
+        GET has no Origin header, so the side-effect GET routes (export, tiles)
+        use Sec-Fetch-Site instead.  Non-browser clients send no header and pass.
+        """
+        return (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+
     def _local_host(self) -> bool:
         """True when the Host header is a loopback name or an IP literal (blocks DNS rebinding)."""
         return is_local_host(self.headers.get("Host"))
@@ -511,6 +545,8 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                 return self._static(path[len("/static/"):])
             tile_match = TILE_ROUTE.match(path)
             if tile_match:
+                if self._cross_site():
+                    return self._error(403, "Cross-site tile request rejected")
                 return self._tile(*(int(g) for g in tile_match.groups()))
             if path == "/api/health":
                 return self._json(200, {"status": "ok", "version": __version__})
@@ -569,6 +605,8 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                     return self._error(400, "Query parameter 'scenario' is required")
                 return self._json(200, research_tool(tool, slug))
             if path.startswith("/api/export/"):
+                if self._cross_site():
+                    return self._error(403, "Cross-site export request rejected")
                 slug = unquote(path[len("/api/export/"):])
                 return self._export(slug)
             return self._error(404, f"Not found: {path}")

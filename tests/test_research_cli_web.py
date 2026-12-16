@@ -376,3 +376,11 @@ def test_app_index_links_research_lab(app_server):
     page = requests.get(app_server + "/", timeout=10)
     assert page.status_code == 200
     assert 'href="/research"' in page.text
+
+
+def test_research_server_rejects_chunked_bodies(server):
+    def body():
+        yield b'{"zones": [], "bidders": []}'
+
+    r = requests.post(server + "/api/research/bid-rent", data=body(), timeout=10)
+    assert r.status_code == 400

@@ -296,3 +296,34 @@ def test_force_refresh_keeps_a_valid_cache_when_fetch_fails(monkeypatch, tmp_pat
     assert "source offline" in kept["refresh_error"]
     assert cache_file.read_bytes() == before
     assert is_cached("boroughs", tmp_path)
+
+
+def test_tiles_present_rejects_a_corrupt_tile(tmp_path):
+    from imperialtag.data_pipeline import _tiles_present, sha256_file, tile_path
+
+    path = tile_path(10, 0, 0, tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"real tile")
+    manifest = {"tiles": {"10/0/0": {"sha256": sha256_file(path)}}}
+    assert _tiles_present(manifest, tmp_path)
+    path.write_bytes(b"corrupt")
+    assert not _tiles_present(manifest, tmp_path)
+
+
+def test_place_entries_precompute_lowercase_names():
+    from imperialtag.data_pipeline import _place_entries
+
+    entries = _place_entries()
+    assert entries
+    for _, low, name, _, _, _ in entries:
+        assert low == str(name).lower()
+
+def test_atomic_write_does_not_reuse_a_predictable_tmp_file(tmp_path):
+    from imperialtag.data_pipeline import _atomic_write_text
+
+    target = tmp_path / "x.txt"
+    trap = tmp_path / "x.txt.tmp"
+    trap.write_text("keep", encoding="utf-8")
+    _atomic_write_text(target, "new")
+    assert target.read_text(encoding="utf-8") == "new"
+    assert trap.read_text(encoding="utf-8") == "keep"

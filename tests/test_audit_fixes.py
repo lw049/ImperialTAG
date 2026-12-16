@@ -11,8 +11,8 @@ import pytest
 
 from imperialtag.cba import discount_factors, monte_carlo
 from imperialtag.config import (MAX_ZONES, ScenarioError, apply_overrides, load_scenario,
-                                normalise_scenario, resolve_scenario_path, scenario_services,
-                                template_scenario, validate_scenario)
+                                normalise_scenario, resolve_scenario_path, save_scenario,
+                                scenario_services, template_scenario, validate_scenario)
 from imperialtag.distribution import trip_ends
 from imperialtag.lutm import run_lutm
 from imperialtag.model import run_model
@@ -223,3 +223,11 @@ def test_wrong_typed_optional_blocks_are_rejected():
     cases = template_scenario("Cases")
     cases["cases"] = "economic"
     assert any("cases" in error for error in validate_scenario(cases))
+
+
+def test_save_scenario_does_not_reuse_a_predictable_tmp_file(tmp_path):
+    trap = tmp_path / "sc.json.tmp"
+    trap.write_text("do not touch", encoding="utf-8")
+    save_scenario(template_scenario("Atomic"), tmp_path / "sc.json")
+    assert trap.read_text(encoding="utf-8") == "do not touch"
+    assert (tmp_path / "sc.json").is_file()

@@ -78,12 +78,16 @@ def _manifest_path(root: Path | None = None) -> Path:
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    """Write via a temp file + replace so readers never see a half-written file."""
+    """Write via an unpredictable temp file + replace, so readers never see a partial file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _portable_path(path: Path) -> str:
@@ -1278,11 +1282,16 @@ def load_tile_manifest(root: Path | None = None) -> dict | None:
 
 
 def _tiles_present(manifest: dict | None, root: Path | None = None) -> bool:
+    """Every manifest tile exists and matches its recorded hash."""
     if not manifest or not manifest.get("tiles"):
         return False
-    for key in manifest["tiles"]:
+    for key, entry in manifest["tiles"].items():
         z, x, y = (int(v) for v in key.split("/"))
-        if not tile_path(z, x, y, root).exists():
+        path = tile_path(z, x, y, root)
+        if not path.exists():
+            return False
+        expected = entry.get("sha256") if isinstance(entry, dict) else None
+        if expected and sha256_file(path) != expected:
             return False
     return True
 
@@ -1819,20 +1828,14 @@ def _nearest_stop(lon: float, lat: float) -> dict | None:
             "distance_m": round(dist, 1)}
 
 
-def _place_fields(point) -> tuple[str, str, float, float]:
-    """(low, name, lon, lat) for a LAD/city dict or a compact stop record."""
-    if isinstance(point, dict):
-        return point["low"], point["name"], point["lon"], point["lat"]
-    return point[3].lower(), point[3], point[1], point[2]
-
-
 def _place_entries() -> list[tuple]:
-    """Search rows for every LAD, city and stop; built once per process."""
+    """Search rows (kind_rank, low, name, lon, lat, kind); built once per process."""
     if "place_entries" not in _SUGGEST:
-        entries = [(0, p, "lad") for p in _lad_points()]
-        entries += [(0, {"low": name.lower(), "name": name, "lon": c["lon"], "lat": c["lat"]},
-                     "city") for name, c in UK_CITIES.items()]
-        entries += [(1, p, "stop") for p in _stop_points()]
+        entries = [(0, p["low"], p["name"], p["lon"], p["lat"], "lad")
+                   for p in _lad_points()]
+        entries += [(0, name.lower(), name, c["lon"], c["lat"], "city")
+                    for name, c in UK_CITIES.items()]
+        entries += [(1, p[3].lower(), p[3], p[1], p[2], "stop") for p in _stop_points()]
         _SUGGEST["place_entries"] = entries
     return _SUGGEST["place_entries"]
 
@@ -1843,8 +1846,7 @@ def _place_matches(q: str, limit: int = 8) -> list[dict]:
     if not needle:
         return []
     scored = []
-    for kind_rank, point, kind in _place_entries():
-        low, name, lon, lat = _place_fields(point)
+    for kind_rank, low, name, lon, lat, kind in _place_entries():
         if low.startswith(needle):
             scored.append((0, kind_rank, len(name), name, lon, lat, kind))
         elif needle in low:
