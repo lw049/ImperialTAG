@@ -290,19 +290,38 @@ def calibrate_asc_matrix(costs: np.ndarray, modes: list[str], targets: dict,
     target = target / target.sum()
     w = np.ones(n) if weights is None else np.asarray(weights, dtype=float)
     w = w / max(w.sum(), 1e-12)
+    # A mode cannot take more than the weighted share of rows where it exists;
+    # without this projection the solver chases an impossible target forever.
+    cap = (np.isfinite(costs) * w[:, None]).sum(axis=0)
+    for _ in range(m):
+        over = np.maximum(target - cap, 0.0)
+        if over.sum() <= 1e-12:
+            break
+        target = np.minimum(target, cap)
+        room = cap - target
+        if room.sum() <= 1e-12:
+            break
+        target = target + over.sum() * room / room.sum()
     asc = np.zeros(m)
+    active = available & (target > 0)
     for _ in range(iterations):
         shares = logit_share_matrix(costs, lam, asc, extra)
         agg = (shares * w[:, None]).sum(axis=0)
-        agg = np.maximum(agg, 1e-12)
+        error = np.where(active, target - agg, 0.0)
+        if np.max(np.abs(error)) < max(float(tol), 1e-7):
+            break
+        # Newton step on diag(agg) - agg agg^T, restricted to active modes.
+        # The plain fixed point overshoots (the share response is damped by
+        # 1 - share) and never converged within 300 iterations.
+        jacobian = np.diag(agg) - np.outer(agg, agg)
         step = np.zeros(m)
-        active = available & (target > 0)
-        step[active] = np.log(target[active] / agg[active])
-        asc += step
+        idx = np.where(active)[0]
+        if len(idx):
+            step[idx] = np.linalg.lstsq(jacobian[np.ix_(idx, idx)], error[idx],
+                                       rcond=None)[0]
+        asc += np.clip(step, -10.0, 10.0)
         if available.any():
             asc[available] -= asc[available].mean()
-        if np.max(np.abs(step)) < tol:
-            break
     asc[~available] = 0.0
     return asc
 

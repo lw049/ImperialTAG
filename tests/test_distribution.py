@@ -88,3 +88,17 @@ def test_asc_calibration_hits_targets():
     asc = calibrate_asc_matrix(costs, modes, targets, lam)
     shares = logit_share_matrix(costs, lam, asc)
     np.testing.assert_allclose(shares.mean(axis=0), (0.2, 0.3, 0.5), atol=1e-6)
+    # Newton converges to modest ASCs, not a saturated logit.
+    assert np.max(np.abs(asc)) < 10.0
+
+
+def test_asc_calibration_projects_an_infeasible_target():
+    # The bus exists in only 10 of 100 rows, so a 30% target is impossible.
+    rng = np.random.default_rng(3)
+    costs = rng.random((100, 2)) * 5
+    costs[10:, 1] = np.inf
+    asc = calibrate_asc_matrix(costs, ["rail", "bus"], {"rail": 0.7, "bus": 0.3}, 0.08)
+    assert np.all(np.isfinite(asc))
+    assert np.max(np.abs(asc)) < 20.0
+    shares = logit_share_matrix(costs, 0.08, asc)
+    assert shares[:, 1].mean() == pytest.approx(0.1, abs=0.01)  # the feasible cap
