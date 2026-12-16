@@ -43,6 +43,15 @@ def test_versioned_api_aliases(server):
     assert requests.get(server + "/api/health", timeout=10).status_code == 200
 
 
+def test_openapi_document(server):
+    doc = requests.get(server + "/api/v1/openapi.json", timeout=10).json()
+    assert doc["openapi"].startswith("3.1")
+    assert doc["info"]["title"]
+    for path in ("/api/v1/health", "/api/v1/evaluate", "/api/v1/scenarios/{slug}"):
+        assert path in doc["paths"], path
+    assert "post" in doc["paths"]["/api/v1/evaluate"]
+
+
 def test_non_local_host_is_rejected(server):
     r = requests.get(server + "/api/health", timeout=10, headers={"Host": "evil.example"})
     assert r.status_code == 403

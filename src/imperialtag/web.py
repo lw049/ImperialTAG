@@ -28,6 +28,7 @@ from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
                           discard_body, is_local_host)
 from .model import run_model
 from .inspector import trace_od
+from .openapi import spec as openapi_spec
 from .reporting import assemble_result, write_outputs
 from .research_web import (api_abm, api_bid_rent, api_governance,
                            meta as research_meta)
@@ -512,6 +513,8 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                 return self._tile(*(int(g) for g in tile_match.groups()))
             if path == "/api/health":
                 return self._json(200, {"status": "ok", "version": __version__})
+            if path == "/api/openapi.json":
+                return self._json(200, openapi_spec())
             if path == "/api/data":
                 manifest = data_pipeline.load_manifest()
                 return self._json(200, {"generated": manifest.get("generated"),
