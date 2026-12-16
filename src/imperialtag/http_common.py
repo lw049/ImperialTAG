@@ -22,6 +22,14 @@ def _host_name(host_header: str | None) -> str:
     return host.rsplit(":", 1)[0] if ":" in host else host
 
 
+def api_version_path(path: str, version: int = 1) -> str:
+    """Map /api/v<version>/<rest> onto the unversioned /api/<rest> route."""
+    prefix = f"/api/v{version}"
+    if path == prefix or path.startswith(prefix + "/"):
+        return "/api" + path[len(prefix):]
+    return path
+
+
 def is_local_host(host_header: str | None) -> bool:
     """True for an empty Host, a loopback name or any IP literal (blocks DNS rebinding).
 

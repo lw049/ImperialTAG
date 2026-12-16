@@ -3075,3 +3075,36 @@ details.chart-data .table-wrap + .table-wrap {
 .hs-preset-row .field {
   min-width: 260px;
 }
+
+/* Print: the appraisal pack is the product, so hide the app chrome. */
+@media print {
+  .app-header, .control-rail, .tabs, .app-footer, .skip-link,
+  .loading-bar, .eval-status, .map-toolbar {
+    display: none !important;
+  }
+  body {
+    background: #fff;
+    color: #000;
+  }
+  .app-shell, .main-content {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+  .card {
+    border: 1px solid #ddd;
+    box-shadow: none;
+    break-inside: avoid;
+  }
+  .kpi-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  a[href]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.75em;
+    color: #555;
+  }
+  a[href^="#"]::after {
+    content: "";
+  }
+}

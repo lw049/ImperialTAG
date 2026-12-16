@@ -24,7 +24,8 @@ from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
 from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
-from .http_common import LOOPBACK_HOSTS, JsonHandlerMixin, discard_body, is_local_host
+from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
+                          discard_body, is_local_host)
 from .model import run_model
 from .inspector import trace_od
 from .reporting import assemble_result, write_outputs
@@ -494,7 +495,7 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
 
     # -- routing -----------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802 - stdlib naming
-        path = urlparse(self.path).path
+        path = api_version_path(urlparse(self.path).path)
         if not self._local_host():
             return self._error(403, "Request Host is not local")
         try:
@@ -588,7 +589,7 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
             raise ApiError(400, "Malformed JSON body") from None
 
     def do_POST(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        path = api_version_path(urlparse(self.path).path)
         if not self._local_host():
             self.close_connection = True
             return self._error(403, "Request Host is not local")
@@ -639,7 +640,7 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
     def do_DELETE(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        path = api_version_path(urlparse(self.path).path)
         if not self._local_host():
             self.close_connection = True
             return self._error(403, "Request Host is not local")

@@ -131,3 +131,28 @@ def test_leaflet_is_vendored_locally():
     html = _text(STATIC / "index.html")
     assert "/static/vendor/leaflet.js" in html
     assert "/static/vendor/leaflet.css" in html
+
+
+def test_workspace_accessibility_invariants():
+    html = _text(STATIC / "index.html")
+    assert 'lang="en-GB"' in html
+    assert 'class="skip-link" href="#main-content"' in html
+    assert 'id="main-content"' in html
+    assert 'role="tablist"' in html
+    # Every tab controls a panel that exists.
+    for name in re.findall(r'data-tab="([^"]+)"', html):
+        assert f'id="panel-{name}"' in html
+    # Positive tabindex values break the natural keyboard order.
+    assert not re.search(r'tabindex="[1-9]', html)
+    # Every image has an alt attribute (empty alt is allowed for decoration).
+    assert all("alt=" in tag for tag in re.findall(r"<img\b[^>]*>", html))
+    # Motion is reduced on request.
+    assert "prefers-reduced-motion" in _text(STATIC / "styles.css")
+
+
+def test_print_stylesheet_hides_the_app_chrome():
+    css = _text(STATIC / "styles.css")
+    assert "@media print" in css
+    print_block = css[css.index("@media print"):]
+    for selector in (".app-header", ".control-rail", ".tabs", ".app-footer"):
+        assert selector in print_block
