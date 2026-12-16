@@ -534,8 +534,8 @@
     $$('.tab-panel').forEach((panel) => {
       panel.hidden = panel.id !== `panel-${name}`;
     });
+    renderTab(name);
     if (name === 'map') {
-      renderMapTab();
       positionStationTooltip();
       setTimeout(() => {
         if (!mapInstance) return;
@@ -810,22 +810,35 @@
     }
   }
 
+  function renderTab(name) {
+    if (name === 'overview') {
+      renderOverview();
+      renderDemand();
+    } else if (name === 'map') {
+      renderMapTab();
+    } else if (name === 'appraisal') {
+      renderAppraisal();
+      renderDistribution();
+      renderSensitivity();
+    } else if (name === 'healthy') {
+      renderHealthyStreets();
+    } else if (name === 'curriculum') {
+      renderCurriculum();
+    } else if (name === 'strategy') {
+      renderStrategy();
+    } else if (name === 'advanced') {
+      renderAdvanced();
+    } else if (name === 'report') {
+      renderReport();
+    }
+  }
+
   function renderAll() {
     const focus = captureFocus();
     renderHeader();
-    renderOverview();
-    // The map is the expensive panel (Leaflet teardown + rebuild); render it
-    // only when it is actually visible. activateTab renders it on switch.
-    if (state.tab === 'map' || state.view === 'studio') renderMapTab();
-    renderDemand();
-    renderAppraisal();
-    renderHealthyStreets();
-    renderCurriculum();
-    renderDistribution();
-    renderStrategy();
-    renderSensitivity();
-    renderAdvanced();
-    renderReport();
+    // Only the visible tab renders; activateTab() renders one on switch.
+    renderTab(state.tab);
+    if (state.view === 'studio' && state.tab !== 'map') renderMapTab();
     renderStudio();
     renderEvalStatus();
     setLoadingBar(state.loading || state.evaluating);

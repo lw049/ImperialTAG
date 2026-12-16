@@ -216,7 +216,7 @@ def test_cli_calibrate_json(tmp_path, capsys, project_root):
     assert payload["links_matched"] == 3
     assert payload["validation"]["count"] == 3
     assert "scale" in payload
-    assert code in (0, 1)  # 1 when a GEH check fails, 0 when all pass
+    assert code == (0 if payload["validation"]["passed"] else 1)
 
 
 def test_cli_calibrate_bad_file_returns_2(tmp_path, capsys):

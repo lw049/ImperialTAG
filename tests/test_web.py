@@ -6,6 +6,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 import requests
 
+from imperialtag.http_common import discard_body
 from imperialtag.web import Handler
 
 
@@ -309,3 +310,34 @@ def test_writes_allowed_is_loopback_only():
     assert writes_allowed("127.0.0.1")
     assert not writes_allowed("192.168.1.5")
     assert writes_allowed("192.168.1.5", allow_remote=True)
+
+class _StubHandler:
+    def __init__(self, headers, body=b""):
+        self.headers = headers
+        self.rfile = io.BytesIO(body)
+        self.close_connection = False
+
+
+def test_discard_body_closes_on_chunked():
+    handler = _StubHandler({"Transfer-Encoding": "chunked"}, b"0\r\n\r\n")
+    discard_body(handler)
+    assert handler.close_connection
+
+
+def test_discard_body_closes_on_bad_length():
+    handler = _StubHandler({"Content-Length": "not-a-number"})
+    discard_body(handler)
+    assert handler.close_connection
+
+
+def test_discard_body_closes_on_oversize():
+    handler = _StubHandler({"Content-Length": "10"}, b"x" * 10)
+    discard_body(handler, limit=5)
+    assert handler.close_connection
+
+
+def test_discard_body_reads_a_normal_body():
+    handler = _StubHandler({"Content-Length": "4"}, b"abcd")
+    discard_body(handler)
+    assert handler.rfile.read() == b""
+    assert not handler.close_connection

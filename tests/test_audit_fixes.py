@@ -29,14 +29,14 @@ def test_zone_totals_must_be_non_negative():
 def test_malformed_optional_values_are_rejected():
     scenario = template_scenario("Bad land")
     scenario["assumptions"] = {"appraisal": {"land_use_growth": {"population_pct": "high"}}}
-    assert validate_scenario(scenario)
+    assert any("land_use_growth.population_pct" in e for e in validate_scenario(scenario))
     scenario = template_scenario("Bad shares")
     scenario["assumptions"] = {"values": {"purpose_shares": {"commute": "x"}}}
-    assert validate_scenario(scenario)
+    assert any("purpose_shares.commute" in e for e in validate_scenario(scenario))
     scenario = template_scenario("Bad published")
     scenario["healthy_streets"] = {"indicators": {"existing": [0] * 10, "proposed": [0] * 10},
                                    "published_overall": {"change_pp": "up"}}
-    assert validate_scenario(scenario)
+    assert any("published_overall.change_pp" in e for e in validate_scenario(scenario))
 
 
 @pytest.mark.parametrize("field", ["walk_speed_kmh", "car_speed_kmh"])
