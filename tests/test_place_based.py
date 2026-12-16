@@ -160,3 +160,12 @@ def test_place_based_is_in_the_advanced_appraisal(toy_scenario):
     block = run_model(toy_scenario, use_osm=False)["appraisal"]["advanced"]["place_based"]
     assert block["places"]
     assert "gini_per_capita_benefit" in block["summary"]
+
+
+def test_report_includes_place_based_and_sdi_groups(toy_scenario):
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+
+    md = assemble_result(run_model(toy_scenario, use_osm=False))["report_markdown"]
+    assert "Place-based analysis (TAG A4.3)" in md
+    assert "Group-level inputs (TAG A4.2)" in md

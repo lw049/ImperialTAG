@@ -403,6 +403,49 @@ def _vfm_markdown(vfm: dict | None) -> str:
     ])
 
 
+def _sdi_groups_markdown(result: dict) -> list[str]:
+    """Group-level SDI inputs and headline disproportion flags."""
+    report = (result.get("sdi") or {}).get("group_report")
+    if not report:
+        return []
+    rows = [[group, f"{float(row.get('share', 0)) * 100:.1f}%",
+             f"{float(row.get('mean_imd_decile', 0)):.1f}",
+             f"{float(row.get('car_ownership', 0)):.2f}",
+             f"{float(row.get('deprivation_weight', 0)):.2f}"]
+            for group, row in (report.get("profiles") or {}).items()]
+    summary = report.get("summary") or {}
+    return ["", "### Group-level inputs (TAG A4.2)", "",
+            _md_table(rows, ["Group", "Population share", "Mean IMD decile",
+                             "Car ownership", "Deprivation weight"]),
+            "",
+            f"Impacts with a disproportionate effect: "
+            f"{', '.join(summary.get('impacts_flagged', [])) or 'none'}. "
+            f"Groups most affected: "
+            f"{', '.join(summary.get('groups_most_affected', [])) or 'none'}."]
+
+
+def _place_based_markdown(result: dict) -> list[str]:
+    """Place-based table and concentration summary (TAG A4.3)."""
+    block = (result.get("advanced") or {}).get("place_based")
+    if not block or not block.get("places"):
+        return []
+    rows = [[place.get("name"), f"{float(place.get('population', 0)):,.0f}",
+             f"{float(place.get('benefit_m', 0)):.2f}",
+             f"{float(place.get('benefit_per_capita_gbp', 0)):.1f}",
+             f"{float(place.get('accessibility_delta', 0)):+.2f}",
+             f"{float(place.get('regeneration_score', 0)):.1f}"]
+            for place in block["places"]]
+    summary = block.get("summary") or {}
+    return ["", "## Place-based analysis (TAG A4.3)", "",
+            _md_table(rows, ["Place", "Population", "Benefit £m", "£ per capita",
+                             "Accessibility Δ%", "Regeneration score"]),
+            "",
+            f"Gini of per-capita benefits: "
+            f"{float(summary.get('gini_per_capita_benefit', 0)):.3f}. "
+            f"Most benefiting place: {summary.get('most_benefiting_place')}; least: "
+            f"{summary.get('least_benefiting_place')}."]
+
+
 def _discount_phrase(meta: dict | None) -> str:
     """Human phrase for the discount segments, e.g. '3% for years 1-30 and 2.5% for years 31-60'."""
     segments = ((meta or {}).get("discount") or {}).get("segments") or []
@@ -690,6 +733,8 @@ def render_report_markdown(result: dict, run: dict) -> str:
         "",
         "Scale: -3 large adverse ... 0 neutral ... +3 large beneficial.",
     ]
+    lines += _sdi_groups_markdown(result)
+    lines += _place_based_markdown(result)
     flags = result["sdi"].get("equity_flags", [])
     if flags:
         lines += ["", "### Severance flags", "",
