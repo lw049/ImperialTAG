@@ -300,3 +300,12 @@ def test_run_cache_is_bounded_by_bytes_and_pins_the_base():
         assert base in web._CACHE
     finally:
         web._CACHE.clear()
+
+def test_writes_allowed_is_loopback_only():
+    from imperialtag.http_common import is_loopback_address, writes_allowed
+
+    assert is_loopback_address("127.0.0.1") and is_loopback_address("::1")
+    assert not is_loopback_address("192.168.1.5") and not is_loopback_address("nan")
+    assert writes_allowed("127.0.0.1")
+    assert not writes_allowed("192.168.1.5")
+    assert writes_allowed("192.168.1.5", allow_remote=True)

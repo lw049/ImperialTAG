@@ -68,6 +68,19 @@ def discard_body(handler, limit: int = 2_000_000) -> None:
     handler.rfile.read(length)
 
 
+def is_loopback_address(address: str | None) -> bool:
+    """True for a loopback IP address (127.0.0.0/8, ::1)."""
+    try:
+        return ipaddress.ip_address(str(address or "").strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def writes_allowed(client_address: str | None, allow_remote: bool = False) -> bool:
+    """Mutating requests are loopback-only unless remote writes are opted in."""
+    return bool(allow_remote) or is_loopback_address(client_address)
+
+
 class JsonHandlerMixin:
     """Response helpers shared by the main and research HTTP handlers."""
 

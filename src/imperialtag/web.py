@@ -27,7 +27,7 @@ from .config import (SLUG_RE, ScenarioError, apply_overrides, load_scenario,
                      validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
 from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
-                          discard_body, is_local_host)
+                          discard_body, is_local_host, writes_allowed)
 from .model import run_model
 from .inspector import trace_od
 from .openapi import spec as openapi_spec
@@ -642,6 +642,10 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         if self._cross_origin():
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
+        if not writes_allowed(self.client_address[0],
+                              getattr(self.server, "allow_remote_writes", False)):
+            discard_body(self)
+            return self._error(403, "Remote writes are disabled")
         try:
             research_route = {
                 "/api/research/abm": api_abm,
@@ -693,6 +697,9 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         if self._cross_origin():
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
+        if not writes_allowed(self.client_address[0],
+                              getattr(self.server, "allow_remote_writes", False)):
+            return self._error(403, "Remote writes are disabled")
         try:
             if not path.startswith("/api/scenarios/"):
                 return self._error(404, f"Not found: {path}")
@@ -749,11 +756,15 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
 
 
 def serve(host: str = "127.0.0.1", port: int = 8600, open_browser: bool = False,
-          verbose: bool = False) -> None:
+          verbose: bool = False, allow_remote_writes: bool = False) -> None:
     server = ThreadingHTTPServer((host, port), Handler)
     server.verbose = verbose  # type: ignore[attr-defined]
+    server.allow_remote_writes = allow_remote_writes  # type: ignore[attr-defined]
     if host not in LOOPBACK_HOSTS:
         print(f"warning: this API has no login; binding {host} exposes it beyond this machine.")
+        if not allow_remote_writes:
+            print("Mutating requests (POST/DELETE) stay loopback-only; pass "
+                  "--allow-remote-writes to permit them from the network.")
     url = f"http://{host}:{port}/"
     print(f"ImperialTAG web app running at {url}")
     print("Press Ctrl+C to stop.")

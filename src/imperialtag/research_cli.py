@@ -362,7 +362,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from .research_web import serve
 
     serve(host=args.host, port=args.port, open_browser=args.open,
-          verbose=args.verbose)
+          verbose=args.verbose, allow_remote_writes=args.allow_remote_writes)
     return 0
 
 
@@ -421,6 +421,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8601)
     s.add_argument("--open", action="store_true", help="open the browser")
     s.add_argument("--verbose", action="store_true")
+    s.add_argument("--allow-remote-writes", action="store_true",
+                   help="permit POST from non-loopback clients")
     s.set_defaults(func=cmd_serve)
     return p
 

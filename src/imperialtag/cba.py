@@ -913,7 +913,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     ext_streams = {k: v * days * operating_factor for k, v in ext_daily.items()}
     # TAG A3 carbon: value each year's car-km change with the A3.4.1 path.
     base_year = int(appraisal.get("price_base", 2026))
-    carbon_years = list(range(base_year, base_year + horizon))
+    carbon_years = list(range(base_year + 1, base_year + horizon + 1))
     carbon_vkm_saved = -car_vkm_change * days * operating_factor  # positive = car-km saved
     carbon_enabled = bool(appraisal.get("carbon_enabled", True))
     if carbon_enabled:
@@ -1136,7 +1136,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "Do minimum": {"Economic efficiency": 1.0, "Distributional equity": 3.0,
                        "Accessibility": 3.0, "Risk": 2.5, "Stakeholder support": 2.5},
     }
-    emdss = emdss_appraisal(npv_block, mc, {
+    emdss = emdss_appraisal({**npv_block, "bcr": bcr}, mc, {
         "mode": curriculum.get("mcda_mode", "basic"),
         "criteria": list(EMDSS_CRITERIA), "scores": mcda_scores,
         "pairwise": EMDSS_PAIRWISE, "ranking": list(EMDSS_CRITERIA),

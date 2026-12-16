@@ -102,7 +102,8 @@ def cmd_data(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     from .web import serve
 
-    serve(host=args.host, port=args.port, open_browser=args.open, verbose=args.verbose)
+    serve(host=args.host, port=args.port, open_browser=args.open, verbose=args.verbose,
+          allow_remote_writes=args.allow_remote_writes)
     return 0
 
 
@@ -336,6 +337,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8600)
     s.add_argument("--open", action="store_true", help="open the browser")
     s.add_argument("--verbose", action="store_true", help="log every request")
+    s.add_argument("--allow-remote-writes", action="store_true",
+                   help="permit POST/DELETE from non-loopback clients")
     s.set_defaults(func=cmd_serve)
 
     v = sub.add_parser("verify", help="verify the offline cache (and optionally run scenarios)")

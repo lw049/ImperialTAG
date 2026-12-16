@@ -33,7 +33,7 @@ from .cycling import latent_cycling_demand
 from .flyvbjerg_audit import (FAILURE_MODES_BY_MODE, FIVE_CASES,
                              GOVERNANCE_ITEMS, STAGES, governance_gaps,
                              governance_matrix, profile_forecast)
-from .http_common import JsonHandlerMixin, discard_body, is_local_host
+from .http_common import JsonHandlerMixin, discard_body, is_local_host, writes_allowed
 from .junction import analyse_junction, junction_from_dict
 from .observations import normalise_observations
 from .safety import safety_report
@@ -310,6 +310,10 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         if not self._local_request():
             discard_body(self)
             return self._error(403, "Non-local request rejected")
+        if not writes_allowed(self.client_address[0],
+                              getattr(self.server, "allow_remote_writes", False)):
+            discard_body(self)
+            return self._error(403, "Remote writes are disabled")
         route = POST_ROUTES.get(path)
         if route is None:
             discard_body(self)  # nothing reads it, and keep-alive would misparse it
@@ -324,9 +328,11 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
 
 
 def serve(host: str = "127.0.0.1", port: int = 8601,
-          open_browser: bool = False, verbose: bool = False) -> None:
+          open_browser: bool = False, verbose: bool = False,
+          allow_remote_writes: bool = False) -> None:
     server = ThreadingHTTPServer((host, port), Handler)
     server.verbose = verbose  # type: ignore[attr-defined]
+    server.allow_remote_writes = allow_remote_writes  # type: ignore[attr-defined]
     url = f"http://{host}:{port}/"
     print(f"ImperialTAG research UI running at {url}")
     if host not in ("127.0.0.1", "localhost", "::1"):

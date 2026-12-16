@@ -488,8 +488,12 @@ def sdi_group_report(zones: list[dict], base_scores: dict | None = None, *,
                     for impact in SDI_IMPACTS]
             for group in groups}
     assessment = assess_matrix(base_scores or {}, groups, SDI_IMPACTS, rows)
+    # The assessment matrix already carries the sensitivities; pass the raw one
+    # here so the weighted analysis applies them exactly once.
+    raw = assess_matrix(base_scores or {}, groups, SDI_IMPACTS,
+                        {group: [1.0] * len(SDI_IMPACTS) for group in groups})
     distributional = distributional_analysis_weighted(
-        assessment["matrix"], groups, profiles, sensitivities)
+        raw["matrix"], groups, profiles, sensitivities)
     mitigation = mitigation_actions(distributional)
     return {
         "unit": "DfT TAG Unit A4.2 - group-level distributional analysis",
