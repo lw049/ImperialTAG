@@ -9,11 +9,12 @@ change between minor releases.
 
 from __future__ import annotations
 
-from . import __version__
+from . import __version__, plugins
 from .carbon import carbon_summary
 from .config import (apply_overrides, load_scenario, normalise_scenario,
                      save_scenario, validate_scenario)
-from .exports import csv_bundle, html_export, json_export, zip_bundle
+from .exports import (csv_bundle, export_formats, html_export, json_export,
+                      pptx_export, zip_bundle)
 from .model import run_model
 from .params import provenance
 from .portfolio import compare_options, efficient_frontier, option_record
@@ -25,14 +26,15 @@ from .vfm import vfm_rating, vfm_summary
 API_VERSION = "1.0"
 
 __all__ = [
-    "API_VERSION", "__version__", "describe",
+    "API_VERSION", "__version__", "describe", "plugins",
     # scenario documents
     "load_scenario", "save_scenario", "normalise_scenario", "validate_scenario",
     "apply_overrides",
     # the appraisal pipeline
     "run_model", "assemble_result", "write_outputs",
     # exports
-    "csv_bundle", "json_export", "html_export", "zip_bundle",
+    "csv_bundle", "json_export", "html_export", "zip_bundle", "pptx_export",
+    "export_formats",
     # analysis blocks
     "carbon_summary", "vfm_rating", "vfm_summary", "provenance",
     "proportionality_assessment", "bespoke_scenarios", "scenario_set",

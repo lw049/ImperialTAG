@@ -239,14 +239,19 @@ def cmd_portfolio(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from .exports import zip_bundle
+    from .exports import pptx_export, zip_bundle
 
     scenario = load_scenario(args.scenario)
     result = assemble_result(run_model(scenario, use_osm=not args.no_osm))
-    out = (Path(args.out) if args.out
-           else PROJECT_ROOT / "outputs" / scenario["slug"] / "export.zip")
-    path = zip_bundle(result, out)
-    print(f"wrote {path}")
+    default_dir = PROJECT_ROOT / "outputs" / scenario["slug"]
+    if args.format == "pptx":
+        out = Path(args.out) if args.out else default_dir / "presentation.pptx"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(pptx_export(result))
+    else:
+        out = Path(args.out) if args.out else default_dir / "export.zip"
+        zip_bundle(result, out)
+    print(f"wrote {out}")
     return 0
 
 
@@ -359,7 +364,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ex = sub.add_parser("export", help="write a portable appraisal bundle (ZIP)")
     ex.add_argument("--scenario", required=True, help="scenario JSON path or slug")
-    ex.add_argument("--out", help="output ZIP path (default outputs/<slug>/export.zip)")
+    ex.add_argument("--out", help="output path (default outputs/<slug>/export.zip or presentation.pptx)")
+    ex.add_argument("--format", choices=["zip", "pptx"], default="zip",
+                    help="portable ZIP bundle (default) or an editable PowerPoint deck")
     ex.add_argument("--no-osm", action="store_true",
                     help="use the deterministic walk network")
     ex.set_defaults(func=cmd_export)

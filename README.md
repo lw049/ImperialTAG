@@ -44,6 +44,9 @@ Built at Imperial College London.
 │   └── uk_packs/               # Twelve calibrated UK regional/policy benchmarks
 ├── src/imperialtag/
 │   ├── cli.py                  # init / run / calibrate / data / serve / verify / research
+│   ├── api.py                  # stable public import surface
+│   ├── openapi.py              # OpenAPI 3.1 document for the web API
+│   ├── plugins.py              # extension-point registry and entry-point discovery
 │   ├── config.py               # scenario schema, defaults, validation, policy overrides
 │   ├── params.py               # appraisal parameters with source, version and price base
 │   ├── data_pipeline.py        # UK evidence base download + cache + fallback
@@ -124,6 +127,10 @@ python -m imperialtag verify --scenarios
 
 # TAG M4 uncertainty: proportionality and bespoke scenarios
 python -m imperialtag uncertainty --scenario scenarios/wlo.json --run
+
+# Portable bundle, or an editable PowerPoint deck
+python -m imperialtag export --scenario wlo
+python -m imperialtag export --scenario wlo --format pptx
 ```
 
 ## UK policy packs and Stage 1 sifting
@@ -293,7 +300,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite (629 tests at v2.5.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite (652 tests at v2.6.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map

@@ -8,6 +8,24 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 v3.0 platform and ecosystem work. See `ROADMAP.md`.
 
+## [2.6.0] - 2026-12-16
+
+API and extensibility release: a stable public surface, plugins, an OpenAPI
+document and the documentation index.
+
+### Added
+
+- `imperialtag.api`, the supported import surface with `API_VERSION` and
+  `describe()`, and a stability/deprecation policy in `docs/API.md`.
+- `plugins.py`: extension-point registry with entry-point discovery; the
+  appraisal hook is consulted by `run_model` and cannot break an appraisal.
+- OpenAPI 3.1 document for the `/api/v1` routes, served at
+  `/api/v1/openapi.json`.
+- PowerPoint export (`pptx_export`, `export_formats`) and
+  `imperialtag export --format pptx`; the ZIP bundle carries the deck when
+  python-pptx is installed.
+- `docs/README.md` documentation index.
+
 ## [2.5.0] - 2026-12-16
 
 Workspace and governance release: the v2.4 blocks are visible in the workspace,

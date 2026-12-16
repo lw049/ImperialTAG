@@ -1,7 +1,7 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 16 December 2026 against `v2.5.0`.
+**Status:** living document. Last updated 16 December 2026 against `v2.6.0`.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
@@ -11,14 +11,14 @@ do the slices in the order shown and stop after each release.
 
 | Evidence | Verified state |
 | :--- | :--- |
-| Version | `2.5.0` (`src/imperialtag/__init__.py`, tagged `v2.5.0`) |
+| Version | `2.6.0` (`src/imperialtag/__init__.py`, tagged `v2.6.0`) |
 | Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
 | Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
 | Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Clean at `v2.5.0` on `feat/bicycle-mode` |
+| Working tree | Clean at `v2.6.0` on `feat/bicycle-mode` |
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
@@ -80,6 +80,7 @@ or claims of DfT sign-off.
 | **v2.3** | Aug - Oct 2027 | Model depth | Path generation, LUTM feedback, mixed logit/tours, junction-coupled assignment |
 | **v2.4** | Nov 2027 - Jan 2028 | Distributional & place-based | A4.3 block, E1 evaluation plan, group-level SDI, portfolio comparison |
 | **v2.5** | Dec 2026 - Jan 2027 | Workspace & governance | v2.4 blocks surfaced in the workspace, WCAG 2.2 AA pass, `/api/v1` aliases, governance kit, Python 3.11-3.14 |
+| **v2.6** | Jan 2027 | API & extensibility | Stable `imperialtag.api` facade, plugin interface, OpenAPI document for `/api/v1`, docs index |
 | **v3.0** | Feb - Jun 2028 | Platform & ecosystem | Stable public API, plugin interface, PyPI + conda-forge, docs site, governance |
 
 **Progress (16 December 2026):** v2.0.1, v2.1.0 and v2.2.0 released. v2.2 delivered the
@@ -93,7 +94,9 @@ junction-coupled assignment, plus a benchmark harness (16 scenarios in ~11 s aga
 the 60 s budget). v2.4.0 added A4.3 place-based analysis, the E1 evaluation plan,
 group-level SDI inputs, portfolio comparison and the export bundle. v2.5.0 surfaced
 those blocks in the workspace, versioned the API, and added the governance kit,
-lint/CI and Python 3.11-3.14 support. v3.0 (platform and ecosystem) is next.
+lint/CI and Python 3.11-3.14 support. v2.6.0 added the stable `imperialtag.api`
+facade, the plugin registry, the OpenAPI document and the documentation index.
+v3.0 (platform and ecosystem) is next.
 
 ---
 

@@ -6,7 +6,16 @@ import json
 import zipfile
 from html.parser import HTMLParser
 
+import pytest
+
 from imperialtag import exports
+
+try:  # the [deck] extra is optional
+    import pptx
+except ImportError:
+    pptx = None
+
+requires_pptx = pytest.mark.skipif(pptx is None, reason="python-pptx ([deck] extra) not installed")
 
 VOID_TAGS = {"meta", "link", "br", "hr", "img", "input"}
 
@@ -254,3 +263,113 @@ def test_export_cli_writes_a_bundle(tmp_path, toy_scenario):
     assert out.exists()
     with zipfile.ZipFile(out) as archive:
         assert "result.json" in archive.namelist()
+
+
+# -- pptx_export --------------------------------------------------------------
+def _deck_result() -> dict:
+    return dict(
+        _result(),
+        cases={
+            "strategic": {"summary": "Strategic summary text."},
+            "economic": {"summary": "Economic summary text.", "bcr": 1.5},
+            "commercial": {"summary": "Commercial summary text."},
+            "financial": {"summary": "Financial summary text.", "capex_m": 5.0},
+            "management": {"summary": "Management summary text.",
+                           "risks": ["Risk one."]},
+        },
+        advanced={"place_based": {
+            "places": [{"name": "North", "benefit_m": 2.0}],
+            "summary": {"gini_per_capita_benefit": 0.21,
+                        "most_benefiting_place": "North",
+                        "least_benefiting_place": "South"}}})
+
+
+def _slide_texts(data: bytes) -> list[str]:
+    prs = pptx.Presentation(io.BytesIO(data))
+    texts = []
+    for slide in prs.slides:
+        parts = []
+        for shape in slide.shapes:
+            if shape.has_text_frame:
+                parts.append(shape.text_frame.text)
+            if shape.has_table:
+                for row in shape.table.rows:
+                    parts.extend(cell.text for cell in row.cells)
+        texts.append("\n".join(parts))
+    return texts
+
+
+@requires_pptx
+def test_pptx_export_is_an_editable_deck():
+    data = exports.pptx_export(_deck_result())
+    assert isinstance(data, bytes)
+    assert data[:2] == b"PK"
+    prs = pptx.Presentation(io.BytesIO(data))
+    assert len(prs.slides) == 6
+    assert prs.slide_width > prs.slide_height  # 16:9
+    texts = _slide_texts(data)
+    assert all(text.strip() for text in texts)  # every slide carries a title/text
+    assert "Test scheme" in texts[0]
+    assert "2026-01-02" in texts[0]
+    assert "1.50" in texts[0]  # BCR on the title slide
+    assert "1.50" in texts[1]  # and in the KPI tiles
+    assert "Medium" in texts[1]
+    assert "Economic summary text." in texts[2]
+    assert "North" in texts[3]  # place-based headline
+    assert "Medium" in texts[4]  # VfM category
+    assert "Method and limitations" in texts[5]
+
+
+@requires_pptx
+def test_pptx_export_is_deterministic():
+    assert exports.pptx_export(_result()) == exports.pptx_export(_result())
+
+
+def test_pptx_missing_extra_raises(monkeypatch):
+    monkeypatch.setattr(exports, "_pptx_module", lambda: None)
+    with pytest.raises(RuntimeError, match=r"\[deck\]"):
+        exports.pptx_export(_result())
+    assert exports.export_formats()["pptx"] is False
+
+
+def test_export_formats():
+    assert exports.export_formats() == {
+        "csv": True, "json": True, "html": True, "zip": True,
+        "pptx": pptx is not None,
+    }
+
+
+def test_manifest_reports_formats():
+    manifest = exports.export_manifest(_result())
+    assert manifest["formats"] == exports.export_formats()
+    assert manifest["format_version"] == 1
+    if pptx is None:
+        assert "presentation.pptx" not in manifest["files"]
+    else:
+        assert "presentation.pptx" in manifest["files"]
+
+
+@requires_pptx
+def test_zip_includes_pptx_with_appraisal(tmp_path):
+    path = exports.zip_bundle(_result(), tmp_path / "bundle.zip")
+    with zipfile.ZipFile(path) as archive:
+        assert "presentation.pptx" in archive.namelist()
+        assert archive.read("presentation.pptx") == exports.pptx_export(_result())
+
+
+def test_zip_omits_pptx_without_appraisal(tmp_path):
+    path = exports.zip_bundle({"meta": {"name": "Bare"}}, tmp_path / "bare.zip")
+    with zipfile.ZipFile(path) as archive:
+        assert "presentation.pptx" not in archive.namelist()
+
+
+@requires_pptx
+def test_export_cli_writes_a_pptx(tmp_path, toy_scenario):
+    from imperialtag.cli import main
+
+    scenario_path = tmp_path / "toy.json"
+    scenario_path.write_text(json.dumps(toy_scenario), encoding="utf-8")
+    out = tmp_path / "deck.pptx"
+    assert main(["export", "--scenario", str(scenario_path), "--format", "pptx",
+                 "--out", str(out)]) == 0
+    assert out.read_bytes().startswith(b"PK")
