@@ -307,7 +307,8 @@ def test_http_bad_requests(server):
 
 
 def test_http_static_traversal_blocked(server):
-    r = requests.get(server + "/static/../config.py", timeout=10)
+    # Encoded, because clients normalise a literal "/static/../config.py" away.
+    r = requests.get(server + "/static/..%2Fconfig.py", timeout=10)
     assert r.status_code == 404
 
 

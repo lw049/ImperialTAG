@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from imperialtag.consensus import STAKEHOLDERS, analyse, rod_weights
+from imperialtag.consensus import STAKEHOLDERS, analyse, kendall_tau, rod_weights
 from imperialtag.data_fusion import fuse_thick_thin, k_anonymity, privacy_tradeoff
 from imperialtag.inspector import reconcile_od_traces, trace_od
 from imperialtag.model import run_model
@@ -124,3 +124,10 @@ def test_glass_box_trace_reconciles_with_cba(toy_scenario):
     i = run["demand"].zone_ids.index(pair["origin"])
     j = run["demand"].zone_ids.index(pair["destination"])
     assert trace["summary"]["roh_gbp_per_day"] == pytest.approx(float(cs[i, j]), abs=1e-6)
+
+
+def test_kendall_tau_signs():
+    assert kendall_tau(["a", "b", "c"], ["a", "b", "c"]) == pytest.approx(1.0)
+    assert kendall_tau(["a", "b", "c"], ["c", "b", "a"]) == pytest.approx(-1.0)
+    assert kendall_tau(["a", "b"], ["a", "b"]) == pytest.approx(1.0)
+    assert kendall_tau(["a"], ["a"]) == 0.0

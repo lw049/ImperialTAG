@@ -82,8 +82,8 @@ def kendall_tau(a: Sequence[str], b: Sequence[str]) -> float:
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             sign = (rank_b[items[i]] - rank_b[items[j]])
-            concordant += sign > 0
-            discordant += sign < 0
+            concordant += sign < 0
+            discordant += sign > 0
     pairs = concordant + discordant
     return (concordant - discordant) / pairs if pairs else 0.0
 

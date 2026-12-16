@@ -124,6 +124,15 @@ def test_delete_protects_benchmarks_and_removes_user_scenarios(server, studio_en
     assert requests.delete(server + "/api/scenarios/studio-delete-me", timeout=30).status_code == 404
 
 
+def test_delete_rejects_bad_host_and_cross_origin(server):
+    bad_host = requests.delete(server + "/api/scenarios/does-not-exist", timeout=10,
+                               headers={"Host": "evil.example"})
+    assert bad_host.status_code == 403
+    cross_origin = requests.delete(server + "/api/scenarios/does-not-exist", timeout=10,
+                                   headers={"Origin": "http://evil.example"})
+    assert cross_origin.status_code == 403
+
+
 def test_suggest_returns_naptan_and_boundary_zones(server, studio_env):
     r = requests.get(server + "/api/suggest", params={"lon": -0.12, "lat": 51.5}, timeout=120)
     assert r.status_code == 200
