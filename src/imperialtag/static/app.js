@@ -1785,7 +1785,54 @@
           : stateBlock('empty', 'No AMCB data', 'The server did not return an AMCB.')}
         ${amcbRows.length ? amcbStrip : ''}
       </section>
+
+      ${vfmCard(result.vfm)}
+      ${carbonCard(result.carbon)}
     </div>`;
+  }
+
+  function vfmCard(vfm) {
+    if (!vfm || typeof vfm !== 'object') return '';
+    const presentation = vfm.presentation || {};
+    const rows = [
+      ['Initial BCR', fmtNum(vfm.initial_bcr, 2)],
+      ['Adjusted BCR', fmtNum(vfm.adjusted_bcr, 2)],
+      ['Indicative BCR', fmtNum(vfm.indicative_bcr, 2)],
+      ['Single monetised BCR', fmtNum(presentation.single_bcr, 2)],
+    ];
+    return `<section class="card" aria-labelledby="vfm-title">
+      <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="vfm-title">Value for money</h2><p class="card-sub">DfT ${esc(vfm.framework || '2024')} framework: three BCR levels and the single monetised presentation.</p></div></div>
+      <div class="adv-chips">
+        ${vfmChip(vfm.category || 'Not rated')}
+        ${metricChip('Level used', titleCase(vfm.level_used || 'initial'))}
+      </div>
+      ${simpleMetricTable('BCR levels under the VfM framework.', rows, 'Value for money BCR levels')}
+      ${presentation.note ? `<p class="adv-note">${esc(presentation.note)}</p>` : ''}
+    </section>`;
+  }
+
+  function carbonCard(carbon) {
+    if (!carbon || !carbon.enabled) return '';
+    const pv = carbon.pv_m || {};
+    const years = carbon.years || {};
+    const periods = Object.entries(carbon.by_period_tonnes || {});
+    const periodRows = periods.map(([label, value]) => [label, fmtNum(value, 1)]);
+    const notes = Array.isArray(carbon.notes) ? carbon.notes.filter(Boolean) : [];
+    return `<section class="card" aria-labelledby="carbon-title">
+      <div class="card-head"><div><p class="eyebrow">Appraisal</p><h2 id="carbon-title">Carbon summary table</h2><p class="card-sub">TAG A3 carbon appraisal by carbon-budget period${years.first !== undefined ? `, ${esc(years.first)}–${esc(years.last)}` : ''}.</p></div></div>
+      <div class="adv-chips">
+        ${metricChip('Net CO2e change', `${fmtNum(carbon.net_tonnes, 1)} t`)}
+        ${metricChip('PV central', fmtMoney(pv.central, 2))}
+        ${metricChip('PV low / high', `${fmtMoney(pv.low, 2)} / ${fmtMoney(pv.high, 2)}`)}
+        ${metricChip('Traded / non-traded', `${fmtNum(carbon.traded_tonnes, 1)} / ${fmtNum(carbon.non_traded_tonnes, 1)} t`)}
+        ${metricChip('Weighted carbon cost', `${fmtGbp(carbon.wacc_gbp_per_tonne, 2)}/t`)}
+        ${metricChip('Non-carbon NPV', fmtMoney(carbon.non_carbon_npv_m, 2))}
+        ${metricChip('Price base', carbon.price_base || '–')}
+        ${metricChip('Car emissions', `${fmtNum(carbon.emissions_kg_per_vkm, 3)} kg/vkm`)}
+      </div>
+      ${periodRows.length ? arrayTable('Emissions change by carbon-budget period, tCO2e (positive = increase).', ['Period', 'CO2e change (t)'], periodRows) : ''}
+      ${notes.map((note) => `<p class="adv-note">${esc(note)}</p>`).join('')}
+    </section>`;
   }
 
   /* ---------------------------------------------------------------------- *
@@ -2722,11 +2769,52 @@
       <span style="width:${percent}%"></span><b>k=${k}</b></span>`;
   }
 
+  function placeBasedCard(block) {
+    const places = Array.isArray(block?.places) ? block.places : [];
+    if (!places.length) return '';
+    const summary = block.summary || {};
+    const rows = places.map((place) => [
+      place.name || '–',
+      fmtNum(place.population, 0),
+      fmtMoney(place.benefit_m, 2),
+      fmtGbp(place.benefit_per_capita_gbp, 0),
+      fmtPct(place.accessibility_delta, 2),
+      fmtNum(place.regeneration_score, 1),
+    ]);
+    return advCard('Place-based analysis', `Benefits concentrated by ${titleCase(block.grouping || 'place')} (TAG A4.3).`, `
+      <div class="adv-chips">
+        ${metricChip('Places', fmtNum(summary.n_places ?? places.length, 0))}
+        ${metricChip('Total benefit', fmtMoney(summary.total_benefit_m, 2))}
+        ${metricChip('Gini per-capita benefit', fmtNum(summary.gini_per_capita_benefit, 3))}
+        ${metricChip('Pop-weighted mean £/capita', fmtGbp(summary.population_weighted_mean_benefit_per_capita_gbp, 0))}
+        ${metricChip('Most benefiting', summary.most_benefiting_place || '–')}
+        ${metricChip('Least benefiting', summary.least_benefiting_place || '–')}
+      </div>
+      ${arrayTable('Place-based benefits, GBP m PV and per-capita terms.', ['Place', 'Population', 'Benefit £m', '£ per capita', 'Accessibility Δ%', 'Regeneration score'], rows)}`, 'USL / TAG A4.3');
+  }
+
+  function evaluationCard(plan) {
+    if (!plan || typeof plan !== 'object') return '';
+    const design = plan.design || {};
+    const indicators = Array.isArray(plan.indicators) ? plan.indicators : [];
+    const milestones = Array.isArray(plan.milestones) ? plan.milestones : [];
+    const indicatorRows = indicators.map((row) => [
+      row.id, row.indicator, row.unit, row.baseline, row.target, row.frequency,
+    ]);
+    const milestoneRows = milestones.map((row) => [row.milestone, row.focus, row.reporting]);
+    const paragraph = design.rationale || (design.recommended ? titleCase(String(design.recommended).replace(/_/g, ' ')) : '');
+    return advCard('Monitoring & evaluation (E1)', 'TAG E1 evaluation plan: recommended design, monitoring indicators and milestones.', `
+      ${paragraph ? `<p class="adv-note">${esc(paragraph)}</p>` : ''}
+      ${indicatorRows.length ? arrayTable('Monitoring indicators with baselines and targets.', ['ID', 'Indicator', 'Unit', 'Baseline', 'Target', 'Frequency'], indicatorRows) : ''}
+      ${milestoneRows.length ? arrayTable('Evaluation milestones and reporting.', ['Milestone', 'Focus', 'Reporting'], milestoneRows) : ''}`, 'USL / TAG E1');
+  }
+
   function renderAdvanced() {
     const element = $('#panel-advanced');
     if (!element || gatePanel(element, 'advanced')) return;
-    const advanced = state.result?.advanced;
-    if (!advanced || !Object.keys(advanced).length) {
+    const advanced = state.result?.advanced || {};
+    const evaluation = evaluationCard(state.result?.evaluation);
+    if (!Object.keys(advanced).length && !evaluation) {
       element.innerHTML = `<div class="card">${stateBlock('empty', 'No advanced appraisal', 'The server did not return the USL advanced appraisal block.')}</div>`;
       return;
     }
@@ -2741,6 +2829,8 @@
       ${weiCard(advanced.wei || {})}
       ${fusionCard(advanced.fusion || {})}
       ${consensusCard(advanced.consensus || {})}
+      ${placeBasedCard(advanced.place_based)}
+      ${evaluation}
       ${inspectorCard(advanced.inspector || {})}
       ${researchLabCard()}
     </div>`;

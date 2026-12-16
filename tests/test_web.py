@@ -215,3 +215,10 @@ def test_frontend_curriculum_controls_and_views(server):
                    "curriculumStakeholders", "curriculumFiveCases",
                    "result.future_mobility", "result.stakeholders", "result.five_cases"]:
         assert marker in js, marker
+
+
+def test_frontend_surfaces_the_v24_blocks(server):
+    js = requests.get(server + "/static/app.js", timeout=10).text
+    for marker in ("vfmCard(result.vfm)", "carbonCard(result.carbon)",
+                   "placeBasedCard(advanced.place_based)", "evaluationCard("):
+        assert marker in js, marker
