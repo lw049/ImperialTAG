@@ -8,8 +8,8 @@ on `feat/bicycle-mode`.
 - **Accepted** - a deliberate decision, with the reason and the trigger to revisit.
 - **Partial** - the main risk is closed and the rest is accepted.
 
-Summary: **85 findings - 82 fixed, 3 accepted.** The accepted ones are
-D8, F8 and N6, explained at the end of each table and in
+Summary: **85 findings - 83 fixed, 2 accepted.** The accepted ones are
+D8 and F8, explained at the end of each table and in
 [Accepted risks](#accepted-risks).
 
 Commit key: `1bd80c0` guards/census, `a1afb7d` Kendall tau and security tests,
@@ -128,7 +128,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | E9 | `carbon_summary` crashed on an empty horizon | Fixed | `a4a4689` |
 | E10 | Annual table did not reconcile with discounted benefits | Fixed | `cf32e99` - active-travel row |
 
-## Numerical (7 fixed, 1 accepted)
+## Numerical (8/8)
 
 | ID | Finding | Status | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -137,7 +137,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | N3 | Benefits started in year 1 while capex spans construction | Fixed | `cf32e99` |
 | N4 | Income effect and IMD proxy reversed | Fixed | `cf32e99` |
 | N5 | Carbon stream priced one year early | Fixed | `df1b0ab` |
-| N6 | Nested and MNL composite costs disagree by λ/β when β ≠ λ | Accepted | Latent: no shipped scenario sets `logsum_beta` different from `logit_lambda`, and changing the nested composite would move every benchmark. Revisit when β is tuned. |
+| N6 | Nested and MNL composite costs disagree by λ/β when β ≠ λ | Fixed | `60ce0a3` - `nested_mode_choice` takes `beta` (default λ) and `build_demand` passes `logsum_beta`; results are unchanged when β = λ |
 | N7 | EM-DSS read the 4-dp rounded BCR | Fixed | `df1b0ab` |
 | N8 | SDI group sensitivities applied twice | Fixed | `df1b0ab` |
 
@@ -163,9 +163,6 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 2. **F8 (no behavioural JS test):** there is no DOM harness in the project. The
    escaping and queue logic are reviewed, syntax-checked and covered by design
    invariants; a headless browser would be the next step.
-3. **N6 (λ/β):** only reachable by tuning `logsum_beta` away from `logit_lambda`, which
-   no scenario does. The fix changes the demand API and every benchmark, so it is
-   deferred until that parameter is actually used.
 
 Re-run any row with the reproduction in its reviewer report; the fixes are each
 covered by a regression test where the row names one.
