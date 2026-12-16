@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 
 # Webster cycle bounds: outside 40-120 s a signal plan is rarely practical.
@@ -444,3 +444,128 @@ def analyse_junction(junction: Junction, bus_share=None, window_h: float = 1.0) 
         "crossing": crossing_time(junction, timing),
         "conflicts": conflict_exposure(junction, window_h),
     }
+
+
+def _cost_factor(delay_s: float, green_s: float) -> float:
+    """Multiplier on free-flow cost: 1 + delay/green, floored at 1.
+
+    The effective green is the only free-flow service time a junction knows
+    (no link length is available here), so it is the time proxy.
+    """
+    if not math.isfinite(delay_s):
+        return math.inf
+    return max(1.0 + delay_s / max(green_s, 1.0), 1.0)
+
+
+def approach_capacity(junction: Junction, timing: dict | None = None) -> dict:
+    """Capacity, delay and assignment cost factor for every approach.
+
+    Returns ``{approach_id: {"capacity_vph", "flow_vph",
+    "degree_of_saturation", "delay_s", "cost_factor"}}``.  ``cost_factor``
+    (>= 1) multiplies a free-flow link cost in assignment.  The reported
+    ``degree_of_saturation`` is the raw flow/capacity ratio: only the delay
+    formula caps it, so oversaturation stays visible.
+    """
+    timing = timing or webster_timing(junction)
+    cycle = timing["cycle_s"]
+    rows = {}
+    for approach in junction.approaches:
+        approach_id = approach.id
+        flow = _flow(approach)
+        capacity = timing["capacity_vph"][approach_id]
+        green = timing["green_by_approach"][approach_id]
+        degree = flow / capacity if capacity > 0 else (math.inf if flow > 0 else 0.0)
+        delay = _control_delay(flow, capacity, cycle, green)
+        rows[approach_id] = {
+            "capacity_vph": capacity,
+            "flow_vph": flow,
+            "degree_of_saturation": degree,
+            "delay_s": delay,
+            "cost_factor": _cost_factor(delay, green),
+        }
+    return rows
+
+
+def capacity_restraint(junction: Junction, arrivals_vph: dict[str, float] | None = None,
+                       max_iter: int = 20, tol: float = 1e-3) -> dict:
+    """Iterate served flows to a capacity-restraint fixed point.
+
+    Each approach serves ``v = min(demand, capacity / cost_factor(v))``: delay
+    raises the cost factor, which restrains the effective capacity, which
+    lowers the flow, which lowers delay.  The damped update
+    ``v <- (v + target) / 2`` is iterated until it moves by at most ``tol``
+    veh/h (or ``max_iter`` is reached; ``converged`` says which).
+
+    Delay is measured on the served flow.  ``degree_of_saturation`` uses the
+    raw demand/capacity ratio and ``oversaturated`` flags demand above
+    capacity, where queues keep growing beyond what this fixed point models.
+    """
+    timing = webster_timing(junction)
+    cycle = timing["cycle_s"]
+    capacity = timing["capacity_vph"]
+    green = timing["green_by_approach"]
+    arrivals = dict(arrivals_vph or {})
+    demand = {a.id: max(float(arrivals.get(a.id, a.flow_vph)), 0.0)
+              for a in junction.approaches}
+    served = {aid: (min(flow, capacity[aid]) if capacity[aid] > 0 else 0.0)
+              for aid, flow in demand.items()}
+
+    iterations, converged = 0, False
+    for iterations in range(1, max(int(max_iter), 0) + 1):
+        target = {}
+        for aid, flow in demand.items():
+            if capacity[aid] <= 0:
+                target[aid] = 0.0
+                continue
+            delay = _control_delay(served[aid], capacity[aid], cycle, green[aid])
+            target[aid] = min(flow, capacity[aid] / _cost_factor(delay, green[aid]))
+        delta = max((abs(target[aid] - served[aid]) for aid in served), default=0.0)
+        served = {aid: 0.5 * served[aid] + 0.5 * target[aid] for aid in served}
+        if delta <= tol:
+            converged = True
+            break
+
+    rows, total_delay = {}, 0.0
+    for approach in junction.approaches:
+        aid = approach.id
+        delay = _control_delay(served[aid], capacity[aid], cycle, green[aid])
+        factor = _cost_factor(delay, green[aid])
+        rows[aid] = {
+            "demand_vph": demand[aid],
+            "assigned_vph": served[aid],
+            "capacity_vph": capacity[aid],
+            "effective_capacity_vph": capacity[aid] / factor if capacity[aid] > 0 else 0.0,
+            "degree_of_saturation": (demand[aid] / capacity[aid] if capacity[aid] > 0
+                                      else (math.inf if demand[aid] > 0 else 0.0)),
+            "delay_s": delay,
+            "cost_factor": factor,
+            "oversaturated": demand[aid] > capacity[aid],
+        }
+        total_delay += served[aid] * delay
+    return {
+        "approaches": rows,
+        "iterations": iterations,
+        "converged": converged,
+        "total_delay_veh_h": total_delay / 3600.0,
+        "oversaturated": any(row["oversaturated"] for row in rows.values()),
+    }
+
+
+def apply_capacity_restraint(links: Sequence, factors: dict[str, float]) -> list:
+    """Return NEW links with ``t0`` multiplied by each approach's cost factor.
+
+    ``factors`` maps approach id to ``cost_factor``; a link is matched by its
+    id first, then by its head node (the approach feeding the junction), and
+    unmatched links keep a factor of 1.  ``t0`` is scaled rather than capacity
+    divided because ``cost_factor`` is a travel-time ratio; the physical
+    capacity is left untouched so the BPR curve keeps its meaning.  Factors
+    below 1 are treated as 1: a junction can only add delay.
+    """
+    from .assignment import Link  # lazy: assignment must not depend on junction
+
+    restrained = []
+    for link in links:
+        factor = max(float(factors.get(link.id, factors.get(link.head, 1.0))), 1.0)
+        restrained.append(replace(link, t0=link.t0 * factor))
+    return restrained
+
