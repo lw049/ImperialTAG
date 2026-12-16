@@ -124,9 +124,10 @@ def log_sum_cv(cost0, cost1, lam: float, beta: float | None = None,
     CV = (1/beta) [ln sum exp(-lam c1) - ln sum exp(-lam c0)] per row.
 
     Rows are OD pairs (or any choice situation) and the last axis holds the
-    alternatives.  ``income_effect`` scales the marginal utility of income by
-    (1 + income_effect * income / mean(income)) - the welfare loss from a
-    diminishing marginal utility of income.
+    alternatives.  ``income_effect`` scales the marginal utility of income down
+    by (1 + income_effect * income / mean(income)), so a richer row has a lower
+    marginal utility and a larger compensating variation - the standard
+    diminishing-marginal-utility direction.
     """
     lam = float(lam)
     beta_eff = lam if beta is None else float(beta)
@@ -136,7 +137,7 @@ def log_sum_cv(cost0, cost1, lam: float, beta: float | None = None,
     if income is not None and income_effect:
         inc = np.asarray(income, dtype=float)
         reference = float(np.mean(np.abs(inc))) or 1.0
-        beta_eff = beta_eff * (1.0 + income_effect * inc / reference)
+        beta_eff = beta_eff / (1.0 + income_effect * inc / reference)
     with np.errstate(invalid="ignore", divide="ignore"):
         cv = np.where(np.isfinite(ls0) & np.isfinite(ls1), (ls1 - ls0) / beta_eff, 0.0)
     return np.asarray(cv, dtype=float)
@@ -781,10 +782,10 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     lam = float(values["logit_lambda"])
     beta_ls = float(values.get("logsum_beta", lam))
     income_effect = float(curriculum.get("income_effect", 0.0))
-    # shortcut: income proxy is the reversed IMD decile; upgrade when household
-    # income is part of the scenario evidence.
+    # shortcut: income proxy is the IMD decile (10 = least deprived); upgrade
+    # when household income is part of the scenario evidence.
     imd = np.array([float(z.get("imd_decile", 5)) for z in base_model.zones])
-    income_proxy = 0.5 * ((11.0 - imd)[:, None] + (11.0 - imd)[None, :])
+    income_proxy = 0.5 * (imd[:, None] + imd[None, :])
     cv_by_purpose: dict[str, dict] = {}
     c0_samples: list[np.ndarray] = []
     c1_samples: list[np.ndarray] = []
@@ -900,16 +901,20 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                        / max(revenue_base_daily / max(fare_base_w, 1e-9), 1e-9) - 1.0) * 100.0
 
     # Annual streams (GBP, not millions) -------------------------------------------------
+    construction = max(1, int(appraisal["construction_years"]))
+    # Benefits and operating costs start when the scheme opens, not in year 1.
+    operating = (np.arange(horizon) >= construction).astype(float)
     demand_factor = (1.0 + growth) ** np.arange(horizon) * ramp
-    user_stream = user_total_daily * days * demand_factor
-    rev_stream = revenue_delta_daily * days * demand_factor
+    operating_factor = demand_factor * operating
+    user_stream = user_total_daily * days * operating_factor
+    rev_stream = revenue_delta_daily * days * operating_factor
     ext_units = appraisal["externality_gbp_per_vkm"]
     ext_daily = {k: -car_vkm_change * float(v) for k, v in ext_units.items()}
-    ext_streams = {k: v * days * demand_factor for k, v in ext_daily.items()}
+    ext_streams = {k: v * days * operating_factor for k, v in ext_daily.items()}
     # TAG A3 carbon: value each year's car-km change with the A3.4.1 path.
     base_year = int(appraisal.get("price_base", 2026))
     carbon_years = list(range(base_year, base_year + horizon))
-    carbon_vkm_saved = -car_vkm_change * days * demand_factor  # positive = car-km saved
+    carbon_vkm_saved = -car_vkm_change * days * operating_factor  # positive = car-km saved
     carbon_enabled = bool(appraisal.get("carbon_enabled", True))
     if carbon_enabled:
         ext_streams["ghg"] = np.array(
@@ -922,16 +927,16 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                        for k in ("ghg", "air_quality", "noise", "congestion")}
     health_daily = sum(cycle_health_daily.values())
     safety_daily = sum(cycle_safety_daily.values())
-    health_stream = np.full(horizon, health_daily * days) * demand_factor
-    safety_stream = np.full(horizon, safety_daily * days) * demand_factor
+    health_stream = np.full(horizon, health_daily * days) * operating_factor
+    safety_stream = np.full(horizon, safety_daily * days) * operating_factor
 
     capex_total_m = float(appraisal["capex_m"]) * (1.0 + float(appraisal["optimism_bias_pct"]) / 100.0)
-    construction = max(1, int(appraisal["construction_years"]))
     capex_stream = np.zeros(horizon)
     for y in range(1, min(construction, horizon) + 1):
         capex_stream[y - 1] += capex_total_m * 1e6 / construction
     opex_stream = np.full(horizon, float(appraisal["opex_m_per_year"]) * 1e6)
     opex_stream *= (1.0 + growth) ** np.arange(horizon) * 0.5 + 0.5
+    opex_stream *= operating
 
     pv_user = _pv(user_stream, df)
     pv_rev = _pv(rev_stream, df)
@@ -952,16 +957,17 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
             "externalities_m": round(ext_stream[y] / 1e6, 4),
             "capex_m": round(capex_stream[y] / 1e6, 4),
             "opex_m": round(opex_stream[y] / 1e6, 4),
+            "active_travel_m": round((health_stream[y] + safety_stream[y]) / 1e6, 4),
         })
 
     # TEE -------------------------------------------------------------------------------
-    purpose_pv = {p: _pv(np.full(horizon, user_by_purpose_daily[p] * days) * demand_factor, df)
+    purpose_pv = {p: _pv(np.full(horizon, user_by_purpose_daily[p] * days) * operating_factor, df)
                   for p in PURPOSES}
-    purpose_rev_pv = {p: _pv(np.full(horizon, revenue_daily[p] * days) * demand_factor, df)
+    purpose_rev_pv = {p: _pv(np.full(horizon, revenue_daily[p] * days) * operating_factor, df)
                       for p in PURPOSES}
     cycle_active_pv = {p: _pv(np.full(horizon, (cycle_health_daily[p]
                                                 + cycle_safety_daily[p]) * days)
-                              * demand_factor, df) for p in PURPOSES}
+                              * operating_factor, df) for p in PURPOSES}
     tee_rows = []
     for p in PURPOSES:
         tee_rows.append({"line_item": f"User benefits - {p}", "business": round(purpose_pv[p] / 1e6, 4) if p == "business" else 0.0,
@@ -1026,16 +1032,16 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
             "bcr": round(amcb_benefits / amcb_costs, 4) if amcb_costs > 0 else None}
 
     # Zone benefits for the map (PV GBP m) -------------------------------------------------
-    zone_pv = zone_cs * days * float(np.sum(df * demand_factor)) / 1e6
+    zone_pv = zone_cs * days * float(np.sum(df * operating_factor)) / 1e6
 
     # WebTAG Unit A5.1 active-mode appraisal block ------------------------------------------
-    cycle_ext_pv = {k: _pv(np.full(horizon, v * days) * demand_factor, df)
+    cycle_ext_pv = {k: _pv(np.full(horizon, v * days) * operating_factor, df)
                     for k, v in cycle_ext_daily.items()}
-    cycle_user_pv = _pv(np.full(horizon, cycle_user_daily * days) * demand_factor, df)
+    cycle_user_pv = _pv(np.full(horizon, cycle_user_daily * days) * operating_factor, df)
     cycle_health_pv = {p: _pv(np.full(horizon, cycle_health_daily[p] * days)
-                              * demand_factor, df) for p in PURPOSES}
+                              * operating_factor, df) for p in PURPOSES}
     cycle_safety_pv = {p: _pv(np.full(horizon, cycle_safety_daily[p] * days)
-                              * demand_factor, df) for p in PURPOSES}
+                              * operating_factor, df) for p in PURPOSES}
     cycle_block = {
         "enabled": bool(base_model.legs.get("commute", {}).get("cycle")
                         or scheme_model.legs.get("commute", {}).get("cycle")),
@@ -1084,8 +1090,8 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     # CIVE70120: welfare comparison, EM-DSS, future mobility and stakeholders -----
     cv_daily = sum(v["cv"] for v in cv_by_purpose.values())
     roh_daily = sum(v["rule_of_half"] for v in cv_by_purpose.values())
-    cv_pv = _pv(np.full(horizon, cv_daily * days) * demand_factor, df)
-    roh_pv = _pv(np.full(horizon, roh_daily * days) * demand_factor, df)
+    cv_pv = _pv(np.full(horizon, cv_daily * days) * operating_factor, df)
+    roh_pv = _pv(np.full(horizon, roh_daily * days) * operating_factor, df)
     divergence = ((cv_daily - roh_daily) / abs(roh_daily) * 100.0) if abs(roh_daily) > 1e-9 else 0.0
     cv_block = {
         "by_purpose": cv_by_purpose,

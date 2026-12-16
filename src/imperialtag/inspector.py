@@ -48,7 +48,9 @@ def _profile_sum(run: dict) -> float:
     df = discount_factors(horizon_years=horizon, schedule=schedule)
     growth = float(appraisal["demand_growth_pct_per_year"]) / 100.0
     ramp = ramp_profile(horizon, appraisal.get("ramp_up", [1.0]))
-    return float(np.sum(df * (1.0 + growth) ** np.arange(horizon) * ramp))
+    # Benefits start when the scheme opens, matching cba.appraise.
+    operating = (np.arange(horizon) >= max(1, int(appraisal.get("construction_years", 1))))
+    return float(np.sum(df * (1.0 + growth) ** np.arange(horizon) * ramp * operating))
 
 
 def _leg_components(leg, vot_hr: float, values: dict) -> dict:

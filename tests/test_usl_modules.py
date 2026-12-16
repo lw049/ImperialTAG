@@ -9,7 +9,7 @@ from imperialtag.inspector import reconcile_od_traces, trace_od
 from imperialtag.model import run_model
 from imperialtag.nested_logit import (DEFAULT_NESTS, compare_models, mnl_logsum,
                                      nested_logit_shares, nested_logsum, red_bus_blue_bus)
-from imperialtag.wei import effective_density, wei_appraisal
+from imperialtag.wei import agglomeration_productivity, effective_density, wei_appraisal
 
 
 def test_nested_logit_reduces_to_mnl_at_mu_one():
@@ -131,3 +131,32 @@ def test_kendall_tau_signs():
     assert kendall_tau(["a", "b", "c"], ["c", "b", "a"]) == pytest.approx(-1.0)
     assert kendall_tau(["a", "b"], ["a", "b"]) == pytest.approx(1.0)
     assert kendall_tau(["a"], ["a"]) == 0.0
+
+def test_effective_density_handles_negative_logsum_costs():
+    employment = np.array([100.0, 100.0])
+    near = effective_density(employment, np.array([[0.0, -1.0], [-1.0, 0.0]]), gamma=1.0)
+    nearer = effective_density(employment, np.array([[0.0, -2.0], [-2.0, 0.0]]), gamma=1.0)
+    # A more negative cost is a closer opportunity, and the two do not collapse.
+    assert np.all(nearer > near)
+    assert not np.allclose(near, nearer)
+
+
+def test_agglomeration_change_is_clipped_and_reported_in_percent():
+    employment = np.array([1000.0, 100.0])
+    cost0 = np.array([[0.0, 5.0], [5.0, 0.0]])
+    cost1 = np.array([[0.0, -50.0], [-50.0, 0.0]])  # an extreme improvement
+    agg = agglomeration_productivity(employment, cost0, cost1)
+    assert np.all(agg["ed_change_pct"] <= 100.0 + 1e-9)
+    # mean_change_pct is a percent, matching the employment-weighted array mean.
+    assert agg["mean_change_pct"] == pytest.approx(
+        float(np.average(agg["ed_change_pct"], weights=employment)), rel=1e-9)
+
+def test_wei_uplift_stays_bounded_for_the_wlo_benchmark(project_root):
+    from imperialtag.config import load_scenario
+
+    run = run_model(load_scenario(project_root / "scenarios" / "wlo.json"), use_osm=False)
+    wei = run["appraisal"]["advanced"]["wei"]
+    assert np.isfinite(wei["adjusted_bcr"])
+    # Before the signed-cost fix this was quadrillions; it must stay below the core benefits.
+    assert abs(wei["wei_uplift_m"]) < wei["levels"]["level_1_core"]["benefits_m"]
+    assert -100.0 <= wei["agglomeration"]["mean_change_pct"] <= 100.0

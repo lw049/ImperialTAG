@@ -167,3 +167,21 @@ def test_discount_schedule_precedence():
 def test_discount_segments_truncate_at_the_horizon():
     assert discount_segments(DISCOUNT_VINTAGES["2026"], 60) == [[30.0, 0.03], [60.0, 0.025]]
     assert discount_segments(DISCOUNT_VINTAGES["legacy"], 60) == [[30.0, 0.035], [60.0, 0.03]]
+
+
+def test_operating_years_start_after_construction(toy_scenario):
+    import copy
+
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["appraisal"]["construction_years"] = 5
+    ap = run_model(sc, use_osm=False)["appraisal"]
+    for row in ap["annual"][:5]:
+        assert row["user_benefit_m"] == 0.0
+        assert row["opex_m"] == 0.0
+    assert any(row["user_benefit_m"] > 0 for row in ap["annual"][5:])
+    assert any(row["capex_m"] > 0 for row in ap["annual"][:5])
+    # The annual rows now reconcile with the discounted benefit total.
+    discounted = sum(row["discount_factor"] * (
+        row["user_benefit_m"] + row["fare_revenue_m"] + row["externalities_m"]
+        + row["active_travel_m"]) for row in ap["annual"])
+    assert discounted == pytest.approx(ap["annual_summary"]["discounted_benefits_m"], abs=0.1)

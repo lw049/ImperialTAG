@@ -2,10 +2,10 @@
 
 Three Level-3 channels are monetised alongside the core (Level-1) appraisal:
 
-* **Agglomeration** - effective employment density ``ED_i = sum_j E_j c_ij^-gamma``
+* **Agglomeration** - effective employment density ``ED_i = sum_j E_j exp(-gamma c_ij)``
   is computed before and after the intervention.  Firms and workers become more
   productive when they can reach more workers/jobs within a given travel cost,
-  so ``delta_GVA_i = epsilon_agg * (ED1_i - ED0_i) / ED0_i * GVA_i``.
+  so ``delta_GVA_i = epsilon_agg * clip((ED1_i - ED0_i) / ED0_i, -1, 1) * GVA_i``.
 * **Imperfect competition** - a mark-up uplift equal to 10% of business user
   benefits (the TAG convention).
 * **Labour supply** - the Exchequer recovers the tax wedge on the additional
@@ -34,7 +34,13 @@ DEFAULT_WEI_PARAMS: dict[str, float] = {
 
 def effective_density(employment: np.ndarray, cost: np.ndarray,
                       gamma: float = 1.0, cost_floor: float = 1e-6) -> np.ndarray:
-    """ED_i = sum_j E_j * c_ij^-gamma.  Infinite costs contribute nothing."""
+    """ED_i = sum_j E_j * exp(-gamma * c_ij).  Infinite costs contribute nothing.
+
+    The exponential deterrence is used because the costs fed in are composite
+    log-sum costs, which are legitimately negative; a power form would need a
+    floor and collapse every negative cost to the same weight.  ``cost_floor``
+    is kept for signature compatibility and is no longer used.
+    """
     employment = np.asarray(employment, dtype=float)
     cost = np.asarray(cost, dtype=float)
     if cost.shape != (employment.size, employment.size):
@@ -45,24 +51,31 @@ def effective_density(employment: np.ndarray, cost: np.ndarray,
         raise ValueError("gamma must be positive")
     finite = np.isfinite(cost)
     weights = np.zeros_like(cost)
-    weights[finite] = np.maximum(cost[finite], cost_floor) ** (-gamma)
+    weights[finite] = np.exp(-gamma * cost[finite])
     return weights @ employment
 
 
 def agglomeration_productivity(employment: np.ndarray, cost0: np.ndarray,
                                cost1: np.ndarray, gva_per_worker: float = 70000.0,
-                               gamma: float = 1.0, elasticity: float = 0.04) -> dict:
+                               gamma: float = 1.0, elasticity: float = 0.04,
+                               employment_scheme: np.ndarray | None = None) -> dict:
     """Zone-level effective density, productivity change and GVA delta.
 
     ``gva_per_worker`` may be a scalar or a per-zone array (e.g. sector GVA
-    per worker), which is broadcast against employment.
+    per worker), which is broadcast against employment.  ``employment_scheme``
+    is the scheme-side employment for the density change; it defaults to the
+    base vector.  The density change is clipped to +/-100% so a weakly
+    connected zone cannot dominate the monetisation.
     """
     employment = np.asarray(employment, dtype=float)
+    scheme_employment = (employment if employment_scheme is None
+                         else np.asarray(employment_scheme, dtype=float))
     ed0 = effective_density(employment, cost0, gamma)
-    ed1 = effective_density(employment, cost1, gamma)
+    ed1 = effective_density(scheme_employment, cost1, gamma)
     gva = employment * np.asarray(gva_per_worker, dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
         pct = np.where(ed0 > 0, (ed1 - ed0) / ed0, 0.0)
+    pct = np.clip(pct, -1.0, 1.0)
     delta_gva = float(elasticity) * pct * gva
     weights = employment / employment.sum() if employment.sum() > 0 else None
     mean_pct = float(np.average(pct, weights=weights)) if weights is not None else 0.0
@@ -72,7 +85,7 @@ def agglomeration_productivity(employment: np.ndarray, cost0: np.ndarray,
         "ed_change_pct": pct * 100.0,
         "ed_base_mean": float(np.average(ed0, weights=weights)) if weights is not None else 0.0,
         "ed_scheme_mean": float(np.average(ed1, weights=weights)) if weights is not None else 0.0,
-        "mean_change_pct": mean_pct,
+        "mean_change_pct": mean_pct * 100.0,
         "gva_base": gva,
         "delta_gva": delta_gva,
         "delta_gva_total": float(delta_gva.sum()),
@@ -130,7 +143,8 @@ def wei_appraisal(employment_base: np.ndarray, employment_scheme: np.ndarray,
         employment_base, cost_base, cost_scheme,
         gva_per_worker=p["gva_per_worker_gbp"],
         gamma=p["density_decay_gamma"],
-        elasticity=p["agglomeration_elasticity"])
+        elasticity=p["agglomeration_elasticity"],
+        employment_scheme=employment_scheme)
     pv_factor = float(np.sum(np.asarray(discount_factors, dtype=float)))
     agg_pv_m = agg["delta_gva_total"] * pv_factor / 1e6
 

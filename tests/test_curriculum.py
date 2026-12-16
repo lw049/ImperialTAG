@@ -174,11 +174,11 @@ def test_log_sum_cv_income_effect_scales_beta():
     # Costs are small, so the plain analytic log-sum is numerically safe.
     ls0 = np.log(np.exp(-lam * cost0).sum(axis=1))
     ls1 = np.log(np.exp(-lam * cost1).sum(axis=1))
-    beta_eff = beta * (1.0 + 0.5 * income / income.mean())
+    beta_eff = beta / (1.0 + 0.5 * income / income.mean())
     np.testing.assert_allclose(cv, (ls1 - ls0) / beta_eff, rtol=1e-12)
     # A positive income effect lowers the marginal utility of income, so the
-    # welfare change shrinks relative to the constant-beta CV.
-    assert np.all(np.abs(cv) < np.abs(log_sum_cv(cost0, cost1, lam, beta=beta)))
+    # welfare change grows relative to the constant-beta CV.
+    assert np.all(np.abs(cv) > np.abs(log_sum_cv(cost0, cost1, lam, beta=beta)))
 
 
 def test_declining_elasticity_decays_to_floor():
