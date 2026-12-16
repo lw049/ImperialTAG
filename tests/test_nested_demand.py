@@ -25,6 +25,17 @@ def test_default_mode_choice_is_unchanged(toy_scenario):
     assert "walk" not in run["demand"].mode_share_base
 
 
+def test_mixed_logit_comparison_is_opt_in(toy_scenario):
+    base = run_model(toy_scenario, use_osm=False)["appraisal"]["advanced"]["nested_logit"]
+    assert "mixed" not in base
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["values"]["mixed_logit_sigma"] = 0.6
+    sc["assumptions"]["values"]["mixed_logit_draws"] = 64
+    report = run_model(normalise_scenario(sc), use_osm=False)["appraisal"]["advanced"]["nested_logit"]
+    assert report["mixed"]["sigma"] == 0.6
+    assert sum(report["mixed"]["shares_scheme"].values()) == pytest.approx(1.0, abs=1e-4)
+
+
 def test_nested_mode_choice_adds_walk_and_keeps_choice_probabilities(toy_scenario):
     run = run_model(_nested(toy_scenario), use_osm=False)
     demand = run["demand"]

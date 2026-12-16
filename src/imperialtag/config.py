@@ -41,6 +41,8 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "hansen_beta": 0.08,
         "logsum_beta": 0.08,
         "nest_mu": 0.5,
+        "mixed_logit_sigma": 0.0,
+        "mixed_logit_draws": 128,
         "walk_speed_kmh": 4.8,
         "car_cost_per_km": 0.35,
         "car_fixed_cost": 4.0,

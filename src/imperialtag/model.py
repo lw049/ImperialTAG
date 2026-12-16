@@ -15,7 +15,7 @@ from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
 from .cba import appraise
-from . import consensus, cycling, data_fusion, inspector, nested_logit, wei
+from . import consensus, cycling, data_fusion, inspector, mixed_logit, nested_logit, wei
 
 
 def build_walk_network(scenario: dict, use_osm: bool = True) -> WalkNetwork:
@@ -345,9 +345,12 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
     # set here; the default demand has the core modes only.
     modes = list(demand.modes)
     extended = "walk" in modes
-    keys = ("mnl_base", "mnl_scheme", "nl_base", "nl_scheme")
+    # Mixed logit is opt-in: a positive sigma turns on the simulated comparison.
+    sigma = float(values.get("mixed_logit_sigma", 0.0))
+    draws = int(values.get("mixed_logit_draws", 128))
+    keys = ("mnl_base", "mnl_scheme", "nl_base", "nl_scheme", "mx_base", "mx_scheme")
     acc = {k: np.zeros(len(modes)) for k in keys}
-    cv_mnl = cv_nl = weight_total = 0.0
+    cv_mnl = cv_nl = cv_mixed = weight_total = 0.0
     for purpose in PURPOSES:
         c0 = (_extended_cost_stack(base_model, purpose) if extended
               else _cost_stack(base_model, purpose))
@@ -376,6 +379,19 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                         acc[key][k] += weight * shares.get(mode, 0.0)
                 cv_mnl += weight * comparison["mnl"]["cv"]
                 cv_nl += weight * comparison["nested"]["cv"]
+                if sigma > 0:
+                    common = {m: float(row0[k]) for k, m in enumerate(modes)
+                              if np.isfinite(row0[k]) and np.isfinite(row1[k])}
+                    if common:
+                        mixed = mixed_logit.compare_with_mnl(
+                            common,
+                            {m: float(row1[modes.index(m)]) for m in common},
+                            {m: sigma for m in common}, draws=draws)
+                        for key, mode_shares in (("mx_base", mixed["mixed"]["shares_base"]),
+                                                 ("mx_scheme", mixed["mixed"]["shares_scheme"])):
+                            for m, share in mode_shares.items():
+                                acc[key][modes.index(m)] += weight * share
+                        cv_mixed += weight * mixed["mixed"]["cv"]
 
     def shares(key: str) -> dict[str, float]:
         if weight_total <= 0:
@@ -384,7 +400,7 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                 for k, mode in enumerate(modes)}
 
     mnl_scheme, nl_scheme = shares("mnl_scheme"), shares("nl_scheme")
-    return {
+    report = {
         "mu": mu,
         "nests": {k: list(v) for k, v in nests.items()},
         "mnl": {"shares_base": shares("mnl_base"), "shares_scheme": mnl_scheme,
@@ -396,6 +412,16 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                               if cv_mnl else 0.0),
         "red_bus_blue_bus": nested_logit.red_bus_blue_bus(mu),
     }
+    if sigma > 0:
+        mixed_scheme = shares("mx_scheme")
+        report["mixed"] = {
+            "sigma": sigma, "draws": draws,
+            "shares_base": shares("mx_base"), "shares_scheme": mixed_scheme,
+            "cv_gbp_weighted": round(cv_mixed / weight_total, 6) if weight_total else 0.0,
+            "share_difference_vs_nl": {m: round(mixed_scheme[m] - nl_scheme[m], 6)
+                                       for m in modes},
+        }
+    return report
 
 
 def _wei_report(scenario, demand, base_zones, scheme_zones, appraisal) -> dict:
