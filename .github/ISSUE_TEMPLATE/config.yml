@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Discussions
+    url: https://github.com/lw049/ImperialTAG/discussions
+    about: Ask a question, share a scenario or discuss an idea before opening an issue.
+  - name: Documentation
+    url: https://github.com/lw049/ImperialTAG/tree/main/docs
+    about: Read the README and the documents in docs/ first.

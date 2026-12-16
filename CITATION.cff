@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: If you use ImperialTAG in research or appraisal work, please cite it as below.
+title: ImperialTAG
+abstract: ImperialTAG is a WebTAG-style, Five Cases transport appraisal engine for UK schemes, with multimodal demand and assignment, a UK evidence base and an offline web workspace.
+authors:
+  - name: Imperial College London
+version: "2.4.0"
+date-released: "2026-12-16"
+license: MIT
+repository-code: https://github.com/lw049/ImperialTAG
+keywords:
+  - transport appraisal
+  - WebTAG
+  - cost-benefit analysis
+  - UK
+type: software
