@@ -13,6 +13,7 @@ from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .junction import apply_capacity_restraint, capacity_restraint, junction_from_dict
+from .place_based import place_based_analysis
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
                       stop_access_scores)
 from .cba import appraise
@@ -325,6 +326,10 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             "hansen_scheme": round(A1.get(zid, 0.0), 4),
             "benefit_m": appraisal["zone_benefit_m"].get(zid, 0.0),
         })
+
+    appraisal["advanced"]["place_based"] = place_based_analysis(
+        base_zones, appraisal["zone_benefit_m"],
+        accessibility={row["id"]: row["delta_access_pct"] for row in zone_rows})
 
     station_rows = []
     for sid, st in stations.items():
