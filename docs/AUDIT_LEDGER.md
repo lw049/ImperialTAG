@@ -8,9 +8,7 @@ on `feat/bicycle-mode`.
 - **Accepted** - a deliberate decision, with the reason and the trigger to revisit.
 - **Partial** - the main risk is closed and the rest is accepted.
 
-Summary: **85 findings - 83 fixed, 2 accepted.** The accepted ones are
-D8 and F8, explained at the end of each table and in
-[Accepted risks](#accepted-risks).
+Summary: **85 findings - all 85 fixed.**
 
 Commit key: `1bd80c0` guards/census, `a1afb7d` Kendall tau and security tests,
 `cf32e99` WEI/year/income, `b67da7a` interchange penalty, `6430fb6` ASC calibration,
@@ -45,7 +43,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | T7 | Export test depends on repo `outputs/` and can pass on stale files | Fixed | `f82fd1b` |
 | T8 | Assertions that cannot fail (`code in (0, 1)`, bare `assert errors`) | Fixed | `5466283` - exit code tied to the validation result and exact error messages asserted |
 
-## Data integrity (7 fixed, 1 accepted)
+## Data integrity (8/8)
 
 | ID | Finding | Status | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -56,7 +54,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | D5 | Committed OSM fallbacks are a west-London patch, not the current generator output | Fixed | `e9ade60` - extent pinned in the manifest and documented; regenerating would add tens of MB of synthetic data |
 | D6 | `is_cached("tiles")` ignored checksums | Fixed | `90f45c4` |
 | D7 | Manifest stored a machine-specific absolute path | Fixed | `8ef7d65` - repo-relative POSIX paths |
-| D8 | `study_area` is documented and carried but read by no code | Accepted | It bounds the scheme for a human reader and is asserted by scenario tests. Revisit when the map or data fetch consumes it. |
+| D8 | `study_area` is documented and carried but read by no code | Fixed | `14ebe2b` - the map fits the study-area bbox when present (user decision) |
 
 ## Performance (8/8)
 
@@ -71,7 +69,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | P7 | Run cache bounded by entry count, not bytes | Fixed | `90f45c4` - byte budget, base run pinned, pre-run key |
 | P8 | Whole workspace re-renders on every slider tick | Fixed | `f541ad4` map lazy; `5466283` every tab renders only when visible |
 
-## Frontend (9 fixed, 1 accepted)
+## Frontend (10/10)
 
 | ID | Finding | Status | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -82,7 +80,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 | F5 | Raw JSON drawer destroyed focus after each 450 ms refresh | Fixed | `5d489b1` - skipped while focused, refreshed on blur |
 | F6 | Stale derived UI state after a scenario switch | Fixed | `5d489b1` research reset; `acea866` `mode_choice` default |
 | F7 | Raw drawer accepted nested garbage and broke rendering | Fixed | `acea866` - entries must be objects |
-| F8 | No behavioural JS test, only a syntax check | Accepted | No DOM harness; the pure helpers and queue are covered by review plus `node --check` and design invariants. Revisit with a headless runner. |
+| F8 | No behavioural JS test, only a syntax check | Fixed | `14ebe2b` - headless DOM harness (`tests/test_js_dom.py`), skipped without agent-browser |
 | F9 | Wheel install finds no scenarios and writes into site-packages | Fixed | `5d489b1` - scenarios, outputs and data fall back to the working directory |
 | F10 | Roadmap "verified" table stale | Fixed | `6746622` |
 
@@ -158,11 +156,7 @@ multi-class, `5d489b1` workspace/research/packaging, `f541ad4` map render,
 
 ## Accepted risks
 
-1. **D8 (`study_area`):** it is schema documentation for the scheme extent. If the
-   map or the data fetch starts using it, this becomes a bug, not an accepted field.
-2. **F8 (no behavioural JS test):** there is no DOM harness in the project. The
-   escaping and queue logic are reviewed, syntax-checked and covered by design
-   invariants; a headless browser would be the next step.
+None. The last two (D8 `study_area`, F8 JS harness) were decided by the user and fixed in `14ebe2b`.
 
 Re-run any row with the reproduction in its reviewer report; the fixes are each
 covered by a regression test where the row names one.
