@@ -88,3 +88,12 @@ def test_cli_init_refuses_overwrite(tmp_path):
     assert main(["init", "--name", "Dup", "--out", str(path)]) == 0
     assert main(["init", "--name", "Dup", "--out", str(path)]) == 2
     assert main(["init", "--name", "Dup", "--out", str(path), "--force"]) == 0
+
+
+def test_portfolio_compares_two_scenarios(capsys):
+    assert main(["portfolio", "wlo", "sl11", "--json", "--no-osm"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["options"]) == 2
+    assert payload["summary"]["count"] == 2
+    assert payload["comparison"]["best"] in {o["id"] for o in payload["options"]}
+    assert payload["frontier"]

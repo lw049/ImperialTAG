@@ -203,6 +203,41 @@ def cmd_uncertainty(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_portfolio(args: argparse.Namespace) -> int:
+    from .model import run_model
+    from .portfolio import (compare_options, efficient_frontier, option_record,
+                            portfolio_summary, staged_decision)
+
+    options = []
+    for ref in args.scenarios:
+        scenario = load_scenario(ref)
+        result = assemble_result(run_model(scenario, use_osm=not args.no_osm))
+        options.append(option_record(result, name=scenario["name"]))
+    comparison = compare_options(options)
+    staged = staged_decision(options)
+    summary = portfolio_summary(options, budget_m=args.budget)
+    report = {"options": options, "comparison": comparison,
+              "frontier": efficient_frontier(options),
+              "staged": staged, "summary": summary}
+    if args.json:
+        print(json.dumps(jsonable(report), indent=2))
+        return 0
+    print(f"\nPortfolio: {len(options)} options")
+    print(f"  {'option':<30}{'BCR':>8}{'NPV £m':>12}{'score':>8}")
+    for option in options:
+        score = comparison["scores"].get(option["id"], 0.0)
+        print(f"  {option['id'][:30]:<30}{option['bcr']:>8.2f}"
+              f"{option['npv_m']:>12.1f}{score:>8.3f}")
+    print(f"  best: {comparison['best']} · frontier: "
+          f"{', '.join(o['id'] for o in report['frontier']) or 'none'}")
+    print(f"  portfolio BCR {summary['bcr']:.2f} · staged recommendation: "
+          f"{staged['recommended']}")
+    if summary["package"]:
+        print(f"  budget package ({summary['package']['budget_m']:.0f}m): "
+              f"{', '.join(summary['package']['options']) or 'none'}")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     ok, problems = verify_cache()
     manifest = load_manifest()
@@ -301,6 +336,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="use the deterministic walk network")
     u.add_argument("--json", action="store_true", help="print the full report JSON")
     u.set_defaults(func=cmd_uncertainty)
+
+    pf = sub.add_parser("portfolio", help="compare several scenarios as options")
+    pf.add_argument("scenarios", nargs="+", help="scenario JSON paths or slugs")
+    pf.add_argument("--budget", type=float, help="capital budget for a package (GBP m)")
+    pf.add_argument("--no-osm", action="store_true",
+                    help="use the deterministic walk network")
+    pf.add_argument("--json", action="store_true", help="print the full report JSON")
+    pf.set_defaults(func=cmd_portfolio)
 
     r = sub.add_parser("research",
                        help="research modules (ABM, bid-rent, governance)")
