@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from imperialtag.cba import discount_factors, monte_carlo
-from imperialtag.config import (ScenarioError, load_scenario, normalise_scenario,
-                                resolve_scenario_path, scenario_services,
+from imperialtag.config import (MAX_ZONES, ScenarioError, apply_overrides, load_scenario,
+                                normalise_scenario, resolve_scenario_path, scenario_services,
                                 template_scenario, validate_scenario)
 from imperialtag.distribution import trip_ends
 from imperialtag.lutm import run_lutm
@@ -188,3 +188,38 @@ def test_dijkstra_rejects_negative_edge_on_unreachable_node():
     # The node is never settled from this source, so an in-loop check would miss it.
     with pytest.raises(ValueError):
         dijkstra({"a": [], "b": [("c", -1.0)]}, {"a": 0.0})
+
+
+@pytest.mark.parametrize("slug", ["../escape", "C:/Windows/x", "UPPER", "a b", "-leading", ""])
+def test_invalid_slugs_are_rejected(slug):
+    scenario = template_scenario("Slug")
+    scenario["slug"] = slug
+    assert any("slug" in error for error in validate_scenario(scenario))
+
+
+def test_zone_cap_is_enforced():
+    scenario = template_scenario("Big")
+    template_zone = scenario["zones"][0]
+    scenario["zones"] = [dict(template_zone, id=f"z{i}") for i in range(MAX_ZONES + 1)]
+    assert any("at most" in error for error in validate_scenario(scenario))
+
+
+def test_non_object_scenario_documents_are_rejected():
+    for document in ([], None, "x"):
+        with pytest.raises(ScenarioError, match="JSON object"):
+            normalise_scenario(document)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_non_finite_overrides_are_rejected(value):
+    with pytest.raises(ScenarioError, match="finite"):
+        apply_overrides(template_scenario("Override"), {"fare_factor": value})
+
+
+def test_wrong_typed_optional_blocks_are_rejected():
+    typed = template_scenario("Types")
+    typed["assumptions"] = {"appraisal": {"land_use_growth": None}}
+    assert any("land_use_growth" in error for error in validate_scenario(typed))
+    cases = template_scenario("Cases")
+    cases["cases"] = "economic"
+    assert any("cases" in error for error in validate_scenario(cases))

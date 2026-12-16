@@ -298,7 +298,7 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
     demand = rng.normal(loc=1.0, scale=0.10, size=draws).clip(0.5, 1.6)
     revenue = rng.normal(loc=1.0, scale=0.10, size=draws).clip(0.5, 1.6)
     growth = rng.normal(loc=0.0, scale=0.005, size=draws)
-    ob = rng.uniform(0.2, 0.6, size=draws)
+    ob = np.clip(streams["optimism_bias"] * rng.uniform(0.5, 1.5, size=draws), 0.05, 1.5)
     base_ob = streams["optimism_bias"]
     opex = rng.lognormal(mean=0.0, sigma=0.10, size=draws)
 
@@ -351,7 +351,7 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
             "value_of_time": "LogNormal(1, 0.15)", "capex": "LogNormal(1, 0.20)",
             "externalities": "Normal(1, 0.25)", "demand": "Normal(1, 0.10)",
             "fare_revenue": "Normal(1, 0.10)", "demand_growth": "Normal(0, 0.5pp)",
-            "optimism_bias": "Uniform(20%, 60%)", "opex": "LogNormal(1, 0.10)",
+            "optimism_bias": "Uniform(0.5x, 1.5x the scenario value)", "opex": "LogNormal(1, 0.10)",
             "active_travel": "Health + safety PV, demand-scaled",
         },
         "seed": seed,

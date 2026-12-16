@@ -11,12 +11,17 @@ import copy
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 from .params import DISCOUNT_VINTAGES, get as parameter
 
 SCHEMA = "imperialtag.scenario/1"
+# The one slug format: it is used as a directory name by the CLI and the web API.
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_ZONES = 500
+MAX_POINTS = 2000
 
 # Repository / package locations -------------------------------------------------
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -185,6 +190,8 @@ def normalise_scenario(raw: dict) -> dict:
     The schema string is always set to the current ImperialTAG schema, so a
     document written under an older name still loads and is canonicalised.
     """
+    if not isinstance(raw, dict):
+        raise ScenarioError("scenario must be a JSON object")
     scenario = _deep_merge({"schema": SCHEMA, "assumptions": DEFAULT_ASSUMPTIONS}, raw)
     scenario["schema"] = SCHEMA
     errors = validate_scenario(scenario)
@@ -219,11 +226,19 @@ def validate_scenario(sc: dict) -> list[str]:
             errors.append(f"'{key}' must be a list")
         elif not all(isinstance(item, dict) for item in sc[key]):
             errors.append(f"every entry in '{key}' must be an object")
+    for key, limit in (("zones", MAX_ZONES), ("stations", MAX_POINTS), ("services", MAX_POINTS)):
+        if isinstance(sc.get(key), list) and len(sc[key]) > limit:
+            errors.append(f"'{key}' must have at most {limit} entries")
+    if "cases" in sc and not isinstance(sc["cases"], dict):
+        errors.append("'cases' must be an object")
     if errors:
         return errors
     for key in ("name", "slug"):
         if not isinstance(sc[key], str) or not sc[key].strip():
             errors.append(f"'{key}' must be a non-empty string")
+    if isinstance(sc.get("slug"), str) and sc["slug"].strip() \
+            and not SLUG_RE.match(sc["slug"]):
+        errors.append("'slug' must be lowercase letters, digits and hyphens (max 64)")
     for key in ("zones", "stations", "services"):
         for item in sc[key]:
             if not isinstance(item.get("id"), str) or not item["id"]:
@@ -389,6 +404,9 @@ def validate_scenario(sc: dict) -> list[str]:
                     if share < 0:
                         errors.append(f"'assumptions.values.mode_targets.{key}' must be >= 0")
         land_growth = appraisal.get("land_use_growth") if isinstance(appraisal, dict) else None
+        if isinstance(appraisal, dict) and "land_use_growth" in appraisal \
+                and not isinstance(land_growth, dict):
+            errors.append("'assumptions.appraisal.land_use_growth' must be an object")
         if isinstance(land_growth, dict):
             for field in ("population_pct", "employment_pct"):
                 if field not in land_growth:
@@ -530,6 +548,8 @@ def apply_overrides(scenario: dict, overrides: dict | None) -> dict:
             value = float(overrides[key])
         except (TypeError, ValueError):
             raise ScenarioError(f"override '{key}' must be numeric") from None
+        if not math.isfinite(value):
+            raise ScenarioError(f"override '{key}' must be finite")
         if value < minimum:
             raise ScenarioError(f"override '{key}' must be >= {minimum}")
         return value
@@ -620,7 +640,7 @@ def scenario_zones(sc: dict, variant: str) -> list[dict]:
 
 def template_scenario(name: str) -> dict:
     """Rapid tomorrow-morning scaffolding: a tiny but fully valid scenario."""
-    slug = name.strip().lower().replace(" ", "-")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "scenario"
     return {
         "schema": SCHEMA,
         "name": name,

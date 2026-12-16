@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import math
 import mimetypes
 import re
 import shutil
@@ -21,7 +22,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
-from .config import (PROJECT_ROOT, ScenarioError, apply_overrides, load_scenario,
+from .config import (PROJECT_ROOT, SLUG_RE, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, save_scenario, scenarios_dir, validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
 from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
@@ -45,7 +46,7 @@ _RUN_LOCK = threading.RLock()
 _SUMMARY_CACHE: dict[str, dict] = {}
 _SUGGEST_CACHE: dict[str, list] = {}
 BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_SLUG_RE = SLUG_RE
 
 
 class ApiError(Exception):
@@ -531,6 +532,9 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                     if q is None:
                         return self._error(400, "Query parameters 'lon' and 'lat' must be numeric")
                     lon = lat = None
+                if ((lon is not None and not math.isfinite(lon))
+                        or (lat is not None and not math.isfinite(lat))):
+                    return self._error(400, "Query parameters 'lon' and 'lat' must be finite")
                 if q is None and (lon is None or lat is None):
                     return self._error(400, "Query parameters 'lon' and 'lat' are required")
                 return self._json(200, suggest_location(lon, lat, q,

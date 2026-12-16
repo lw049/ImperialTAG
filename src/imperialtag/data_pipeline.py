@@ -704,11 +704,11 @@ def _nomis_table(dataset: str, codes: list[str], timeout: int = 180,
 def _census_car_totals(rows, keep: set[str]) -> tuple[dict[str, int], dict[str, float], dict[str, float]]:
     """Households, car-owning households and total cars from a TS045 table.
 
-    ``C2021_CARS_5`` categories are 0, 1, 2, 3 and 4+ cars per household;
-    every non-zero category is a car-owning household.
+    ``C2021_CARS_5`` categories are 0 = all households, 1 = no car,
+    2 = 1 car, 3 = 2 cars and 4 = 3+ cars.
     """
     households: dict[str, int] = {}
-    car_owning: dict[str, float] = {}
+    car_free: dict[str, float] = {}
     cars_total: dict[str, float] = {}
     for row in rows:
         code = row.get("GEOGRAPHY_CODE", "")
@@ -717,9 +717,12 @@ def _census_car_totals(rows, keep: set[str]) -> tuple[dict[str, int], dict[str, 
         cat, value = row.get("C2021_CARS_5"), float(row["OBS_VALUE"])
         if cat == "0":
             households[code] = int(value)
-        elif cat in ("1", "2", "3", "4"):
-            car_owning[code] = car_owning.get(code, 0.0) + value
-            cars_total[code] = cars_total.get(code, 0.0) + int(cat) * value
+        elif cat == "1":
+            car_free[code] = value
+        elif cat in ("2", "3", "4"):
+            cars_total[code] = cars_total.get(code, 0.0) + (int(cat) - 1) * value
+    car_owning = {code: max(0.0, total - car_free.get(code, 0.0))
+                  for code, total in households.items()}
     return households, car_owning, cars_total
 
 
@@ -1591,6 +1594,9 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         return entry
 
     status, error = "fallback", None
+    existing = manifest["datasets"].get(name)
+    existing_valid = bool(existing and existing.get("sha256") and path.exists()
+                          and _matches_manifest_hash(path, existing["sha256"]))
     if online:
         for attempt in range(retries + 1):
             try:
@@ -1602,6 +1608,10 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
                 error = f"{type(exc).__name__}: {exc}"
                 time.sleep(0.5 * (attempt + 1))
     if status != "online":
+        if force and existing_valid:
+            # Never clobber a hash-valid cache with the synthetic fallback.
+            return {**existing, "status_cached": existing.get("status"),
+                    "refresh_error": error or "kept the cached copy: --online not given"}
         records = _write_dataset(name, path, spec["fallback"](ctx))
 
     entry = {

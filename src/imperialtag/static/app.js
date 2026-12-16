@@ -359,7 +359,7 @@
   }
 
   async function evaluate() {
-    if (!state.slug || !state.result) return;
+    if (!state.slug || !state.result || state.loading) return;
     // The server runs one appraisal at a time: queue a single re-run instead.
     if (state.evaluating) {
       state.evalPending = true;
@@ -367,6 +367,7 @@
     }
     state.evalPending = false;
     const seq = ++state.evalSeq;
+    const slug = state.slug;
     state.evaluating = true;
     state.evalError = null;
     setLoadingBar(true);
@@ -375,16 +376,17 @@
       const data = await getJSON('/api/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario: state.slug, overrides: { ...state.overrides } }),
+        body: JSON.stringify({ scenario: slug, overrides: { ...state.overrides } }),
       });
-      if (seq !== state.evalSeq) return;
+      // Drop the response if a newer evaluation or another scenario took over.
+      if (seq !== state.evalSeq || slug !== state.slug) return;
       if (data && data.result) {
         state.result = data.result;
         state.derive.trace = null;
         renderAll();
       }
     } catch (error) {
-      if (seq !== state.evalSeq) return;
+      if (seq !== state.evalSeq || slug !== state.slug) return;
       state.evalError = error?.message || 'The appraisal could not be recalculated.';
       renderEvalStatus();
     } finally {

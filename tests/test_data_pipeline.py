@@ -38,17 +38,18 @@ def test_census_car_totals_count_one_car_households():
     from imperialtag.data_pipeline import _census_car_totals
 
     rows = [
-        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "0", "OBS_VALUE": "10"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "0", "OBS_VALUE": "100"},
         {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "1", "OBS_VALUE": "30"},
-        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "2", "OBS_VALUE": "20"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "2", "OBS_VALUE": "50"},
+        {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "3", "OBS_VALUE": "15"},
         {"GEOGRAPHY_CODE": "E1", "C2021_CARS_5": "4", "OBS_VALUE": "5"},
-        {"GEOGRAPHY_CODE": "E2", "C2021_CARS_5": "1", "OBS_VALUE": "7"},
         {"GEOGRAPHY_CODE": "E9", "C2021_CARS_5": "1", "OBS_VALUE": "100"},
     ]
-    households, car_owning, cars_total = _census_car_totals(rows, {"E1", "E2"})
-    assert households == {"E1": 10}
-    assert car_owning == {"E1": 55.0, "E2": 7.0}
-    assert cars_total == {"E1": 30 + 40 + 20, "E2": 7.0}
+    households, car_owning, cars_total = _census_car_totals(rows, {"E1"})
+    assert households == {"E1": 100}
+    # Category 1 means no car, so 70 of 100 households own one.
+    assert car_owning == {"E1": 70.0}
+    assert cars_total == {"E1": 50 + 2 * 15 + 3 * 5}
 
 
 def test_ensure_dataset_offline_writes_manifest_and_verifies(tmp_path):
@@ -278,3 +279,20 @@ def test_ensure_all_isolates_one_dataset_failure(monkeypatch, tmp_path):
     assert out["datasets"]["census"]["status"] == "error"
     assert "disk full" in out["datasets"]["census"]["error"]
     assert out["datasets"]["imd"]["status"] == "fallback"
+
+
+def test_force_refresh_keeps_a_valid_cache_when_fetch_fails(monkeypatch, tmp_path):
+    from imperialtag import data_pipeline
+
+    ensure_dataset("boroughs", online=False, root=tmp_path)
+    cache_file = tmp_path / "data" / "cache" / "boroughs.geojson"
+    before = cache_file.read_bytes()
+
+    def fail(ctx):
+        raise RuntimeError("source offline")
+
+    monkeypatch.setitem(data_pipeline.DATASETS["boroughs"], "fetch", fail)
+    kept = ensure_dataset("boroughs", online=True, force=True, root=tmp_path)
+    assert "source offline" in kept["refresh_error"]
+    assert cache_file.read_bytes() == before
+    assert is_cached("boroughs", tmp_path)

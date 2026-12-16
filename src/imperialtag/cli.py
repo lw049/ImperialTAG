@@ -93,8 +93,9 @@ def cmd_data(args: argparse.Namespace) -> int:
     print(f"{'dataset':<22}{'status':<10}{'records':>10}  source")
     for name, entry in manifest["datasets"].items():
         print(f"{name:<22}{entry['status']:<10}{entry['records']:>10}  {entry['source']}")
-        if entry.get("error"):
-            print(f"{'':<22}{'':<10}{'':>10}  -> {entry['error']}")
+        if entry.get("error") or entry.get("refresh_error"):
+            print(f"{'':<22}{'':<10}{'':>10}  -> "
+                  f"{entry.get('refresh_error') or entry.get('error')}")
     return 1 if any(e.get("status") == "error" for e in manifest["datasets"].values()) else 0
 
 

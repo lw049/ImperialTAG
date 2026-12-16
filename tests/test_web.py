@@ -9,6 +9,17 @@ import requests
 from imperialtag.web import Handler
 
 
+@pytest.fixture
+def no_tile_download(monkeypatch):
+    """Fail every tile download: the tests must stay offline and never write the cache."""
+    from imperialtag import data_pipeline
+
+    def _fail(*args, **kwargs):
+        raise OSError("tile downloads are disabled in tests")
+
+    monkeypatch.setattr(data_pipeline, "_download_tile", _fail)
+
+
 @pytest.fixture(scope="module")
 def server():
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -159,7 +170,7 @@ def test_static_traversal_blocked(server):
     assert r.status_code == 404
 
 
-def test_tile_route_serves_png(server):
+def test_tile_route_serves_png(server, no_tile_download):
     from imperialtag.data_pipeline import TILE_BBOX, tiles_for_bbox
 
     x, y = tiles_for_bbox(TILE_BBOX, 10)[0]
@@ -169,7 +180,7 @@ def test_tile_route_serves_png(server):
     assert r.content.startswith(b"\x89PNG\r\n\x1a\n")
 
 
-def test_tile_route_fallback_and_invalid(server):
+def test_tile_route_fallback_and_invalid(server, no_tile_download):
     from imperialtag.data_pipeline import TILE_BBOX, tile_path, tiles_for_bbox
 
     x, y = tiles_for_bbox(TILE_BBOX, 11)[0]
@@ -177,8 +188,6 @@ def test_tile_route_fallback_and_invalid(server):
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
     # A valid but uncached tile is served from memory, never written on a GET.
     uncached = tile_path(19, 0, 0)
-    if uncached.exists():
-        uncached.unlink()
     r = requests.get(server + "/tiles/19/0/0.png", timeout=30)
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
     assert not uncached.exists()
