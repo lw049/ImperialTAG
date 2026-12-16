@@ -534,6 +534,7 @@
       panel.hidden = panel.id !== `panel-${name}`;
     });
     if (name === 'map') {
+      renderMapTab();
       positionStationTooltip();
       setTimeout(() => {
         if (!mapInstance) return;
@@ -812,7 +813,9 @@
     const focus = captureFocus();
     renderHeader();
     renderOverview();
-    renderMapTab();
+    // The map is the expensive panel (Leaflet teardown + rebuild); render it
+    // only when it is actually visible. activateTab renders it on switch.
+    if (state.tab === 'map' || state.view === 'studio') renderMapTab();
     renderDemand();
     renderAppraisal();
     renderHealthyStreets();
