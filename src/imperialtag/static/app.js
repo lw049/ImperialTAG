@@ -540,8 +540,14 @@
       setTimeout(() => {
         if (!mapInstance) return;
         mapInstance.invalidateSize();
-        if (!state.map.view && mapLayers?.bounds?.isValid()) {
-          mapInstance.fitBounds(mapLayers.bounds.pad(0.08), { maxZoom: 14 });
+        if (!state.map.view) {
+          // Prefer the scenario's study area when it defines one.
+          const bbox = state.scenario?.study_area?.bbox;
+          if (Array.isArray(bbox) && bbox.length === 4) {
+            mapInstance.fitBounds([[bbox[1], bbox[0]], [bbox[3], bbox[2]]], { maxZoom: 14 });
+          } else if (mapLayers?.bounds?.isValid()) {
+            mapInstance.fitBounds(mapLayers.bounds.pad(0.08), { maxZoom: 14 });
+          }
         }
       }, 0);
     }

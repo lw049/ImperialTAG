@@ -266,7 +266,8 @@ def test_frontend_curriculum_controls_and_views(server):
     for marker in ["data-curriculum", "renderCurriculum", "curriculumAssignment",
                    "curriculumWelfare", "curriculumEmdss", "curriculumFuture",
                    "curriculumStakeholders", "curriculumFiveCases",
-                   "result.future_mobility", "result.stakeholders", "result.five_cases"]:
+                   "result.future_mobility", "result.stakeholders", "result.five_cases",
+                   "study_area"]:
         assert marker in js, marker
 
 
