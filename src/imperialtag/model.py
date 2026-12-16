@@ -67,8 +67,9 @@ def _lutm_transport_fn(zone_ids, cost, hansen, stations, services, trips):
     """Adapter feeding the existing model into the Manheim LUTM loop."""
     idx = {z: i for i, z in enumerate(zone_ids)}
 
-    # shortcut: the transport function re-derives OD from the updated land use but
-    # keeps base-year costs and Hansen access; upgrade when LUTM feeds back speeds.
+    # The transport function re-derives OD from the updated land use and returns
+    # base costs plus Hansen access; run_lutm applies congestion feedback to the
+    # costs, but accessibility is still base-year.
     def transport_fn(zones: list[dict]) -> dict:
         ids = [z["id"] for z in zones]
         pos = {z: i for i, z in enumerate(ids)}
