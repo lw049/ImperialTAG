@@ -193,7 +193,8 @@ def _red_flags(metrics: dict[int, dict]) -> list[dict]:
     for metric in sorted(ZERO_METRICS):
         row = metrics.get(metric) or {}
         layouts = [layout for layout in ("existing", "proposed")
-                   if row.get(f"{layout}_adjusted") == 0]
+                   if row.get(f"{layout}_score") is not None
+                   and row.get(f"{layout}_adjusted") == 0]
         if layouts:
             flags.append({
                 "metric": metric,
@@ -291,8 +292,12 @@ def _evaluate_metrics(data: dict) -> dict:
     overall = _overall(rows)
     flags = _red_flags(metric_rows)
     zero = {
-        "existing": sum(1 for m in ZERO_METRICS if adjusted["existing"][m - 1] == 0),
-        "proposed": sum(1 for m in ZERO_METRICS if adjusted["proposed"][m - 1] == 0),
+        "existing": sum(1 for m in ZERO_METRICS
+                        if metric_rows[m]["existing_score"] is not None
+                        and adjusted["existing"][m - 1] == 0),
+        "proposed": sum(1 for m in ZERO_METRICS
+                        if metric_rows[m]["proposed_score"] is not None
+                        and adjusted["proposed"][m - 1] == 0),
     }
     return {
         "source": "metrics",

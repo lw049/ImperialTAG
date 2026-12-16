@@ -32,8 +32,8 @@ class Zone:
     base_rent: float = 0.0
 
     def __post_init__(self):
-        if self.supply < 0:
-            raise ValueError("zone supply must be non-negative")
+        if not math.isfinite(self.supply) or self.supply < 0:
+            raise ValueError("zone supply must be finite and non-negative")
         if not math.isfinite(self.accessibility):
             raise ValueError("zone accessibility must be finite")
         if not math.isfinite(self.cost) or not math.isfinite(self.base_rent):
@@ -48,8 +48,8 @@ class Bidder:
     demand: float
 
     def __post_init__(self):
-        if self.demand <= 0:
-            raise ValueError("bidder demand must be positive")
+        if not math.isfinite(self.demand) or self.demand <= 0:
+            raise ValueError("bidder demand must be finite and positive")
         if not math.isfinite(self.wtp_base) or not math.isfinite(self.wtp_access):
             raise ValueError("bidder WTP parameters must be finite")
 

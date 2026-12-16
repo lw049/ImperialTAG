@@ -443,7 +443,7 @@ def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict
                     continue
                 mixed = mixed_logit.compare_with_mnl(
                     common, {m: float(c1[i, j, modes.index(m)]) for m in common},
-                    {m: sigma for m in common}, draws=draws)
+                    {m: sigma for m in common}, draws=draws, lam=lam)
                 for key, mode_shares in (("mx_base", mixed["mixed"]["shares_base"]),
                                          ("mx_scheme", mixed["mixed"]["shares_scheme"])):
                     for m, share in mode_shares.items():

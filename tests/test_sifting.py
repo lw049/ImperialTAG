@@ -257,3 +257,12 @@ def test_solver_bisection_fallback(monkeypatch):
     root = sifting._solve(lambda x: 2.0 - x / 10.0, 1.0, -100.0, 100.0, 1e-6)
     assert root == pytest.approx(10.0, abs=1e-4)
     assert sifting._solve(lambda x: 5.0, 1.0, -100.0, 100.0, 1e-6) is None
+
+
+def test_east_economic_score_orders_every_vfm_band():
+    from imperialtag.sifting import VFM_ECONOMIC_SCORE
+
+    order = ["Very Poor", "Poor", "Low", "Medium", "High", "Very High"]
+    scores = [VFM_ECONOMIC_SCORE[band] for band in order]
+    assert scores == sorted(scores)
+    assert len(set(scores)) == len(scores)

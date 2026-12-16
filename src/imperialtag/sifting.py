@@ -29,6 +29,8 @@ except Exception:  # pragma: no cover - exercised only without scipy
     _brentq = None
 
 EAST_DIMENSIONS = ("Strategic", "Economic", "Managerial", "Financial", "Commercial")
+VFM_ECONOMIC_SCORE = {"Very Poor": 10.0, "Poor": 25.0, "Low": 50.0, "Medium": 65.0,
+                      "High": 80.0, "Very High": 90.0}
 RAG_LEVELS = ("Red", "Amber", "Green")
 
 # DfT TAG Unit M4 switching-value targets.
@@ -94,8 +96,7 @@ def _east_scores(run: dict) -> dict:
         {"accessibility_change_pct": round(access, 4), "trips_change_pct": round(trips_delta, 4),
          "new_services": len(new_services), "policy_target_services": len(policy_services)})
 
-    economic_score = {"Poor": 25.0, "Low": 50.0, "Medium": 65.0,
-                      "High": 80.0, "Very High": 90.0}.get(vfm, 50.0)
+    economic_score = VFM_ECONOMIC_SCORE.get(vfm, 50.0)
     economic = _dimension(
         economic_score,
         f"BCR {bcr:.2f} ({vfm} value for money); NPV £{ap['npv']['net_m']:,.1f}m; "

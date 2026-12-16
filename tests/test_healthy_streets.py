@@ -371,3 +371,10 @@ def test_web_summary_exposes_healthy_streets(monument_runs):
 
     legacy_summary = _summary_from_result({"kpis": {}, "tables": {}})
     assert legacy_summary["healthy_streets"] is None
+
+
+def test_unassessed_metrics_are_not_red_flags():
+    result = evaluate_healthy_streets({"metrics": {"existing": {}, "proposed": {}}})
+    assert result["red_flags"] == []
+    assert result["red_flag_status"] == "incomplete"
+    assert result["zero_scores"] == {"existing": 0, "proposed": 0}

@@ -83,3 +83,14 @@ def test_walk_carries_positive_demand(toy_scenario):
     total = sum(demand.purposes[p]["arrays"]["p0"][..., walk_col].sum()
                 for p in ("commute", "business", "leisure"))
     assert total > 1e-6
+
+
+def test_mixed_logit_with_negligible_sigma_matches_mnl(toy_scenario):
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["values"]["mixed_logit_sigma"] = 1e-9
+    sc["assumptions"]["values"]["mixed_logit_draws"] = 16
+    report = run_model(normalise_scenario(sc), use_osm=False)["appraisal"]["advanced"]["nested_logit"]
+    # With no heterogeneity the mixed shares must equal MNL, which only holds
+    # when the mixed model receives the same logit scale.
+    for mode, share in report["mixed"]["shares_scheme"].items():
+        assert share == pytest.approx(report["mnl"]["shares_scheme"][mode], abs=1e-4)

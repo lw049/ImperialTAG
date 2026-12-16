@@ -270,3 +270,14 @@ def test_governance_gap_detection():
 
     full = governance_gaps({item.key for item in GOVERNANCE_ITEMS})
     assert all(case["complete"] for case in full.values())
+
+
+def test_bid_rent_rejects_non_finite_inputs():
+    with pytest.raises(ValueError):
+        Zone("z", accessibility=1.0, supply=float("nan"))
+    with pytest.raises(ValueError):
+        Zone("z", accessibility=1.0, supply=float("inf"))
+    with pytest.raises(ValueError):
+        Bidder("b", wtp_base=1.0, wtp_access=1.0, demand=float("inf"))
+    with pytest.raises(ValueError):
+        Bidder("b", wtp_base=1.0, wtp_access=1.0, demand=float("nan"))
