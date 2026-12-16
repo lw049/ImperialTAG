@@ -36,6 +36,30 @@ def test_generalised_cost_unavailable_is_infinite():
     assert generalised_cost(leg, 35.0, VALUES) == math.inf
 
 
+def test_leg_interchange_penalty_override_reaches_the_cost():
+    leg = Leg(mode="bus", available=True, interchanges=1, interchange_penalty_min=4.0)
+    plain = Leg(mode="bus", available=True, interchanges=1)
+    difference = generalised_cost(plain, 7.0, VALUES) - generalised_cost(leg, 7.0, VALUES)
+    assert difference == pytest.approx(7.0 / 60.0 * (8.0 - 4.0))
+
+
+def test_transfer_uses_the_service_interchange_penalty():
+    from imperialtag.generalised_cost import _build_mode_adjacency
+
+    stations = {"s1": {"id": "s1", "lon": 0.0, "lat": 0.0},
+                "s2": {"id": "s2", "lon": 0.01, "lat": 0.0}}
+    services = [
+        {"id": "a", "mode": "bus", "stops": ["s1"], "headway_min": 10,
+         "speed_kmh": 20, "fare": 2.0},
+        {"id": "b", "mode": "bus", "stops": ["s1", "s2"], "headway_min": 10,
+         "speed_kmh": 20, "fare": 0.0, "interchange_penalty_min": 4.0},
+    ]
+    adj, _, _ = _build_mode_adjacency(services, stations, "bus", VALUES, 7.0)
+    transfer = next(cost for target, cost, kind, _ in adj[("s1", "a")]
+                    if kind == "transfer" and target == ("s1", "b"))
+    assert transfer == pytest.approx(7.0 / 60.0 * (4.0 + 2.0 * 5.0))
+
+
 def test_logit_shares_sum_to_one():
     shares = logit_shares({"rail": 4.0, "bus": 3.0, "car": 8.0}, 0.08, {"bus": 0.2})
     assert sum(shares.values()) == pytest.approx(1.0)

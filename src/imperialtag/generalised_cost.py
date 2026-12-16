@@ -61,11 +61,14 @@ def generalised_cost(leg, vot_hr: float, values: dict) -> float:
     # Cycling effort/risk is a multiplier on in-vehicle time (WebTAG A5.1);
     # every other mode keeps the neutral 1.0.
     effort = float(leg.get("ivt_weight", 1.0) or 1.0)
+    penalty_min = leg.get("interchange_penalty_min")
+    if penalty_min is None:  # legacy legs: the global value per interchange
+        penalty_min = float(values["interchange_penalty_min"]) * float(leg["interchanges"])
     return (float(leg["fare"])
             + v * (ict * effort * float(leg["ivt_min"])
                    + float(values["walk_weight"]) * float(leg["walk_min"])
                    + rti * float(values["wait_weight"]) * float(leg["wait_min"])
-                   + float(values["interchange_penalty_min"]) * float(leg["interchanges"])))
+                   + float(penalty_min)))
 
 
 def healthy_streets_adjusted_values(values: dict, walk_factor: float,
@@ -99,6 +102,7 @@ class Leg:
     ict_equipped: bool = False
     real_time_info: bool = False
     ivt_weight: float = 1.0
+    interchange_penalty_min: float | None = None
 
     def as_dict(self) -> dict:
         return {"mode": self.mode, "available": self.available,
@@ -106,7 +110,8 @@ class Leg:
                 "wait_min": round(self.wait_min, 4), "interchanges": self.interchanges,
                 "fare": round(self.fare, 4), "distance_km": round(self.distance_km, 4),
                 "services": list(self.services), "ict_equipped": self.ict_equipped,
-                "real_time_info": self.real_time_info, "ivt_weight": self.ivt_weight}
+                "real_time_info": self.real_time_info, "ivt_weight": self.ivt_weight,
+                "interchange_penalty_min": self.interchange_penalty_min}
 
 
 def service_is_ict_equipped(service: dict) -> bool:
@@ -187,6 +192,9 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
     walk_speed_kmh = float(values["walk_speed_kmh"])
     w_walk = float(values["walk_weight"])
     w_wait = float(values["wait_weight"])
+    penalty = float(values["interchange_penalty_min"])
+    penalties = {s["id"]: float(s.get("interchange_penalty_min", penalty))
+                 for s in services}
     v = vot_hr / 60.0
     station_ids = sorted(at_stop)
     results: dict[tuple[str, str], Leg] = {}
@@ -196,7 +204,7 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
         access = _nearby(network, oid, station_ids, max_walk_m)
         if not access:
             continue
-        # Label = (cost, ivt, wait, interchanges, services, access_walk).
+        # Label = (cost, ivt, wait, interchanges, services, access_walk, interchange_penalty).
         # Carrying the components in the label keeps them exactly consistent
         # with the optimal path (no post-hoc path reconstruction).
         labels: dict[tuple[str, str], tuple] = {}
@@ -209,7 +217,7 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                 cost = v * (w_walk * walk_min + w_wait * 0.5 * headway[sid]) + fare
                 key = (stop, sid)
                 if key not in labels or cost < labels[key][0] - 1e-12:
-                    labels[key] = (cost, 0.0, 0.5 * headway[sid], 0, (sid,), walk_min)
+                    labels[key] = (cost, 0.0, 0.5 * headway[sid], 0, (sid,), walk_min, 0.0)
                     counter += 1
                     heapq.heappush(pq, (cost, counter, key))
         while pq:
@@ -223,10 +231,11 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                 if old is not None and nd >= old[0] - 1e-12:
                     continue
                 if kind == "ride":
-                    new = (nd, label[1] + raw, label[2], label[3], label[4], label[5])
+                    new = (nd, label[1] + raw, label[2], label[3], label[4], label[5], label[6])
                 else:  # transfer
                     new = (nd, label[1], label[2] + raw, label[3] + 1,
-                           label[4] + (nxt[1],), label[5])
+                           label[4] + (nxt[1],), label[5],
+                           label[6] + penalties.get(nxt[1], penalty))
                 labels[nxt] = new
                 counter += 1
                 heapq.heappush(pq, (nd, counter, nxt))
@@ -251,7 +260,7 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
             if best is None:
                 continue
             total, state, egress_walk = best
-            _, ivt, wait, inter, boarded, access_walk = labels[state]
+            _, ivt, wait, inter, boarded, access_walk, inter_penalty = labels[state]
             boarded_svcs = [svc_by_id[b] for b in boarded]
             fares = {s["id"]: float(s["fare"]) for s in boarded_svcs}
             fare = fares[boarded[0]]
@@ -262,7 +271,8 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                       interchanges=inter, fare=fare,
                       distance_km=0.0, services=tuple(boarded),
                       ict_equipped=any(service_is_ict_equipped(s) for s in boarded_svcs),
-                      real_time_info=any(service_has_real_time_info(s) for s in boarded_svcs))
+                      real_time_info=any(service_has_real_time_info(s) for s in boarded_svcs),
+                      interchange_penalty_min=inter_penalty)
             results[(oid, did)] = leg
     return results
 
