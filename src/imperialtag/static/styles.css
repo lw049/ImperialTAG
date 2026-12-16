@@ -443,7 +443,7 @@ input[type='range'] {
   appearance: none;
   display: block;
   width: 100%;
-  height: 20px;
+  height: 24px; /* WCAG 2.2 2.5.8 target size minimum */
   margin: 0;
   padding: 0;
   background: transparent;
@@ -930,6 +930,9 @@ h1 {
   width: 100%;
   overflow-x: auto;
   border-radius: var(--radius-s);
+  /* Keeps a wide table's overflow inside the scroller instead of the page
+     (WCAG 2.2 1.4.10 reflow at 320 px). */
+  contain: paint;
 }
 
 table.data-table {
@@ -990,7 +993,7 @@ table.data-table {
 .data-table tfoot td {
   padding: 8px 12px;
   border-top: 2px solid var(--navy);
-  background: #EDEDF2;
+  background: #F5F5F5;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -1551,13 +1554,14 @@ details.chart-data .table-wrap + .table-wrap {
   border-right: 0;
 }
 
-.sdi-n3 { background: #DC143C; color: #FFFFFF; }
-.sdi-n2 { background: #F2A9B8; color: #232333; }
-.sdi-n1 { background: #FBE0E5; color: #232333; }
-.sdi-0  { background: #F5F5F5; color: #232333; }
-.sdi-p1 { background: #E4E1FA; color: #232333; }
-.sdi-p2 { background: #C9C4F5; color: #232333; }
-.sdi-p3 { background: #0000CD; color: #FFFFFF; }
+/* Double-class selectors so these beat `.data-table td` on specificity. */
+.sdi-cell.sdi-n3 { background: #DC143C; color: #FFFFFF; }
+.sdi-cell.sdi-n2 { background: #F2A9B8; color: #232333; }
+.sdi-cell.sdi-n1 { background: #FBE0E5; color: #232333; }
+.sdi-cell.sdi-0  { background: #F5F5F5; color: #232333; }
+.sdi-cell.sdi-p1 { background: #E4E1FA; color: #232333; }
+.sdi-cell.sdi-p2 { background: #C9C4F5; color: #232333; }
+.sdi-cell.sdi-p3 { background: #0000CD; color: #FFFFFF; }
 
 .sdi-legend {
   display: flex;
@@ -2326,6 +2330,10 @@ details.chart-data .table-wrap + .table-wrap {
 
 .consensus-cell.is-top {
   background: rgba(0, 0, 205, 0.10);
+}
+
+.consensus-cell.is-top span {
+  color: #232333; /* charcoal: slate-ink on the tinted row fails 4.5:1 */
 }
 
 .consensus-cell.is-low {

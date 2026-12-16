@@ -2376,7 +2376,7 @@
             <tbody>${body}</tbody>
           </table>
         </div>
-        <div class="sdi-legend" aria-label="SDI score legend">${legend}</div>
+        <div class="sdi-legend" role="group" aria-label="SDI score legend">${legend}</div>
       </section>
       ${a42Card}
     </div>`;
