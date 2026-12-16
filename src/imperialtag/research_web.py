@@ -325,6 +325,9 @@ def serve(host: str = "127.0.0.1", port: int = 8601,
     server.verbose = verbose  # type: ignore[attr-defined]
     url = f"http://{host}:{port}/"
     print(f"ImperialTAG research UI running at {url}")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print("Warning: the research UI has no authentication; anyone who can reach "
+              "it can run the research tools.")
     print("Press Ctrl+C to stop.")
     if open_browser:
         webbrowser.open(url)

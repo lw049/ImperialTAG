@@ -442,6 +442,10 @@ def fallback_msoa(ctx: dict) -> dict:
 
 def fallback_lsoa(ctx: dict) -> dict:
     msoa = _get_msoa(ctx)
+    if any("population" not in (feature.get("properties") or {})
+           for feature in msoa.get("features", [])):
+        # Real ONS MSOA boundaries carry no population; use the calibrated fallback.
+        msoa = fallback_msoa(ctx)
     rng = _rng("lsoa")
     feats = []
     idx = 0

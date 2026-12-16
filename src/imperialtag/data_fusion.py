@@ -113,7 +113,10 @@ def fuse_thick_thin(thin: np.ndarray, thick: list[dict], row_field: str = "origi
     for attr in attributes:
         attr_seed = seeds[attr] + floor
         try:
-            layer = furness(attr_seed, rows, cols, tol=tol, max_iter=max_iter)
+            # Diagnostic attribute means: cap the iterations, these layers do not
+            # converge to the IPF tolerance and their exact values are not used.
+            layer = furness(attr_seed, rows, cols, tol=tol,
+                            max_iter=min(int(max_iter), 100))
         except ValueError:
             continue
         layers[attr] = layer.matrix

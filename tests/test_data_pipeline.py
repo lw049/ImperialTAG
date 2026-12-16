@@ -327,3 +327,10 @@ def test_atomic_write_does_not_reuse_a_predictable_tmp_file(tmp_path):
     _atomic_write_text(target, "new")
     assert target.read_text(encoding="utf-8") == "new"
     assert trap.read_text(encoding="utf-8") == "keep"
+
+def test_lsoa_fallback_works_with_real_msoa_boundaries():
+    from imperialtag.data_pipeline import fallback_lsoa
+
+    out = fallback_lsoa({})
+    assert out["features"]
+    assert all(f["properties"]["population"] >= 0 for f in out["features"])

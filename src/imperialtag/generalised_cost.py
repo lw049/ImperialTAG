@@ -197,6 +197,9 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                  for s in services}
     v = vot_hr / 60.0
     station_ids = sorted(at_stop)
+    # Egress depends only on the destination, so compute it once per zone.
+    egress_by_zone = {destination["id"]: _nearby(network, destination["id"], station_ids,
+                                                 max_walk_m) for destination in zones}
     results: dict[tuple[str, str], Leg] = {}
 
     for origin in zones:
@@ -243,7 +246,7 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
             did = destination["id"]
             if did == oid:
                 continue
-            egress = _nearby(network, did, station_ids, max_walk_m)
+            egress = egress_by_zone.get(did, [])
             if not egress:
                 continue
             best = None

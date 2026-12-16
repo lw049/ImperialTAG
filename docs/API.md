@@ -63,5 +63,7 @@ options across minor releases; new options are additive. `python -m imperialtag
 
 `imperialtag.plugins` provides the extension points (`demand`, `assignment`,
 `appraisal`, `export`): register in process with `register(...)` or ship an
-entry point in the `imperialtag.plugins` group. A plugin failure never stops the
-appraisal - the caller falls back to the built-in implementation.
+entry point in the `imperialtag.plugins` group. Only the `appraisal` hook is
+consulted by the engine today; the others are reserved extension points. A
+plugin failure never stops the appraisal - the caller falls back to the
+built-in implementation.
