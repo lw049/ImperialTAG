@@ -13,7 +13,7 @@ minimal changes are worth more than large ones.
 
 ## Setup
 
-Python 3.10+ is supported at v2.2.0 (3.11+ from v3.0).
+Python 3.10+ is supported at v2.3.0 (3.11+ from v3.0).
 
 ```powershell
 python -m pip install -e ".[dev]"

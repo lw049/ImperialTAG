@@ -1,7 +1,7 @@
 # TAG Coverage Matrix
 
 - **Date:** 15 December 2026
-- **Version:** v2.2 (roadmap item TAG-07).
+- **Version:** v2.3 (roadmap item TAG-07).
 - **TAG reference:** DfT Transport Analysis Guidance index, last updated 28 May 2026
   (<https://www.gov.uk/guidance/transport-analysis-guidance-webtag>). Unit numbers and
   family names follow that index; only units with a code or test justification are listed.
@@ -83,14 +83,14 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| M2.1 | Variable demand modelling | Implemented | `src/imperialtag/distribution.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/nested_logit.py`, `src/imperialtag/assignment.py` | `tests/test_distribution.py`, `tests/test_generalised_cost.py`, `tests/test_nested_demand.py`, `tests/test_strategy.py` | Doubly constrained gravity with a composite logsum, Furness IPF, incremental-logit mode shift, ASC calibration, Path Size Logit, opt-in nested-active choice and departure-time choice. No frequency choice or formal fitness-for-purpose tests. |
+| M2.1 | Variable demand modelling | Implemented | `src/imperialtag/distribution.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/nested_logit.py`, `src/imperialtag/mixed_logit.py`, `src/imperialtag/assignment.py` | `tests/test_distribution.py`, `tests/test_generalised_cost.py`, `tests/test_nested_demand.py`, `tests/test_mixed_logit.py`, `tests/test_strategy.py` | Doubly constrained gravity with a composite logsum, Furness IPF, incremental-logit mode shift, ASC calibration, Path Size Logit, opt-in nested-active choice, opt-in mixed logit and departure-time choice. No frequency choice or formal fitness-for-purpose tests. |
 | M2.2 | Base year matrix development | Partial | `src/imperialtag/calibration.py`, `src/imperialtag/observations.py`, `src/imperialtag/distribution.py` | `tests/test_calibration.py`, `tests/test_observations.py` | Survey record schemas (LTDS, link counts, SP, turning counts, GPS, AVL and more), count-file calibration against assigned flows with GEH/RMSE, and a GLS/IPF `estimate_od_matrix`. `estimate_od_matrix` has no direct test; no expansion factors or prior-matrix workflow (MDL-07). |
 
 ## M3 - Assignment modelling
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| M3.1 | Highway assignment modelling | Partial | `src/imperialtag/assignment.py`, `src/imperialtag/junction.py`, `src/imperialtag/junction_sumo.py`, `src/imperialtag/junction_vissim.py`, `src/imperialtag/calibration.py`, `src/imperialtag/validation.py` | `tests/test_curriculum.py`, `tests/test_displaced_traffic.py`, `tests/test_junction.py`, `tests/test_junction_sumo.py`, `tests/test_junction_vissim.py`, `tests/test_validation.py` | BPR, Frank-Wolfe UE/SO, SUE, Price of Anarchy, displaced traffic and time-of-day choice; Webster signals with SUMO/VISSIM interchange; GEH validation. Fixed path set, single class and no junction-coupled capacity restraint (MDL-01, MDL-04). |
+| M3.1 | Highway assignment modelling | Partial | `src/imperialtag/assignment.py`, `src/imperialtag/junction.py`, `src/imperialtag/junction_sumo.py`, `src/imperialtag/junction_vissim.py`, `src/imperialtag/calibration.py`, `src/imperialtag/validation.py` | `tests/test_assignment_paths.py`, `tests/test_curriculum.py`, `tests/test_displaced_traffic.py`, `tests/test_junction.py`, `tests/test_junction_capacity.py`, `tests/test_junction_sumo.py`, `tests/test_junction_vissim.py`, `tests/test_validation.py` | BPR, Frank-Wolfe UE/SO, SUE, Price of Anarchy, displaced traffic, time-of-day choice, opt-in column generation and junction capacity restraint; Webster signals with SUMO/VISSIM interchange; GEH validation. Single vehicle class and no transit assignment (MDL-01). |
 | M3.2 | Public transport assignment modelling | Partial | `src/imperialtag/generalised_cost.py` | `tests/test_generalised_cost.py` | Transit legs are routed with service frequency, wait, walk and fares, but there is no public transport assignment (no crowding, rail capacity or boardings). |
 
 ## M4 - Forecasting and uncertainty

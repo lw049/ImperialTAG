@@ -6,7 +6,23 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 ## [Unreleased]
 
-v2.3 model-depth work. See `ROADMAP.md`.
+v2.4 distributional and place-based work. See `ROADMAP.md`.
+
+## [2.3.0] - 2026-12-16
+
+Model-depth release: path generation, LUTM feedback, mixed logit and
+junction-coupled assignment.
+
+### Added
+
+- Mixed logit (`mixed_logit.py`) with an opt-in comparison in the nested-logit
+  report (`values.mixed_logit_sigma`).
+- Junction capacity restraint (`approach_capacity`, `capacity_restraint`,
+  `apply_capacity_restraint`) and an optional scenario `junction` block that
+  restrains assignment links.
+- LUTM congestion feedback, per-year residuals and `estimate_elasticities`.
+- `scripts/benchmark.py`, enforcing the 60 s scenario budget (measured 16
+  scenarios in 10.1 s).
 
 ## [2.2.0] - 2026-12-16
 

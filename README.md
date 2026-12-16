@@ -52,6 +52,7 @@ Built at Imperial College London.
 │   ├── distribution.py         # Furness IPF, doubly constrained gravity
 │   ├── assignment.py           # BPR, Frank-Wolfe UE/SO, Price of Anarchy
 │   ├── nested_logit.py         # two-level nested logit with exact log-sum welfare
+│   ├── mixed_logit.py          # random-coefficient logit with simulated Halton draws
 │   ├── lutm.py                 # Manheim land-use/transport interaction
 │   ├── cba.py                  # discounting, TEE, PA, AMCB, SDI, VfM, Monte Carlo, Tornado, EMDSS
 │   ├── vfm.py                  # DfT VfM framework: legacy bands and the 2024 BCR levels
@@ -288,7 +289,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite (515 tests at v2.2.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite (555 tests at v2.3.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map

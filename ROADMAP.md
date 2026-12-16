@@ -1,7 +1,7 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 16 December 2026 against `v2.2.0`.
+**Status:** living document. Last updated 16 December 2026 against `v2.3.0`.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
@@ -11,14 +11,14 @@ do the slices in the order shown and stop after each release.
 
 | Evidence | Verified state |
 | :--- | :--- |
-| Version | `2.2.0` (`src/imperialtag/__init__.py`, tagged `v2.2.0`) |
+| Version | `2.3.0` (`src/imperialtag/__init__.py`, tagged `v2.3.0`) |
 | Code | 38 Python modules (~14k lines) plus an offline HTML/CSS/JS workspace |
 | Tests | 371 test functions, 399 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 10 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated, 6 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest only, Python 3.10 and 3.12 |
 | Data cache | 15 entries; 5 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, `census_uk`, `imd_uk`); tile manifest records 785 tiles (61 fallback) while git tracks 2,111 tile files |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Clean at `v2.2.0` on `feat/bicycle-mode` |
+| Working tree | Clean at `v2.3.0` on `feat/bicycle-mode` |
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE; 3 files in `docs/` |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
@@ -87,7 +87,9 @@ the data licences register, the data-status panel, and real census and IMD cache
 The OSM walk/drive/rail graphs were accepted as labelled deterministic fallbacks for
 v2.2.0: every public Overpass mirror was unusable, and a UK-wide OSM graph is impractical
 even when they are up. Real OSM data is fetched per study area (`--bbox`) when a mirror is
-available. v2.3 (model depth) is now in development.
+available. v2.3.0 added path generation, LUTM congestion feedback, mixed logit and
+junction-coupled assignment, plus a benchmark harness (16 scenarios in ~11 s against
+the 60 s budget). v2.4 (distributional and place-based appraisal) is next.
 
 ---
 
@@ -303,8 +305,8 @@ scenarios, licence register, data-status panel, real census and IMD).
 Open: OSM graph refresh - blocked on Overpass availability and accepted as labelled
 fallbacks for now.
 
-Next (v2.3): assignment path generation, LUTM transport feedback, mixed logit and
-tours, junction-coupled assignment, and the performance harness.
+Next (v2.4): A4.3 place-based analysis, group-level SDI inputs, the E1 monitoring
+and evaluation plan, portfolio comparison, and export templates (PDF/DOCX/PPTX).
 
 ---
 
