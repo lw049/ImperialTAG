@@ -99,7 +99,7 @@ def screen_sdi(*, fare_change_pct: float = 0.0, access_change_pct: float = 0.0,
         triggers.append("Severance or equity flags")
     if healthy_streets is not None:
         triggers.append("Junction safety / crossing change")
-    if cycle is not None and (cycle.get("enabled") or cycle.get("km")):
+    if cycle is not None and (cycle.get("enabled") or (cycle.get("km") or {}).get("change_daily")):
         triggers.append("Active travel (cycle) change")
     major = sum(1 for flag in equity_flags if flag.get("severity") == "major")
     substantial = (major > 0

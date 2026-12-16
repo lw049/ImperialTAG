@@ -41,8 +41,8 @@ user-facing reference; `DESIGN_SPEC.md` is the authority for any UI change;
 - Paths are anchored at the repo root via `config.PROJECT_ROOT` (derived from the package
   location, not cwd). `IMPERIALTAG_SCENARIOS` and `IMPERIALTAG_DATA` relocate
   `scenarios/` and the data cache.
-- `web.py` binds localhost by default and rejects non-local `Host` headers and
-  cross-origin POST/DELETE. `wlo` and `sl11` are protected benchmarks: the API refuses
+- `web.py` binds localhost by default and rejects non-local host names (DNS
+  rebinding) and cross-origin POST/DELETE. `wlo` and `sl11` are protected benchmarks: the API refuses
   to delete them.
 - `run_model(scenario, use_osm=True)` uses cached OSM graphs when present and
   deterministic fallbacks otherwise; pass `use_osm=False` for fully deterministic runs.

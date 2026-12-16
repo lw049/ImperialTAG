@@ -269,6 +269,7 @@
       capex_m: toNum(appraisal.capex_m) ?? 0,
       land_use_growth_pct: toNum(growth.population_pct) ?? 0,
       curriculum: {
+        mode_choice: curriculum.mode_choice || 'mnl',
         lutm_enabled: Boolean(curriculum.lutm_enabled),
         lutm_years: toNum(curriculum.lutm_years) ?? 5,
         deterrence: curriculum.deterrence || 'exponential',
@@ -4196,6 +4197,9 @@
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('JSON must be an object');
       ['zones', 'stations', 'services'].forEach((key) => {
         if (key in parsed && !Array.isArray(parsed[key])) throw new Error(`${key} must be an array`);
+        if (key in parsed && !parsed[key].every((item) => item && typeof item === 'object' && !Array.isArray(item))) {
+          throw new Error(`${key} entries must be objects`);
+        }
       });
       if ('assumptions' in parsed && (parsed.assumptions === null || typeof parsed.assumptions !== 'object' || Array.isArray(parsed.assumptions))) {
         throw new Error('assumptions must be an object');

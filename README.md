@@ -194,7 +194,7 @@ hand-written HTML/CSS/JS (Leaflet is vendored locally, no CDN, fully offline), s
 fare, value of time, capex and land-use growth, an interactive corridor map with offline basemap,
 layer toggles and a legend, AST/TEE/Public Accounts/AMCB/SDI tables, Tornado and Monte Carlo
 charts, the rendered report and one-click ZIP export. The server has no login: it binds
-localhost by default, rejects non-local `Host` headers and cross-origin writes, and only
+localhost by default, rejects non-local host names (DNS rebinding) and cross-origin writes, and only
 `wlo` and `sl11` are protected from deletion.
 
 The **Scenario Creator** (`#studio`) mirrors the WLO/SL11 brief structure: strategic context with

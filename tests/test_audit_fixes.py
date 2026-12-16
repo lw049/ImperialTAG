@@ -243,3 +243,19 @@ def test_paths_fall_back_to_the_working_directory(monkeypatch, tmp_path):
     assert config.scenarios_dir() == tmp_path / "scenarios"
     assert config.outputs_dir() == tmp_path / "outputs"
     assert data_pipeline.data_dir() == tmp_path / "data" / "cache"
+
+@pytest.mark.parametrize("schedule", [
+    [[20, 0.05], [10, 0.04]], [[10, -2]], [[10, "x"]], "nope", [],
+])
+def test_invalid_discount_schedules_are_rejected(schedule):
+    scenario = template_scenario("Bad schedule")
+    scenario["assumptions"] = {"discount": {"schedule": schedule}}
+    assert any("schedule" in error for error in validate_scenario(scenario))
+
+
+def test_valid_schedule_and_invalid_vintage():
+    scenario = template_scenario("Schedule")
+    scenario["assumptions"] = {"discount": {"schedule": [[10, 0.05], [30, 0.04]]}}
+    assert validate_scenario(scenario) == []
+    scenario["assumptions"] = {"discount": {"vintage": "bogus"}}
+    assert any("vintage" in error for error in validate_scenario(scenario))
