@@ -18,7 +18,7 @@
 
 ## Contributing and project
 
-- [Contributing](../CONTRIBUTING.md), [Code of conduct](../CODE_OF_CONDUCT.md), [Security](../SECURITY.md).
+- [Contributing](../CONTRIBUTING.md), [Governance](../GOVERNANCE.md), [Code of conduct](../CODE_OF_CONDUCT.md), [Security](../SECURITY.md).
 - [Design specification](../DESIGN_SPEC.md) - the Imperial brand rules for every UI change.
 - [Architecture decision records](adr/README.md) - why the irreversible choices were made.
 - [Agent notes](../AGENTS.md) - commands, gotchas and conventions for coding agents.

@@ -1,7 +1,8 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 16 December 2026 against `v2.6.0`.
+**Status:** living document. Last updated 17 December 2026 against `v2.6.0` plus
+the unreleased work recorded in section 10.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
@@ -12,14 +13,14 @@ do the slices in the order shown and stop after each release.
 | Evidence | Verified state |
 | :--- | :--- |
 | Version | `2.6.0` (`src/imperialtag/__init__.py`, tagged `v2.6.0`) |
-| Code | 50 Python modules (~17k lines) plus an offline HTML/CSS/JS workspace |
-| Tests | 678 collected - all passing (`python -m pytest -q`) |
+| Code | 50 Python modules (~19k lines) plus an offline HTML/CSS/JS workspace |
+| Tests | 841 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 16 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated and 12 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
 | Data cache | 15 entries; 3 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, pinned to a west-London extent); the tile manifest covers all 2,110 committed PNGs (724 OSM, 61 fallback, 1,325 unrecorded) |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Clean at `v2.6.0` on `feat/bicycle-mode` |
-| Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT, SECURITY, CITATION; 9 files in `docs/` plus the ADR log |
+| Working tree | Unreleased work after `v2.6.0` on `feat/bicycle-mode` (section 10) |
+| Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT, SECURITY, CITATION; 10 files in `docs/` plus the ADR log |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
 active modes A5.1, WEI A2.1, sifting and M4 switching values, M4 uncertainty,
@@ -96,7 +97,9 @@ group-level SDI inputs, portfolio comparison and the export bundle. v2.5.0 surfa
 those blocks in the workspace, versioned the API, and added the governance kit,
 lint/CI and Python 3.11-3.14 support. v2.6.0 added the stable `imperialtag.api`
 facade, the plugin registry, the OpenAPI document and the documentation index.
-v3.0 (platform and ecosystem) is next.
+v3.0 (platform and ecosystem) is next. The unreleased work since v2.6.0, and
+everything still blocked, partial or unstarted, is in the status ledger in
+section 10.
 
 ---
 
@@ -104,28 +107,26 @@ v3.0 (platform and ecosystem) is next.
 
 Priorities: **P0** wrong numbers / cannot release / data integrity / security ·
 **P1** decision-changing or credibility · **P2** product polish or scale · **P3** research bet.
-Many items below shipped in v2.1-v2.6; the progress line in section 4 and
-`CHANGELOG.md` are authoritative.
+Many items below shipped in v2.1-v2.6; the progress line in section 4, the
+status ledger in section 10 and `CHANGELOG.md` are authoritative.
 Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ### TAG currency (`TAG`)
 
-- **TAG-01 Discounting 2026** (P0, M). HM Treasury's 28 October 2026 guidance sets 3.00%
-  for years 1-30, 2.50% for 31-75 and 2.25% for 76-125 (elasticity of marginal utility
-  1.25). The repo still defaults to 3.5%/3.0% at year 30 (`config.py:24`, `cba.py:26`,
-  report text at `reporting.py:686`). Add a schedule-based `discount_factors`, a
-  `discount.vintage` switch (`2026`/`legacy`), and golden tests. *Done when* the default
-  run reproduces the 2026 schedule and a legacy switch reproduces v2.0 BCRs.
+- **TAG-01 Discounting 2026** (P0, M). **Done (v2.1.0).** HM Treasury's 28 October 2026
+  guidance (3.00% years 1-30, 2.50% 31-75, 2.25% 76-125) is the default schedule
+  (`discount.vintage: "2026"`); `legacy` and explicit `rate_1`/`rate_2`/`switch_year`
+  remain selectable, and golden tests pin the benchmark BCRs.
 - **TAG-02 Data Book v2.03 as data** (P0, L). Import values of time, carbon values,
   marginal external costs, deflator and parameters with their cell references, version
   and effective date; convert 2023 prices to the scenario price base; apply the 1.5%/yr
   real VoT uprating. Evaluate the GPL-3.0 `tag-databook` package but do not add a
   dependency until licence compatibility is decided. *Done when* no appraisal default is
   a bare literal.
-- **TAG-03 VfM framework** (P0, M). Current thresholds (1.0/1.5/2.0/2.5, `cba.py:137`)
-  match neither the 2024 framework (Initial/Adjusted/Indicative BCR, Very High >4 ...
-  Very Poor <=0) nor the December 2026 move to a single monetised BCR. Implement both
-  presentations behind a flag; keep legacy thresholds for coursework comparability.
+- **TAG-03 VfM framework** (P0, M). **Done (v2.1.0).** The DfT 2024 framework
+  (Initial/Adjusted/Indicative BCR, single-BCR presentation) is the default in
+  `vfm.py`; the legacy 1.0/1.5/2.0/2.5 bands remain selectable for coursework
+  comparability.
 - **TAG-04 Carbon valuation** (P1, M). Replace the flat GBP/vehicle-km GHG figure with
   CO2e tonnes and TAG traded/non-traded low/central/high values; add a Carbon Summary
   Table and keep air quality/noise separate.
@@ -306,16 +307,78 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 
 ---
 
-## 10. Next actions
+## 10. Status ledger
 
-Done: v2.0.1, v2.1.0, and the v2.2 substance (calibration CLI, 12 UK packs, M4
-scenarios, licence register, data-status panel, real census and IMD).
+Every roadmap item, grouped by where it actually stands (17 December 2026).
+This section is the authoritative picture; the backlog in section 5 keeps the
+full item descriptions.
 
-Open: OSM graph refresh - blocked on Overpass availability and accepted as labelled
-fallbacks for now.
+### Done since v2.6.0 (unreleased)
 
-Next (v3.0): stable public API, plugin interface, PyPI and conda-forge packaging,
-a docs site, and project governance. PDF/DOCX/PPTX export templates remain open.
+Each row is the part that landed; an item with a remaining gap is repeated
+under Partial below.
+
+| Item | What landed | Evidence |
+| :--- | :--- | :--- |
+| TAG-02 | Parameter layer complete: every scenario default registered with source, version and effective date; `to_price_base` (GDP deflator series) and `vot_uprating` (1.5%/yr real, `appraisal.vot_uprating`) | `params.py`, `tests/test_params.py` |
+| APP-02 | PDF and Word exports, stdlib-only, as `export --format pdf` or `docx` and in `imperialtag.api` | `exports.pdf_export` / `docx_export`, `tests/test_exports.py` |
+| TAG-06 | Quantified cost-risk register (scenario `risk_register`, P80/P90 in the appraisal) plus A1.1/A1.2 cost checks: TAG A1.2 Table 7 uplifts registered, `optimism_bias_check` with the Flyvbjerg reference-class profile, AST row and report section | `cba.risk_register`, `cba.optimism_bias_check`, `tests/test_cba.py` |
+| MDL-06 | Safety analysis in the appraisal: a `safety` block runs EB before/after, near misses, casualties and STATS19, reported in the AST and report | `model.run_model`, `tests/test_safety.py` |
+| MDL-04 | Give-way and roundabout entry capacity (Tanner gap acceptance, HCM delay/LOS) and bus priority (bus PCU, bus lane/gate delay saving) | `junction.gap_acceptance_capacity`, `roundabout`, `bus_priority`, `tests/test_junction.py` |
+| MDL-01 | Assignment upgrade complete: opt-in column generation, multi-class MSA, junction-fed capacity restraint and Frank-Wolfe gap history shown in the report | `assignment.py`, `tests/test_assignment_paths.py` |
+| WEB-01 | Project model in the workspace: portfolio comparison (`/api/portfolio`) and saved run snapshots (`/api/runs`) surfaced in the Scenario Studio | `web.py`, `static/app.js`, `tests/test_web.py`, `tests/test_js_dom.py` |
+| MDL-03 | Demand extensions: peak spreading, mixed logit and nested-active were already in, and the walking appraisal now joins them (`curriculum.walking_appraisal`); tour-based demand as the engine is tracked under MDL-05 | `cba.py`, `tests/test_bicycle_mode.py` |
+| WEB-05 | Background runs: `POST /api/evaluate {"async": true}` returns a job (202) polled at `GET /api/jobs/<id>`, and the workspace now evaluates through it with a stale-job guard | `web.start_evaluate_job`, `static/app.js`, `tests/test_web.py`, `tests/test_js_dom.py` |
+| WEB-06 | Unified workspace: a Research tab runs every `/api/research` tool inside the main workspace; `/research` stays served | `static/app.js`, `static/index.html`, `tests/test_js_dom.py` |
+| RES-02 | Teaching pack in `teaching/`: five runnable examples over the UK packs, exercise sheets with solutions and a marking rubric | `teaching/`, `tests/test_teaching.py` |
+| COM-01 | `GOVERNANCE.md`: roles, decision process, releases, roadmap review | repository root |
+| RES-01 | Contract audit test pinning all 37 documented symbols and the result keys | `tests/test_contract.py` |
+| ENG-01 | Release automation: tag -> test -> build -> PyPI -> GitHub release | `.github/workflows/release.yml` |
+| ENG-04 | Coverage gate in CI (measured 87%, gated at the 85% target) | `.github/workflows/tests.yml` |
+| ENG-07 | HTTP hardening headers on every response, with a test | `http_common.JsonHandlerMixin._send` |
+| ENG-08 | Golden BCR fixtures for `wlo`/`sl11`, a determinism test, pinned dev requirements | `tests/test_golden.py`, `requirements-dev.txt` |
+| ENG-09 | macOS added to the CI matrix | `.github/workflows/tests.yml` |
+
+### Blocked (needs something outside this repository)
+
+| Item | Blocker | What unblocks it |
+| :--- | :--- | :--- |
+| DAT-01 OSM graphs | Every public Overpass mirror is unusable; a UK-wide OSM graph is impractical | A working mirror, then `python -m imperialtag data --force --online`; per-study-area fetch already works with `--bbox` |
+| ENG-05 docs site | No network to install or verify MkDocs; an unverified config would be a guess | Network access (or a preinstalled mkdocs) to add `mkdocs.yml` and check `mkdocs build --strict` |
+| PyPI and conda-forge | Publishing needs PyPI credentials; conda-forge needs a feedstock repo outside this one | PyPI trusted-publisher setup or token; a staged-recipes pull request |
+| ENG-07 dependency audit | `pip-audit` is not installed and its vulnerability database is online | Run it in networked CI; the traversal tests and headers are already local |
+| DAT-05 repo size | Removing the 2,111 tracked map tiles from git is destructive and changes the offline-map story | A user decision on release assets vs download-on-demand |
+| COM-03 GitHub milestones | Milestones live on GitHub, not in the repo | Repository settings; `ROADMAP.md` is the repo half |
+| RES-05 partnerships | Depends on other institutions (TSC, DfT, TfL, consultancies) | Outreach and agreements |
+
+### Partial (the gap is named in `docs/TAG_COVERAGE.md`)
+
+- **MDL-05 ABM integration** - household synthesis, intra-household allocation,
+  a tour-to-OD engine and validation live in `tour_abm.py`, the Research Lab and
+  (with `curriculum.abm_demand`) the appraisal, where the ABM commute OD is
+  compared against the gravity demand. The gravity model stays the demand
+  engine by decision (18 December 2026); replacing it is no longer planned.
+- **TAG-05 uncertainty** - proportionality assessment, bespoke scenarios and a
+  scenario-set summary exist; it is not the full DfT Uncertainty Toolkit.
+- **MDL-04** - bus priority is analysed in `junction.py` but not yet wired into
+  the appraisal path.
+- **E1 evaluation** - an ex-ante plan is generated; no post-opening data
+  collection.
+
+### Skipped or out of scope (deliberate)
+
+The "not doing" list in section 2 stands: microscopic simulation, a full
+highway-assignment product, every TAG unit, LLM-generated demand, cloud
+multi-tenancy and DfT sign-off claims. TAG units M5.1 (parking), M5.2 (smarter
+choices), A5.2 (aviation) and A5.5 (highway appraisal) stay out unless a
+decision needs them. RES-03 (publications) is unstarted rather than blocked.
+
+### Deep items, recommended order
+
+The deep backlog is closed except **RES-03 Publications** (L) - the methodology
+paper, a JOSS-style software paper and two case studies - which is writing, not
+code. MDL-05 stays partial by the decision above; TAG-05 and E1 are the only
+other open partials.
 
 ---
 

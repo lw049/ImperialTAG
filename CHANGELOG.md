@@ -8,6 +8,79 @@ All notable changes to ImperialTAG are recorded here. The format follows
 
 v3.0 platform and ecosystem work. See `ROADMAP.md`.
 
+### Added
+
+- PDF (`pdf_export`) and Word (`docx_export`) appraisal documents, stdlib-only,
+  available as `imperialtag export --format pdf|docx` and through `imperialtag.api`.
+- Quantified cost-risk register (TAG A1.2): scenario
+  `assumptions.appraisal.risk_register` entries add expected cost to capex and
+  report P80/P90 exposure in the appraisal, Five Cases and report.
+- Safety analysis wired into the appraisal (TAG A4.1): a scenario `safety` block
+  runs the empirical-Bayes before/after, near-miss, casualty and STATS19
+  estimators and reports them in the AST and report.
+- `tests/test_golden.py`: golden BCR fixtures for the `wlo` and `sl11`
+  benchmarks, plus a run-to-run determinism check.
+- `.github/workflows/release.yml`: tag -> test -> build -> PyPI -> GitHub release.
+- `requirements-dev.txt`: pinned development tools.
+- Background appraisal jobs: `POST /api/evaluate` with `"async": true` returns
+  a job (202) whose status and result are polled at `GET /api/jobs/<id>`.
+- WEB-01 project model in the workspace: `GET /api/portfolio` compares
+  scenarios as options (MCDA ranking, totals, budget package, staged decision)
+  and `/api/runs` saves, lists, loads and deletes run snapshots. The Scenario
+  Studio shows both next to the existing option comparison.
+- JSON responses sanitise non-finite numbers (`Infinity`/`NaN` become `null`):
+  browsers reject them, and a zero-cost option has an infinite BCR.
+- Unsignalised junction analysis (`junction.py`): Tanner gap-acceptance
+  capacity, HCM give-way delay/LOS and a roundabout entry model.
+- Assignment convergence diagnostics (MDL-01): Frank-Wolfe keeps its gap
+  history, the appraisal exposes it for UE/SO, and the report shows the
+  iterations and flags a solver that hit its iteration cap.
+- Bus priority at unsignalised junctions (MDL-04): bus PCU effects in
+  `give_way_approach` and a `bus_priority` comparison of bus delay with and
+  without a bus lane/gate.
+- TAG-06 cost checks: `cba.optimism_bias_check` compares the applied uplift
+  with TAG A1.2 Table 7 by scheme type and stage, adds the Flyvbjerg
+  reference-class profile and validation controls, and reports it as
+  `cost_checks` in the appraisal, AST and report.
+- WEB-05 in the workspace: `evaluate()` uses the background job API, polls
+  with the loading bar visible and drops stale jobs; the synchronous response
+  is still honoured.
+- WEB-06 unified workspace: a Research tab runs every `/api/research` tool
+  inside the main workspace; the standalone `/research` page stays served.
+- RES-02 teaching pack in `teaching/`: five runnable examples over the UK
+  packs, exercise sheets with solutions, a marking rubric and
+  `tests/test_teaching.py`, which runs every example.
+- Household synthesis for the ABM research engine (MDL-05):
+  `synthetic_population` builds household/person agents from zone population,
+  car ownership and IMD controls; `allocate_household_tours` resolves car
+  access inside households; `abm_od_matrix` turns tours into an OD matrix; and
+  `validate_population` checks the totals against the controls. Exposed
+  through the Research Lab `/api/research/abm` endpoint when a `zones`
+  payload is supplied, and in the appraisal with `curriculum.abm_demand`,
+  where its commute OD is validated against the gravity demand (correlation
+  and total ratio in the report). It does not yet replace the gravity demand.
+- Walking appraisal (MDL-03, TAG A5.1): with `curriculum.walking_appraisal`
+  the access/egress walking on transit legs is appraised (walk-km, a
+  physical-activity benefit and a pedestrian casualty cost) and feeds the BCR,
+  AMCB, TEE and AST. Peak spreading, mixed logit and nested-active already
+  existed; tour-based demand stays a research module until MDL-05.
+- TAG-02 parameter layer: every scenario default is registered in `params.py`
+  with source, version and effective date, so no appraisal default is a bare
+  literal. `to_price_base` converts TAG 2023 prices with the GDP deflator
+  series, and `vot_uprating` applies the TAG 1.5%/yr real value-of-time growth
+  (`appraisal.vot_uprating` turns it on in the appraisal; off by default so
+  the published benchmarks stay comparable).
+- `tests/test_contract.py`: the CIVE70120 contract API is pinned symbol by symbol.
+- `GOVERNANCE.md`: roles, decision process, releases and roadmap review.
+
+### Changed
+
+- CI enforces 85% coverage (`--cov-fail-under=85`) alongside the existing checks.
+- CI also runs on macOS (Python 3.12).
+- Every HTTP response carries `X-Content-Type-Options`, `X-Frame-Options` and
+  `Referrer-Policy`.
+- The OpenAPI document describes the job routes.
+
 ## [2.6.0] - 2026-12-16
 
 API and extensibility release: a stable public surface, plugins, an OpenAPI

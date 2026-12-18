@@ -3,6 +3,11 @@
 **ImperialTAG** · West London Orbital (WLO) and Superloop SL11 · panel: Thursday
 10 December 2026 · Imperial College London
 
+**Refreshed 18 December 2026** against the current engine (post-`v2.6.0` tree). The
+panel date is kept for provenance; every figure below is from a deterministic
+`use_osm=False` run on the current code, and discounting follows HM Treasury's
+28 October 2026 schedule.
+
 One rule for every answer: **concede the simplification, quote the number, name the
 stage-2 test.** Do not defend a sketch model as if it were a statutory one.
 
@@ -12,26 +17,26 @@ stage-2 test.** Do not defend a sketch model as if it were a statutory one.
 
 | Metric | WLO | SL11 |
 | :--- | ---: | ---: |
-| Central BCR | 13.57 | 2.29 |
-| NPV (£m PV) | 27,445.9 | 303.4 |
-| PV benefits / costs (£m) | 29,630.1 / 2,184.2 | 539.4 / 236.0 |
+| Central BCR | 13.43 | 2.33 |
+| NPV (£m PV) | 26,767.8 | 327.8 |
+| PV benefits / costs (£m) | 28,920.8 / 2,153.0 | 574.6 / 246.8 |
 | DfT value for money | Very High | High |
-| FRA P5 / P50 / P95 BCR | 8.81 / 13.42 / 20.23 | 1.62 / 2.26 / 3.11 |
+| FRA P5 / P50 / P95 BCR | 8.48 / 13.28 / 20.61 | 1.66 / 2.33 / 3.24 |
 | P(BCR > 1), 1,000 draws | 100% | 100% |
-| Weakest tornado arm | 10.93 (value of time) | 2.06 (demand level) |
-| Largest tornado swing | 5.26 (value of time) | 0.46 (demand level) |
+| Weakest tornado arm | 10.83 (value of time) | 2.10 (demand level) |
+| Largest tornado swing | 5.21 (value of time) | 0.47 (demand level) |
 | Hansen accessibility change | +31.1% | +3.2% |
 | Daily trips, scheme vs base | +179,334 (+9.0%) | +32,616 (+3.0%) |
-| Mode-shift car-km change | -7,233/day (-0.08%) | 0/day |
-| Land-use induced car-km | +1,251,014/day | +112,419/day |
+| Mode-shift car-km change | -10,446/day (-0.11%) | -244/day (-0.01%) |
+| Land-use induced car-km | +1,259,859/day | +115,327/day |
 | Optimism bias applied | 40% (£440.0m) | 30% (£9.0m) |
 | Capex incl. OB (£m) | 1,540.0 | 39.0 |
-| Opex / fare revenue PV (£m) | 816.6 / 857.1 | 199.0 / 326.5 |
-| Central Government net (£m) | -1,327.1 | +90.5 |
+| Opex / fare revenue PV (£m) | 762.6 / 805.4 | 209.5 / 342.6 |
+| Central Government net (£m) | -1,347.6 | +95.8 |
 
-Price base 2026 · 60-year appraisal · 3.5% discount to year 30, 3.0% thereafter ·
-300 days/year · Monte Carlo seed 20261208. Figures above are from the deterministic
-`use_osm=False` run; the default OSM-network run differs slightly (WLO BCR 13.52).
+Price base 2026 · 60-year appraisal · HM Treasury 2026 discount schedule (3.00% to
+year 30, 2.50% to 75) · 300 days/year · Monte Carlo seed 20261208. Figures above are
+from the deterministic `use_osm=False` run; an OSM-network run can differ slightly.
 
 ---
 
@@ -56,8 +61,8 @@ where bus and rail overlap?"
 > trusting the BCR.
 
 **Evidence to show.**
-- WLO shares (aggregate): rail 26.5% -> 25.4%, bus 12.4% -> 11.6%, car 61.1% -> 63.0%;
-  mode-shift car-km -7,233/day.
+- WLO shares (aggregate): rail 25.3% -> 24.3%, bus 11.7% -> 11.0%, car 63.0% -> 64.7%;
+  mode-shift car-km -10,446/day.
 - SL11 runs over the same corridor as the stopping route 472 (North Greenwich -
   Woolwich - Abbey Wood) and overlaps the Elizabeth line and DLR at Woolwich and Abbey
   Wood - the textbook overlap case.
@@ -71,7 +76,7 @@ where bus and rail overlap?"
 - "Why not spatial GEV?" We have OD pairs and zone centroids, so a spatial correlation
   term is feasible, but with 16-21 zones it would be weakly identified. That is a
   data limitation, not a modelling preference.
-- "Does it change the decision?" Probably not the sign: FRA P5 is 8.81 (WLO) and 1.62
+- "Does it change the decision?" Probably not the sign: FRA P5 is 8.48 (WLO) and 1.66
   (SL11), and every tornado arm stays above one. It can change the magnitude.
 
 ---
@@ -98,7 +103,7 @@ Fares and incomes change."
 **Evidence to show.**
 - Daily consumer surplus (Rule of a Half on the composite cost): £2.95m WLO,
   £22,932 SL11.
-- PV user benefits (Rule of a Half): £28,740.2m WLO, £212.9m SL11.
+- PV user benefits (Rule of a Half): £28,066.4m WLO, £230.8m SL11.
 - Do **not** compare the daily and PV numbers directly - different objects and
   different horizons.
 
@@ -135,8 +140,8 @@ stations change demand - and make your benefits bigger or smaller?"
 **Evidence to show.**
 - `demand.totals.trips_delta_daily` = 179,334 = 1,992,600 x 9% (WLO); 32,616 = 3% of base
   (SL11). Pure growth.
-- `appraisal.car_vkm`: change_daily -7,233; induced_daily +1,251,014; full_scheme_daily
-  10,432,006 (WLO).
+- `appraisal.car_vkm`: change_daily -10,446; induced_daily +1,259,859; full_scheme_daily
+  10,709,588 (WLO).
 - Slide 8 of the deck: future-mobility matrix with "Not modelled / Partial" labels.
 
 **If pressed.**
@@ -168,9 +173,9 @@ a Monte Carlo?"
 > evidence base - in that order.
 
 **Evidence to show.**
-- FRA: P5/P50/P95 = 8.81/13.42/20.23 (WLO), 1.62/2.26/3.11 (SL11); P(BCR>1) = 100%.
-- Tornado OB arm: 14.90 at 20% -> 12.45 at 60% (WLO); 2.31 -> 2.21 (SL11).
-- Weakest arm across all parameters: 10.93 (WLO), 2.06 (SL11) - no switching value
+- FRA: P5/P50/P95 = 8.48/13.28/20.61 (WLO), 1.66/2.33/3.24 (SL11); P(BCR>1) = 100%.
+- Tornado OB arm: 14.80 at 20% -> 12.30 at 60% (WLO); 2.36 -> 2.25 (SL11).
+- Weakest arm across all parameters: 10.83 (WLO), 2.10 (SL11) - no switching value
   (BCR = 1) is reached inside any tested range.
 - MC parameters are listed in `state.json` (`appraisal.monte_carlo.parameters`) with
   seed 20261208.
@@ -225,14 +230,14 @@ a Monte Carlo?"
 
 | Question | One-line answer |
 | :--- | :--- |
-| Why is the WLO BCR 13.6? | Benefits are dominated by commuter and leisure user benefits (£27.7bn PV) against £2.18bn PV costs; the accessibility gain is large relative to capex. Treat it as strategic, not bankable. |
-| Why is SL11 only "High"? | Opex (£199m PV) dominates capex (£39m) and the accessibility gain is small (+3.2%); BCR 2.29, P5 1.62. |
-| Is P(BCR>1) = 100% credible? | It is a model output for 1,000 draws with the stated ranges. Quote P5 (8.81 / 1.62), not the probability. |
-| Why does car share *rise* when you add rail? | Aggregate shares are composition-weighted and the scheme OD matrix carries land-use growth. The conditional logit shift per OD cell is a separate object; use car-km (-7,233/day) or the elasticities as the scheme effect. |
+| Why is the WLO BCR 13.4? | Benefits are dominated by commuter and leisure user benefits (£28.1bn PV) against £2.15bn PV costs; the accessibility gain is large relative to capex. Treat it as strategic, not bankable. |
+| Why is SL11 only "High"? | Opex (£209.5m PV) dominates capex (£37.3m PV) and the accessibility gain is small (+3.2%); BCR 2.33, P5 1.66. |
+| Is P(BCR>1) = 100% credible? | It is a model output for 1,000 draws with the stated ranges. Quote P5 (8.48 / 1.66), not the probability. |
+| Why does car share *rise* when you add rail? | Aggregate shares are composition-weighted and the scheme OD matrix carries land-use growth. The conditional logit shift per OD cell is a separate object; use car-km (-10,446/day) or the elasticities as the scheme effect. |
 | Is the +9% trip change induced demand? | No. It is exactly the population scaling on origin totals. Induced car-km is reported separately. |
 | Why is the average fare change negative? | The trip mix moves toward lower-fare services (e.g. the feeder bus); nominal fares were not cut. Revenue still rises. |
 | Why no equity flags? | The severance audit finds no zone with combined high need and adverse severance, and the SDI has no adverse group scores. Magnitudes still differ by IMD band: +27.7%, +31.5%, +21.7% Hansen change for IMD 1-3, 4-6, 7-10 (WLO). |
-| What is the discounting? | 3.5% for years 0-30, 3.0% for 31-60, per the Green Book. |
+| What is the discounting? | HM Treasury 2026 schedule: 3.00% for years 1-30, 2.50% for 31-75, 2.25% after. `discount.vintage: "legacy"` reproduces the old 3.5%/3.0% profile. |
 | What is the biggest weakness? | The absolute BCR and the unvalidated substitution structure - not the direction of the result. |
 | What would you do with two more weeks? | NL/spatial GEV, logsum CV with income effects, LUTM dependent development, RCF capex, count validation. |
 
@@ -256,7 +261,7 @@ a Monte Carlo?"
 ## 5. Closing script (30 seconds)
 
 > West London Orbital and Superloop SL11 both pass the economic test in this sketch
-> appraisal - BCR 13.57 and 2.29, P5 8.81 and 1.62 - and every tornado arm stays above
+> appraisal - BCR 13.43 and 2.33, P5 8.48 and 1.66 - and every tornado arm stays above
 > one. The honest limits are substitution (MNL/IIA), the consumer-surplus approximation,
 > static land use, assumption-driven capex distributions, and the sketch-model boundary.
 > We would take both into the Outline Business Case, with the stage-2 tests named on

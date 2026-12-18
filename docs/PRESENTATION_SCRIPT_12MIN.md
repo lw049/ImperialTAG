@@ -124,14 +124,15 @@ deprived and car-free zones that lose stop access. Over to S4 for the money."
 "Thanks. Now the question every scheme sponsor asks: what is it worth?"
 
 **[6:10-6:55] The appraisal.**
-"We use the HM Treasury Green Book profile: 3.5 percent for years 0 to 30,
-3.0 percent after 30, a 60-year horizon, and real 2026 prices. User benefits
+"We use the HM Treasury Green Book profile: 3.00 percent for years 1 to 30,
+2.50 percent for years 31 to 75 and 2.25 percent after - the 28 October 2026
+schedule - a 60-year horizon, and real 2026 prices. User benefits
 come from the Rule of a Half on the change in generalised cost, split across
 business, commute and leisure values of time - 35, 7 and 7 pounds an hour.
 Externalities are valued per car vehicle-kilometre: greenhouse gases, air
 quality, noise, congestion and accidents. The output is the standard family:
 TEE, Public Accounts, AMCB, BCR and VfM rating. On the West London Orbital the
-BCR is comfortably above one; on SL11 it is around 2.3."
+BCR is about 13.4 (Very High); on SL11 it is about 2.3 (High)."
 
 **[6:55-7:35] Where the risk is.**
 "A BCR is a point estimate, so we attack it. Tornado analysis ranks the

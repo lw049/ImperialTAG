@@ -32,6 +32,7 @@ Built at Imperial College London.
 ├── ROADMAP.md                  # release plan to mid-2028
 ├── CHANGELOG.md                # what shipped, per release
 ├── CONTRIBUTING.md             # setup, tests and pull-request rules
+├── GOVERNANCE.md               # roles, decision process and releases
 ├── pyproject.toml
 ├── docs/                       # CIVE70120 module contract, panel defence, 12-min script
 ├── scripts/                    # python-pptx deck builders (build_deck.py, build_monument_cw2.py)
@@ -301,7 +302,7 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 python -m pytest -q
 ```
 
-The suite (678 tests at v2.6.0) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite (841 tests) covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map

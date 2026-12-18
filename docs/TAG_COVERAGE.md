@@ -31,8 +31,8 @@ currency is tracked separately in `ROADMAP.md`.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| A1.1 | Cost-benefit analysis | Implemented | `src/imperialtag/cba.py`, `src/imperialtag/reporting.py`, `src/imperialtag/params.py`, `src/imperialtag/vfm.py` | `tests/test_cba.py`, `tests/test_vfm.py`, `tests/test_end_to_end.py` | Green Book discounting (2026 schedule by default, `legacy` vintage selectable), Rule of a Half, TEE, Public Accounts, AMCB, VfM (2024 levels and single-BCR presentation, legacy bands selectable), Monte Carlo and Tornado; AST and Five Cases in `reporting.py`. Gaps: Data Book parameters (TAG-02), no residual value. |
-| A1.2 | Scheme costs | Partial | `src/imperialtag/cba.py` | `tests/test_cba.py`, `tests/test_end_to_end.py` | Capital and operating cost streams, construction profile and a flat optimism-bias uplift. No quantified risk register or TAG cost-estimate checks (TAG-06). |
+| A1.1 | Cost-benefit analysis | Implemented | `src/imperialtag/cba.py`, `src/imperialtag/reporting.py`, `src/imperialtag/params.py`, `src/imperialtag/vfm.py` | `tests/test_cba.py`, `tests/test_vfm.py`, `tests/test_end_to_end.py` | Green Book discounting (2026 schedule by default, `legacy` vintage selectable), Rule of a Half, TEE, Public Accounts, AMCB, VfM (2024 levels and single-BCR presentation, legacy bands selectable), Monte Carlo and Tornado; AST and Five Cases in `reporting.py`. Gaps: no residual value. |
+| A1.2 | Scheme costs | Partial | `src/imperialtag/cba.py` | `tests/test_cba.py`, `tests/test_end_to_end.py` | Capital and operating cost streams, construction profile, a flat optimism-bias uplift and a quantified cost-risk register (expected value, P80/P90), plus an A1.2 cost check comparing the applied uplift with Table 7 by scheme type and stage and listing the Flyvbjerg reference-class controls. No full A1.1 cost-benefit worksheet. |
 | A1.3 | User and provider impacts | Partial | `src/imperialtag/cba.py`, `src/imperialtag/generalised_cost.py` | `tests/test_cba.py`, `tests/test_generalised_cost.py` | User benefits, fare revenue and TEE by purpose. Provider impacts are limited to fare revenue and operating cost; no crowding, reliability or non-user value. |
 
 ## A2 - Economic impacts
@@ -58,7 +58,7 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| A4.1 | Social impact appraisal | Partial | `src/imperialtag/reporting.py`, `src/imperialtag/sdi.py`, `src/imperialtag/healthy_streets.py`, `src/imperialtag/safety.py` | `tests/test_healthy_streets.py`, `tests/test_safety.py`, `tests/test_sdi.py` | AST social rows, SDI impacts, the TfL Healthy Streets junction audit and STATS19/empirical-Bayes safety tools (the latter through the research CLI/UI). Many social impacts are qualitative; no full A4.1 worksheet set. |
+| A4.1 | Social impact appraisal | Partial | `src/imperialtag/reporting.py`, `src/imperialtag/sdi.py`, `src/imperialtag/healthy_streets.py`, `src/imperialtag/safety.py` | `tests/test_healthy_streets.py`, `tests/test_safety.py`, `tests/test_sdi.py` | AST social rows, SDI impacts, the TfL Healthy Streets junction audit and STATS19/empirical-Bayes safety estimators, wired into the appraisal and report through a scenario `safety` block (also available through the research CLI/UI). Many social impacts are qualitative; no full A4.1 worksheet set. |
 | A4.2 | Distributional impact appraisal | Partial | `src/imperialtag/sdi.py`, `src/imperialtag/spatial.py` | `tests/test_sdi.py`, `tests/test_spatial.py` | Screening, scoping, 7-point assessment, distributional analysis, mitigation and summary, plus the zone severance audit. Group sensitivities are planning assumptions and group inputs are not derived from Census/IMD (APP-03). |
 | A4.3 | Place-based analysis | Partial | `src/imperialtag/place_based.py` | `tests/test_place_based.py` | Place profiles, benefit distribution with Gini, regeneration scores, AST-ready place impacts and accessibility by group, rendered in the report. No land-value capture or full A4.3 economic analysis. |
 
@@ -66,7 +66,7 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| A5.1 | Active modes | Partial | `src/imperialtag/cycling.py`, `src/imperialtag/cba.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/healthy_streets.py` | `tests/test_cycling.py`, `tests/test_bicycle_mode.py`, `tests/test_latent_cycling.py` | Cycle level of service, cycle generalised cost, latent cycling demand, and health/casualty benefits feeding BCR, NPV, AST and SDI. Walking is only an access leg plus Healthy Streets scoring; no walking appraisal (MDL-03). |
+| A5.1 | Active modes | Partial | `src/imperialtag/cycling.py`, `src/imperialtag/cba.py`, `src/imperialtag/generalised_cost.py`, `src/imperialtag/healthy_streets.py` | `tests/test_cycling.py`, `tests/test_bicycle_mode.py`, `tests/test_latent_cycling.py` | Cycle level of service, cycle generalised cost, latent cycling demand, and health/casualty benefits feeding BCR, NPV, AST and SDI. With `curriculum.walking_appraisal`, walking access/egress km is appraised too (physical-activity benefit, pedestrian casualty cost, AMCB/TEE/AST rows); otherwise walking is only an access leg plus Healthy Streets scoring. |
 | A5.2 | Aviation appraisal | Out | - | - | Not modelled. |
 | A5.3 | Rail appraisal | Partial | `src/imperialtag/generalised_cost.py`, `src/imperialtag/distribution.py` | `tests/test_generalised_cost.py`, `tests/test_end_to_end.py` | Rail is a modelled mode (in-vehicle time, wait, walk, fares, headway, interchange). No rail-specific appraisal of crowding, reliability or rolling stock. |
 | A5.4 | Marginal external costs | Partial | `src/imperialtag/cba.py`, `src/imperialtag/config.py`, `src/imperialtag/params.py` | `tests/test_cba.py` | Per-vehicle-km values for greenhouse gases, air quality, noise, congestion and accidents, valued in the AMCB. Values follow TAG Data Book A5.4.2a for cars (2023 prices uprated to 2026), with carbon from A3.4.1 (TAG-02, TAG-04). |
@@ -90,7 +90,7 @@ further A3 unit numbers to mark.
 
 | TAG unit | Topic | Status | ImperialTAG module(s) | Test(s) | Notes / gap |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| M3.1 | Highway assignment modelling | Partial | `src/imperialtag/assignment.py`, `src/imperialtag/junction.py`, `src/imperialtag/junction_sumo.py`, `src/imperialtag/junction_vissim.py`, `src/imperialtag/calibration.py`, `src/imperialtag/validation.py` | `tests/test_assignment_paths.py`, `tests/test_curriculum.py`, `tests/test_displaced_traffic.py`, `tests/test_junction.py`, `tests/test_junction_capacity.py`, `tests/test_junction_sumo.py`, `tests/test_junction_vissim.py`, `tests/test_validation.py` | BPR, Frank-Wolfe UE/SO, SUE, Price of Anarchy, displaced traffic, time-of-day choice, opt-in column generation and junction capacity restraint; Webster signals with SUMO/VISSIM interchange; GEH validation. Single vehicle class and no transit assignment (MDL-01). |
+| M3.1 | Highway assignment modelling | Partial | `src/imperialtag/assignment.py`, `src/imperialtag/junction.py`, `src/imperialtag/junction_sumo.py`, `src/imperialtag/junction_vissim.py`, `src/imperialtag/calibration.py`, `src/imperialtag/validation.py` | `tests/test_assignment_paths.py`, `tests/test_curriculum.py`, `tests/test_displaced_traffic.py`, `tests/test_junction.py`, `tests/test_junction_capacity.py`, `tests/test_junction_sumo.py`, `tests/test_junction_vissim.py`, `tests/test_validation.py` | BPR, Frank-Wolfe UE/SO, SUE, Price of Anarchy, displaced traffic, time-of-day choice, opt-in column generation and junction capacity restraint; Webster signals with SUMO/VISSIM interchange; give-way and roundabout entry capacity (Tanner gap acceptance, HCM delay), bus priority at unsignalised junctions (bus PCU and a bus lane/gate delay comparison); Frank-Wolfe gap history in the report; GEH validation. Multi-class loading is opt-in; no transit assignment (M3.2). |
 | M3.2 | Public transport assignment modelling | Partial | `src/imperialtag/generalised_cost.py` | `tests/test_generalised_cost.py` | Transit legs are routed with service frequency, wait, walk and fares, but there is no public transport assignment (no crowding, rail capacity or boardings). |
 
 ## M4 - Forecasting and uncertainty
@@ -106,7 +106,7 @@ further A3 unit numbers to mark.
 | M5.1 | Modelling parking and park-and-ride | Out | - | - | Not modelled. |
 | M5.2 | Modelling smarter choices | Out | - | - | Not modelled as a smarter-choices appraisal. `strategy.py` has ICT/RTI amenity discounts and peak-pricing helpers only. |
 | M5.3 | Supplementary economic modelling | Partial | `src/imperialtag/lutm.py`, `src/imperialtag/bid_rent.py` | `tests/test_audit_fixes.py`, `tests/test_abm_bidrent.py` | Manheim LUTM loop (opt-in, with congestion feedback, residual convergence and elasticity estimation) and an endogenous bid-rent land market. LUTM runs in the appraisal's curriculum block (`tests/test_lutm_feedback.py`); bid-rent stays a research module (MDL-02). |
-| M5.4 | Agent-based methods and activity-based demand modelling | Partial | `src/imperialtag/tour_abm.py` | `tests/test_abm_bidrent.py` | Six-dimension policy matrix, tour chaining with cold-start emissions, space-time prisms and agent coupling. A research module, not the appraisal demand engine (MDL-05). |
+| M5.4 | Agent-based methods and activity-based demand modelling | Partial | `src/imperialtag/tour_abm.py` | `tests/test_abm_bidrent.py` | Six-dimension policy matrix, tour chaining with cold-start emissions, space-time prisms, agent coupling, and household synthesis (synthetic population, intra-household car allocation, tour-to-OD matrix, validation against zone controls). With `curriculum.abm_demand` the appraisal runs it and reports its agreement with the gravity demand; it still does not replace that demand path (MDL-05). |
 
 ## E1 - Evaluation
 
@@ -125,10 +125,11 @@ numbers / cannot release, **P1** decision-changing or credibility, **P2** produc
 1. **TAG-01 Discounting 2026 (A1.1)** - HMT's 28 October 2026 schedule (3.00% years 1-30,
    2.50% years 31-75, 2.25% after) behind a `discount.vintage` switch, with golden tests
    that a legacy run reproduces v2.0 BCRs.
-2. **TAG-02 Data Book v2.03 as data (A1.3, A5.4, M2.1)** - values of time, carbon values,
-   marginal external costs, deflator and parameters with cell references, version and
-   effective date. `params.py` now carries verified Data Book values (values of time, car
-   marginal external costs, carbon) with provenance; the rest are marked as assumptions.
+2. **TAG-02 Data Book v2.03 as data (A1.3, A5.4, M2.1)** - done: every scenario
+   default is registered in `params.py` with source, version and effective date
+   (verified Data Book values where they exist, labelled assumptions elsewhere),
+   `to_price_base` converts 2023 prices with the GDP deflator series, and the
+   1.5%/yr real VoT uprating is available (`appraisal.vot_uprating`).
 3. **TAG-03 VfM framework (A1.1)** - the 2024 Initial/Adjusted/Indicative framework and the
    December 2026 single-BCR presentation, behind a flag, keeping the legacy bands for
    coursework comparability. `src/imperialtag/vfm.py` holds the 2024 bands; the appraisal
