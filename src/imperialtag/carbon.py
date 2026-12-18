@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from .params import get as parameter
+from .params import get as parameter, to_price_base
 
 CARBON_VALUES: dict[int, tuple[float, float, float]] = parameter("carbon.values_gbp_per_tonne")
 GROWTH_PER_YEAR: float = float(parameter("carbon.growth_per_year"))
 CAR_EMISSIONS_KG_PER_KM: float = float(parameter("carbon.car_emissions_kg_per_km"))
-DEFLATOR_2023_TO_2026: float = float(parameter("appraisal.gdp_deflator")) / 100.0
+DEFLATOR_2023_TO_2026: float = float(to_price_base(1.0, 2023, 2026))
 PRICE_BASE: int = 2026
 SCENARIOS = ("low", "central", "high")
 _INDEX = {name: i for i, name in enumerate(SCENARIOS)}

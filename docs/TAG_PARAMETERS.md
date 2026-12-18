@@ -1,7 +1,11 @@
 # TAG Parameters for ImperialTAG v2.1
 
-Verified parameter table for UK transport appraisal, prepared 15 December 2026 for
-later import into `src/imperialtag/params.py`.
+Verified parameter table for UK transport appraisal, prepared 15 December 2026 and
+imported into `src/imperialtag/params.py` (roadmap TAG-02): the registry is now
+authoritative for every scenario default, `params.to_price_base` converts 2023
+prices with the GDP deflator series and `params.vot_uprating` applies the
+1.5%/yr real value-of-time growth. This document stays as the research record
+behind those entries.
 
 **Authority used:** TAG Data Book v2.03 (May 2026), downloaded from GOV.UK and read
 directly from its worksheets, together with the current TAG units (A1.1 May 2026,
