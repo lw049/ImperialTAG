@@ -205,6 +205,7 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     it = 0
     converged = False
     gap = math.inf
+    gap_history: list[float] = []
     while it < max_iter:
         it += 1
         t = bpr_time(v, t0, cap, alpha, gamma)
@@ -212,6 +213,7 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
         h = _aon_path_flows(P, od, group, mc if objective == "so" else t)
         y = network_load(P, h)
         gap = gap_of(t, mc, y)
+        gap_history.append(float(gap))
         if gap < tol:
             converged = True
             break
@@ -224,13 +226,15 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     mc = bpr_marginal_time(v, t0, cap, alpha, gamma)
     y = network_load(P, _aon_path_flows(P, od, group, mc if objective == "so" else t))
     gap = gap_of(t, mc, y)
+    if gap_history:
+        gap_history.append(float(gap))
     total_time = float(v @ t)
     objective_value = (_beckmann_value(v, t0, cap, alpha, gamma)
                        if objective == "ue" else total_time)
     return {"objective": objective, "link_flows": v, "link_times": t,
             "total_time": total_time, "total_cost": total_time,
             "iterations": it, "gap": float(gap), "converged": bool(converged),
-            "objective_value": objective_value}
+            "objective_value": objective_value, "gap_history": gap_history}
 
 
 def relative_gap(link_flows, link_times, od_path_costs) -> float:

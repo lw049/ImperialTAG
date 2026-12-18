@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from imperialtag.assignment import (Link, bpr_time, column_generation,
-                                   relative_gap, shortest_path)
+                                   frank_wolfe, relative_gap, shortest_path)
 
 
 def _grid_links(n: int = 3, t0: float = 1.0, capacity: float = 100.0) -> list[Link]:
@@ -69,6 +69,34 @@ def test_shortest_path_unreachable_and_trivial_od():
     links = [Link("ab", "A", "B", 1.0, 100.0)]
     assert shortest_path(links, "A", "Z") is None
     assert shortest_path(links, "A", "A") == []
+
+
+# ---------------------------------------------------------------------------
+# convergence diagnostics
+# ---------------------------------------------------------------------------
+def _two_route():
+    links = [Link("top", "A", "B", t0=1.0, capacity=50.0),
+             Link("bottom", "A", "B", t0=2.0, capacity=500.0)]
+    return links, [["top"], ["bottom"]], np.array([100.0])
+
+
+def test_frank_wolfe_records_the_gap_history():
+    links, paths, od = _two_route()
+    ue = frank_wolfe(links, paths, od, objective="ue", max_iter=100, tol=1e-4)
+    history = ue["gap_history"]
+    assert len(history) == ue["iterations"] + 1  # per iteration plus the reported gap
+    assert all(np.isfinite(history))
+    assert history[0] > 0
+    assert history[-1] == pytest.approx(ue["gap"])
+    assert history[-1] < history[0]  # the solver made progress
+
+
+def test_frank_wolfe_reports_hitting_the_iteration_cap():
+    links, paths, od = _two_route()
+    ue = frank_wolfe(links, paths, od, objective="ue", max_iter=1, tol=0.0)
+    assert ue["iterations"] == 1
+    assert ue["converged"] is False
+    assert len(ue["gap_history"]) == 2
 
 
 # ---------------------------------------------------------------------------

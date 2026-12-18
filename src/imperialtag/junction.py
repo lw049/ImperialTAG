@@ -569,3 +569,166 @@ def apply_capacity_restraint(links: Sequence, factors: dict[str, float]) -> list
         restrained.append(replace(link, t0=link.t0 * factor))
     return restrained
 
+
+# ---------------------------------------------------------------------------
+# Unsignalised junctions: give-way (priority) streams and roundabout entries
+# ---------------------------------------------------------------------------
+# Tanner gap-acceptance defaults for a minor stream facing a major one: a
+# 4.5 s critical gap and a 2.5 s follow-up headway (saturation 1,440 veh/h).
+DEFAULT_CRITICAL_GAP_S, DEFAULT_FOLLOW_UP_S = 4.5, 2.5
+# A bus is a heavy vehicle: it occupies about two car follow-up headways.
+BUS_PCU = 2.0
+
+
+def _share(value: float) -> float:
+    """Clamp a share to 0-1."""
+    return min(max(float(value), 0.0), 1.0)
+
+
+def _degree(flow: float, capacity: float) -> float:
+    """Raw v/c: 0 with no flow, infinite with no capacity, 0 at infinite capacity."""
+    if flow <= 0:
+        return 0.0
+    if capacity <= 0:
+        return math.inf
+    return flow / capacity  # flow / inf is 0: no conflict means no saturation
+
+
+def gap_acceptance_capacity(major_vph: float,
+                            critical_gap_s: float = DEFAULT_CRITICAL_GAP_S,
+                            follow_up_s: float = DEFAULT_FOLLOW_UP_S) -> float:
+    """Minor-stream capacity (veh/h) by Tanner's gap-acceptance formula.
+
+    ``c = q * exp(-q * t_c / 3600) / (1 - exp(-q * t_f / 3600))`` with ``q``
+    the conflicting major flow (veh/h), ``t_c`` the critical gap and ``t_f``
+    the follow-up headway. As ``q`` falls to zero the capacity tends to the
+    saturation flow ``3600 / t_f``; with no conflict it is unbounded.
+    """
+    q = max(float(major_vph), 0.0)
+    tc, tf = float(critical_gap_s), float(follow_up_s)
+    if tc <= 0 or tf <= 0:
+        raise ValueError("critical gap and follow-up headway must be positive")
+    if q == 0:
+        return math.inf
+    return q * math.exp(-q * tc / 3600.0) / (1.0 - math.exp(-q * tf / 3600.0))
+
+
+def give_way_delay(flow_vph: float, capacity_vph: float, period_h: float = 0.25) -> float:
+    """HCM average control delay (s/veh) at a give-way line or roundabout entry.
+
+    ``d = 3600/c + 900T[(x-1) + sqrt((x-1)^2 + (3600/c)x/(450T))] + 5*min(x, 1)``
+    with ``x = v/c`` and ``T`` the analysis period in hours. Zero when there is
+    no flow or no conflict; infinite when the stream has no capacity at all.
+    """
+    flow = max(float(flow_vph), 0.0)
+    if flow == 0:
+        return 0.0
+    if not math.isfinite(capacity_vph):
+        return 0.0
+    if capacity_vph <= 0:
+        return math.inf
+    x = flow / capacity_vph
+    t = max(float(period_h), 0.01)
+    term = math.sqrt((x - 1.0) ** 2 + 3600.0 / capacity_vph * x / (450.0 * t))
+    return 3600.0 / capacity_vph + 900.0 * t * (x - 1.0 + term) + 5.0 * min(x, 1.0)
+
+
+def give_way_approach(flow_vph: float, conflicting_vph: float,
+                      critical_gap_s: float = DEFAULT_CRITICAL_GAP_S,
+                      follow_up_s: float = DEFAULT_FOLLOW_UP_S,
+                      period_h: float = 0.25,
+                      bus_share: float = 0.0,
+                      bus_pcu: float = BUS_PCU) -> dict:
+    """Capacity, v/c, delay, queue and LOS for one give-way stream.
+
+    ``bus_share`` adds a ``bus`` row for the buses in the stream: their
+    effective follow-up headway is ``follow_up_s * bus_pcu`` (a bus needs a
+    longer clearance than a car), so they get their own capacity and delay
+    alongside the general-traffic figures.
+    """
+    capacity = gap_acceptance_capacity(conflicting_vph, critical_gap_s, follow_up_s)
+    flow = max(float(flow_vph), 0.0)
+    degree = _degree(flow, capacity)
+    delay = give_way_delay(flow, capacity, period_h)
+
+    share = _share(bus_share)
+    bus_flow = flow * share
+    bus_follow_up = float(follow_up_s) * float(bus_pcu)
+    bus_capacity = gap_acceptance_capacity(conflicting_vph, critical_gap_s, bus_follow_up)
+    bus_delay = give_way_delay(bus_flow, bus_capacity, period_h)
+    return {
+        "flow_vph": flow, "conflicting_vph": max(float(conflicting_vph), 0.0),
+        "critical_gap_s": float(critical_gap_s), "follow_up_s": float(follow_up_s),
+        "capacity_vph": capacity, "degree_of_saturation": degree,
+        "delay_s": delay, "queue_veh": flow * delay / 3600.0 if math.isfinite(delay) else math.inf,
+        "los": _los(delay) if math.isfinite(delay) else "F",
+        "bus": {
+            "bus_share": share, "bus_flow_vph": bus_flow,
+            "follow_up_s": bus_follow_up, "capacity_vph": bus_capacity,
+            "degree_of_saturation": _degree(bus_flow, bus_capacity),
+            "delay_s": bus_delay,
+            "queue_veh": (bus_flow * bus_delay / 3600.0
+                          if math.isfinite(bus_delay) else math.inf),
+            "los": _los(bus_delay) if math.isfinite(bus_delay) else "F",
+        },
+    }
+
+
+def bus_priority(flow_vph: float, conflicting_vph: float, bus_share: float,
+                 critical_gap_s: float = DEFAULT_CRITICAL_GAP_S,
+                 follow_up_s: float = DEFAULT_FOLLOW_UP_S,
+                 period_h: float = 0.25,
+                 bus_pcu: float = BUS_PCU) -> dict:
+    """Bus lane/gate at a give-way line: bus delay with and without priority.
+
+    Without priority a bus queues behind everyone, so it sees the delay of the
+    whole minor flow against the general capacity.  A bus lane or gate gives
+    buses their own stream: its capacity comes only from the conflicting major
+    flow (no car queue ahead), using the bus follow-up headway.  General
+    traffic keeps the car capacity and its flow drops by the buses.
+    ``delay_saving_s`` is the bus delay removed by the priority.
+    """
+    flow = max(float(flow_vph), 0.0)
+    share = _share(bus_share)
+    bus_flow = flow * share
+    general_flow = flow - bus_flow
+    general_capacity = gap_acceptance_capacity(conflicting_vph, critical_gap_s, follow_up_s)
+    bus_capacity = gap_acceptance_capacity(conflicting_vph, critical_gap_s,
+                                           float(follow_up_s) * float(bus_pcu))
+    # No buses means nothing to delay or save.
+    without = give_way_delay(flow, general_capacity, period_h) if bus_flow > 0 else 0.0
+    with_priority = give_way_delay(bus_flow, bus_capacity, period_h)
+    return {
+        "bus_share": share,
+        "bus_flow_vph": bus_flow,
+        "general_flow_vph": general_flow,
+        "general_capacity_vph": general_capacity,
+        "general_delay_s": give_way_delay(general_flow, general_capacity, period_h),
+        "bus_capacity_vph": bus_capacity,
+        "bus_delay_without_priority_s": without,
+        "bus_delay_with_priority_s": with_priority,
+        "delay_saving_s": without - with_priority,
+    }
+
+
+def roundabout(entries: dict[str, float], circulating: dict[str, float] | None = None,
+               critical_gap_s: float = DEFAULT_CRITICAL_GAP_S,
+               follow_up_s: float = DEFAULT_FOLLOW_UP_S) -> dict:
+    """Entry analysis for each arm of a single-lane roundabout.
+
+    Circulating flow at an entry is the sum of the other entries unless an
+    explicit ``circulating`` map is given (for example from an O-D turning
+    matrix, which is more accurate because it nets out exiting traffic).
+    """
+    flows = {str(arm): max(float(value), 0.0) for arm, value in entries.items()}
+    total = sum(flows.values())
+    rows = {}
+    for arm, flow in flows.items():
+        opposing = ((circulating or {}).get(arm)
+                    if circulating and arm in circulating else total - flow)
+        rows[arm] = give_way_approach(flow, float(opposing), critical_gap_s, follow_up_s)
+    return {"entries": rows,
+            "total_entry_vph": total,
+            "max_degree_of_saturation": max((r["degree_of_saturation"] for r in rows.values()),
+                                            default=0.0)}
+
