@@ -335,8 +335,104 @@ def test_pptx_missing_extra_raises(monkeypatch):
 def test_export_formats():
     assert exports.export_formats() == {
         "csv": True, "json": True, "html": True, "zip": True,
-        "pptx": pptx is not None,
+        "pptx": pptx is not None, "docx": True, "pdf": True,
     }
+
+
+# -- docx_export --------------------------------------------------------------
+def _docx_part(data: bytes, name: str) -> str:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        return archive.read(name).decode("utf-8")
+
+
+def test_docx_is_a_valid_package():
+    import xml.etree.ElementTree as ET
+
+    data = exports.docx_export(_result())
+    assert data[:2] == b"PK"
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        names = archive.namelist()
+        assert names[0] == "[Content_Types].xml"
+        for part in names:
+            if part.endswith((".xml", ".rels")):
+                ET.fromstring(archive.read(part))  # every part is well-formed XML
+    document = _docx_part(data, "word/document.xml")
+    assert "Test scheme" in document
+    assert "&lt;script&gt;" in document  # report text is escaped, never injected
+    assert "<script>" not in document
+
+
+def test_docx_tables_and_report():
+    document = _docx_part(exports.docx_export(_result()), "word/document.xml")
+    # the KPI table plus one table per CSV export
+    assert document.count("<w:tbl>") == 1 + len(exports.csv_bundle(_result()))
+    assert "Appraisal Summary Table" in document
+    assert "Some bold text" in document
+
+
+def test_docx_minimal_and_deterministic():
+    bare = exports.docx_export({"meta": {"name": "Bare"}})
+    assert "<w:tbl>" not in _docx_part(bare, "word/document.xml")
+    assert exports.docx_export(_result()) == exports.docx_export(_result())
+
+
+# -- pdf_export ---------------------------------------------------------------
+def _pdf_xref_valid(data: bytes) -> bool:
+    """Every xref entry points at its object header."""
+    xref = int(data.rsplit(b"startxref", 1)[1].split()[0])
+    if data[xref:xref + 4] != b"xref":
+        return False
+    lines = data[xref:].split(b"\n")
+    count = int(lines[1].split()[1])
+    # entry 0 is the free-list head; entries 1..count-1 are the objects
+    for number, line in enumerate(lines[3:3 + count - 1], start=1):
+        offset = int(line.split()[0])
+        header = f"{number} 0 obj".encode()
+        if data[offset:offset + len(header)] != header:
+            return False
+    return True
+
+
+def test_pdf_structure_and_text():
+    data = exports.pdf_export(_result())
+    assert data.startswith(b"%PDF-1.4")
+    assert data.rstrip().endswith(b"%%EOF")
+    assert b"/Type /Catalog" in data
+    assert b"/BaseFont /Helvetica" in data and b"/BaseFont /Courier" in data
+    assert b"(Test scheme)" in data
+    assert _pdf_xref_valid(data)
+
+
+def test_pdf_escapes_strings():
+    data = exports.pdf_export({"meta": {"name": "A (B) \\ C"}})
+    assert b"A \\(B\\) \\\\ C" in data
+
+
+def test_pdf_paginates_long_input():
+    result = {"meta": {"name": "Long"},
+              "report_markdown": "\n\n".join(["paragraph " * 40] * 80)}
+    data = exports.pdf_export(result)
+    assert data.count(b"/Type /Page ") > 1
+    assert _pdf_xref_valid(data)
+
+
+def test_pdf_minimal_and_deterministic():
+    bare = exports.pdf_export({"meta": {"name": "Bare"}})
+    assert b"(Bare)" in bare
+    assert exports.pdf_export(_result()) == exports.pdf_export(_result())
+
+
+@pytest.mark.parametrize("fmt,suffix,magic", [("docx", ".docx", b"PK"),
+                                              ("pdf", ".pdf", b"%PDF-1.4")])
+def test_export_cli_writes_document(tmp_path, toy_scenario, fmt, suffix, magic):
+    from imperialtag.cli import main
+
+    scenario_path = tmp_path / "toy.json"
+    scenario_path.write_text(json.dumps(toy_scenario), encoding="utf-8")
+    out = tmp_path / f"report{suffix}"
+    assert main(["export", "--scenario", str(scenario_path), "--format", fmt,
+                 "--out", str(out)]) == 0
+    assert out.read_bytes().startswith(magic)
 
 
 def test_manifest_reports_formats():
@@ -373,3 +469,11 @@ def test_export_cli_writes_a_pptx(tmp_path, toy_scenario):
     assert main(["export", "--scenario", str(scenario_path), "--format", "pptx",
                  "--out", str(out)]) == 0
     assert out.read_bytes().startswith(b"PK")
+
+
+def test_pdf_splits_a_block_longer_than_a_page():
+    # One paragraph of ~4,000 words cannot fit on a page: it must be split.
+    data = exports.pdf_export({"meta": {"name": "Long"},
+                               "report_markdown": " ".join(["word"] * 4000)})
+    assert data.count(b"/Type /Page ") > 1
+    assert _pdf_xref_valid(data)

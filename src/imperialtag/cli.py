@@ -241,15 +241,19 @@ def cmd_portfolio(args: argparse.Namespace) -> int:
 
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from .exports import pptx_export, zip_bundle
+    from .exports import docx_export, pdf_export, pptx_export, zip_bundle
 
     scenario = load_scenario(args.scenario)
     result = assemble_result(run_model(scenario, use_osm=not args.no_osm))
     default_dir = outputs_dir() / scenario["slug"]
-    if args.format == "pptx":
-        out = Path(args.out) if args.out else default_dir / "presentation.pptx"
+    writers = {"pptx": (pptx_export, "presentation.pptx"),
+               "docx": (docx_export, "report.docx"),
+               "pdf": (pdf_export, "report.pdf")}
+    if args.format in writers:
+        build, default_name = writers[args.format]
+        out = Path(args.out) if args.out else default_dir / default_name
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(pptx_export(result))
+        out.write_bytes(build(result))
     else:
         out = Path(args.out) if args.out else default_dir / "export.zip"
         zip_bundle(result, out)
@@ -368,9 +372,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     ex = sub.add_parser("export", help="write a portable appraisal bundle (ZIP)")
     ex.add_argument("--scenario", required=True, help="scenario JSON path or slug")
-    ex.add_argument("--out", help="output path (default outputs/<slug>/export.zip or presentation.pptx)")
-    ex.add_argument("--format", choices=["zip", "pptx"], default="zip",
-                    help="portable ZIP bundle (default) or an editable PowerPoint deck")
+    ex.add_argument("--out", help="output path (default outputs/<slug>/export.zip, "
+                                 "presentation.pptx, report.docx or report.pdf)")
+    ex.add_argument("--format", choices=["zip", "pptx", "docx", "pdf"], default="zip",
+                    help="portable ZIP bundle (default), PowerPoint deck, Word document "
+                         "or PDF")
     ex.add_argument("--no-osm", action="store_true",
                     help="use the deterministic walk network")
     ex.set_defaults(func=cmd_export)

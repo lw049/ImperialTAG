@@ -1,4 +1,4 @@
-"""Reusable export bundles: CSV tables, JSON, HTML, ZIP and a PowerPoint deck."""
+"""Reusable export bundles: CSV tables, JSON, HTML, ZIP, PowerPoint, Word and PDF."""
 
 from __future__ import annotations
 
@@ -6,11 +6,12 @@ import csv
 import html
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 
-__all__ = ["csv_bundle", "json_export", "html_export", "pptx_export", "zip_bundle",
-           "export_formats", "export_manifest"]
+__all__ = ["csv_bundle", "json_export", "html_export", "pptx_export", "docx_export",
+           "pdf_export", "zip_bundle", "export_formats", "export_manifest"]
 
 TABLE_TITLES = {
     "ast": "Appraisal Summary Table",
@@ -729,10 +730,294 @@ def pptx_export(result: dict) -> bytes:
     return _stable_zip(buffer.getvalue())
 
 
+# ---------------------------------------------------------------------------
+# Shared document text
+# ---------------------------------------------------------------------------
+def _plain_markdown(text: str) -> list[str]:
+    """Markdown lines reduced to readable plain text for the Word and PDF exports."""
+    lines = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            lines.append("")
+            continue
+        if set(stripped) <= set("|-: "):
+            continue  # table rules and separators carry no text
+        stripped = re.sub(r"^#{1,6}\s*", "", stripped)
+        stripped = re.sub(r"^[-*+]\s+", "\u2022 ", stripped)
+        stripped = stripped.replace("**", "").replace("__", "").replace("`", "")
+        lines.append(stripped)
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# Word document (stdlib OOXML, no extra)
+# ---------------------------------------------------------------------------
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
+
+_DOCX_STYLES = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="{_W_NS}">
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/><w:color w:val="000080"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="80"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/><w:color w:val="0000CD"/></w:rPr></w:style>
+<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>
+<w:top w:val="single" w:sz="4" w:color="D8DCE2"/><w:left w:val="single" w:sz="4" w:color="D8DCE2"/>
+<w:bottom w:val="single" w:sz="4" w:color="D8DCE2"/><w:right w:val="single" w:sz="4" w:color="D8DCE2"/>
+<w:insideH w:val="single" w:sz="4" w:color="D8DCE2"/><w:insideV w:val="single" w:sz="4" w:color="D8DCE2"/>
+</w:tblBorders></w:tblPr></w:style>
+</w:styles>"""
+
+
+def _docx_paragraph(text: str = "", bold: bool = False, size: int = 21,
+                    style: str | None = None) -> str:
+    """One Word paragraph; size is in half-points (21 = 10.5 pt)."""
+    body = html.escape(str(text))
+    if style:
+        return (f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>'
+                f'<w:r><w:t xml:space="preserve">{body}</w:t></w:r></w:p>')
+    props = f'<w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr>' if bold \
+        else f'<w:rPr><w:sz w:val="{size}"/></w:rPr>'
+    return f'<w:p><w:r>{props}<w:t xml:space="preserve">{body}</w:t></w:r></w:p>'
+
+
+def _docx_table(header: list, rows: list[list]) -> str:
+    def cell(value, bold=False) -> str:
+        return ('<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>'
+                + _docx_paragraph(value, bold=bold, size=18) + "</w:tc>")
+
+    parts = ['<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>'
+             '<w:tblW w:w="0" w:type="auto"/></w:tblPr>',
+             "<w:tblGrid>" + "<w:gridCol/>" * len(header) + "</w:tblGrid>",
+             "<w:tr>" + "".join(cell(value, True) for value in header) + "</w:tr>"]
+    for row in rows:
+        parts.append("<w:tr>" + "".join(cell(value) for value in row) + "</w:tr>")
+    parts.append("</w:tbl>")
+    return "".join(parts)
+
+
+def _docx_body(result: dict) -> str:
+    meta = result.get("meta") or {}
+    parts = [_docx_paragraph(str(meta.get("name") or "Appraisal"), style="Heading1")]
+    if meta.get("description"):
+        parts.append(_docx_paragraph(str(meta["description"])))
+    if meta.get("generated_at"):
+        parts.append(_docx_paragraph(f"Generated {meta['generated_at']}"))
+    kpis = result.get("kpis") or {}
+    if kpis:
+        parts.append(_docx_paragraph("Key indicators", style="Heading2"))
+        parts.append(_docx_table(["Indicator", "Value"],
+                                 [[key, _scalar(value)] for key, value in kpis.items()]))
+    tables = csv_bundle(result)
+    if tables:
+        parts.append(_docx_paragraph("Appraisal tables", style="Heading2"))
+        for table_name, text in tables.items():
+            rows = list(csv.reader(io.StringIO(text)))
+            parts.append(_docx_paragraph(TABLE_TITLES.get(table_name, table_name),
+                                         style="Heading2"))
+            parts.append(_docx_table(rows[0], rows[1:]))
+    if result.get("report_markdown"):
+        parts.append(_docx_paragraph("Report", style="Heading2"))
+        parts.extend(_docx_paragraph(line)
+                     for line in _plain_markdown(str(result["report_markdown"])))
+    parts.append('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" '
+                 'w:right="1134" w:bottom="1134" w:left="1134" w:header="708" '
+                 'w:footer="708" w:gutter="0"/></w:sectPr>')
+    return "".join(parts)
+
+
+def docx_export(result: dict) -> bytes:
+    """A Word document of the appraisal: title, KPIs, tables and the report text.
+
+    Built from OOXML with the standard library only, so no extra is required.
+    """
+    document = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                f'<w:document xmlns:w="{_W_NS}"><w:body>'
+                + _docx_body(result) + "</w:body></w:document>")
+    members = {
+        "[Content_Types].xml": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+            '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+            "</Types>"),
+        "_rels/.rels": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            "</Relationships>"),
+        "word/document.xml": document,
+        "word/styles.xml": _DOCX_STYLES,
+        "word/_rels/document.xml.rels": (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            "</Relationships>"),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, text in members.items():
+            info = zipfile.ZipInfo(name, date_time=_ZIP_EPOCH)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, text.encode("utf-8"))
+    return buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# PDF (stdlib, base-14 fonts)
+# ---------------------------------------------------------------------------
+_PDF_W, _PDF_H = 595.28, 841.89  # A4 portrait, points
+_PDF_MARGIN = 56.0               # 20 mm
+_PDF_USABLE = _PDF_W - 2 * _PDF_MARGIN
+_PDF_LEADING = 1.35
+_PDF_FONTS = {("text", False): "F1", ("text", True): "F2",
+              ("mono", False): "F3", ("mono", True): "F4"}
+_PDF_BASE_FONTS = ("Helvetica", "Helvetica-Bold", "Courier", "Courier-Bold")
+
+
+def _pdf_string(text: str) -> bytes:
+    raw = str(text).encode("cp1252", "replace")
+    return (b"(" + raw.replace(b"\\", b"\\\\")
+            .replace(b"(", b"\\(").replace(b")", b"\\)") + b")")
+
+
+def _pdf_wrap(text: str, size: float, width: float = _PDF_USABLE) -> list[str]:
+    """Greedy word wrap using the average Helvetica advance (0.5 em)."""
+    limit = max(8, int(width / (0.5 * size)))
+    words = str(text).split()
+    if not words:
+        return [""]
+    lines, current = [], words[0]
+    for word in words[1:]:
+        if len(current) + 1 + len(word) <= limit:
+            current += " " + word
+        else:
+            lines.append(current)
+            current = word
+    lines.append(current)
+    return lines
+
+
+def _pdf_columns(rows: list[list[str]], budget: int = 100) -> list[str]:
+    """Monospaced table lines, columns shrunk widest-first until they fit."""
+    width = max((len(row) for row in rows), default=0)
+    sizes = [max(3, max((len(str(row[i])) if i < len(row) else 0) for row in rows))
+             for i in range(width)]
+    while sum(sizes) + 2 * (width - 1) > budget:
+        sizes[sizes.index(max(sizes))] -= 1
+    return ["  ".join((str(row[i])[:sizes[i]].ljust(sizes[i]) if i < len(row)
+                       else " " * sizes[i]) for i in range(width)).rstrip()
+            for row in rows]
+
+
+def _pdf_blocks(result: dict) -> list[tuple[str, float, bool, str]]:
+    """(text, size, bold, font) blocks: font is 'text' (Helvetica) or 'mono'."""
+    blocks: list[tuple[str, float, bool, str]] = []
+    meta = result.get("meta") or {}
+    blocks.append((str(meta.get("name") or "Appraisal"), 20.0, True, "text"))
+    if meta.get("description"):
+        blocks.append((str(meta["description"]), 10.0, False, "text"))
+    if meta.get("generated_at"):
+        blocks.append((f"Generated {meta['generated_at']}", 9.0, False, "text"))
+    kpis = result.get("kpis") or {}
+    if kpis:
+        blocks.append(("Key indicators", 13.0, True, "text"))
+        blocks.extend((f"{key}: {_scalar(value)}", 9.5, False, "text")
+                      for key, value in kpis.items())
+    tables = csv_bundle(result)
+    if tables:
+        blocks.append(("Appraisal tables", 13.0, True, "text"))
+    for table_name, text in tables.items():
+        rows = list(csv.reader(io.StringIO(text)))
+        blocks.append((TABLE_TITLES.get(table_name, table_name), 11.0, True, "text"))
+        blocks.extend((line, 8.0, i == 0, "mono")
+                      for i, line in enumerate(_pdf_columns(rows)))
+    if result.get("report_markdown"):
+        blocks.append(("Report", 13.0, True, "text"))
+        blocks.extend((line, 9.5, False, "text")
+                      for line in _plain_markdown(str(result["report_markdown"])))
+    return blocks
+
+
+def _pdf_pages(blocks) -> list[list[tuple]]:
+    """Positioned text items (x, y, text, size, bold, font) grouped into pages.
+
+    Lines are placed one at a time, so a single block longer than a page is
+    split across pages instead of running off the bottom.
+    """
+    pages: list[list[tuple]] = []
+    items: list[tuple] = []
+    y = _PDF_H - _PDF_MARGIN
+    for text, size, bold, font in blocks:
+        leading = size * _PDF_LEADING
+        for line in _pdf_wrap(text, size):
+            if y - leading < _PDF_MARGIN and items:
+                pages.append(items)
+                items, y = [], _PDF_H - _PDF_MARGIN
+            y -= leading
+            items.append((_PDF_MARGIN, y, line, size, bold, font))
+        y -= size * 0.35  # paragraph gap
+    if items or not pages:
+        pages.append(items)
+    return pages
+
+
+def _pdf_content(items) -> bytes:
+    parts = []
+    for x, y, text, size, bold, font in items:
+        if not text:
+            continue
+        parts.append(b"BT /" + _PDF_FONTS[(font, bold)].encode() + f" {size:g} Tf".encode()
+                     + f" 1 0 0 1 {x:.2f} {y:.2f} Tm ".encode()
+                     + _pdf_string(text) + b" Tj ET")
+    return b"\n".join(parts) + b"\n"
+
+
+def pdf_export(result: dict) -> bytes:
+    """A paginated PDF of the appraisal: title, KPIs, monospaced tables and the report.
+
+    Written directly with the base-14 fonts, so no extra is required.
+    """
+    pages = _pdf_pages(_pdf_blocks(result))
+    page_count = len(pages)
+    font_id = 3 + 2 * page_count
+    resources = ("/Resources << /Font << "
+                 + " ".join(f"/F{i + 1} {font_id + i} 0 R" for i in range(4))
+                 + " >> >>")
+    objects: list[bytes] = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        (f"<< /Type /Pages /Count {page_count} /Kids ["
+         + " ".join(f"{3 + 2 * i} 0 R" for i in range(page_count)) + "] >>").encode(),
+    ]
+    for i, items in enumerate(pages):
+        content = _pdf_content(items)
+        objects.append((f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {_PDF_W:g} {_PDF_H:g}] "
+                        f"{resources} /Contents {4 + 2 * i} 0 R >>").encode())
+        objects.append(b"<< /Length " + str(len(content)).encode()
+                       + b" >>\nstream\n" + content + b"endstream")
+    for base in _PDF_BASE_FONTS:
+        objects.append((f"<< /Type /Font /Subtype /Type1 /BaseFont /{base} "
+                        f"/Encoding /WinAnsiEncoding >>").encode())
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref}\n%%EOF\n").encode()
+    return bytes(out)
+
+
 def export_formats() -> dict:
     """Availability of each export format; pptx needs the optional [deck] extra."""
     return {"csv": True, "json": True, "html": True, "zip": True,
-            "pptx": _pptx_available()}
+            "pptx": _pptx_available(), "docx": True, "pdf": True}
 
 
 def zip_bundle(result: dict, path: str | Path,
@@ -753,7 +1038,7 @@ def zip_bundle(result: dict, path: str | Path,
     # Fixed entry timestamps keep the archive bytes deterministic.
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, payload in members.items():
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo(name, date_time=_ZIP_EPOCH)
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, payload)
     return target
