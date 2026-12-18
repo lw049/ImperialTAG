@@ -230,7 +230,7 @@ def run_lutm(zones: list[dict], transport_fn, years: int = 5,
     prev_access = None
     capacity = None
     for year in range(1, horizon + 1):
-        for zone, p, e in zip(work, pop, emp):
+        for zone, p, e in zip(work, pop, emp, strict=True):
             zone["population"], zone["employment"] = float(p), float(e)
         transport = transport_fn(work)
         od = np.asarray(transport["od"], dtype=float).copy()
@@ -270,7 +270,7 @@ def run_lutm(zones: list[dict], transport_fn, years: int = 5,
         pop, emp = new_pop, new_emp
         converged = (last_change < tol
                      and (access_residual is None or access_residual < tol))
-    for zone, p, e in zip(work, pop, emp):
+    for zone, p, e in zip(work, pop, emp, strict=True):
         zone["population"], zone["employment"] = float(p), float(e)
     summary = {
         "years": len(rows),

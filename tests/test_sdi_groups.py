@@ -121,7 +121,7 @@ def test_sdi_a42_output_keys_unchanged():
     out = sdi_a42(base)
     assert set(out) == {"unit", "groups", "impacts", "scale", "matrix",
                         "screening", "scoping", "assessment", "distributional",
-                        "mitigation", "summary"}
+                        "mitigation", "summary", "casualty_risk"}
 
 
 def test_group_report_combines_the_blocks():

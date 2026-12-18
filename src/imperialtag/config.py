@@ -36,7 +36,11 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
     "days_per_year": int(parameter("appraisal.defaults.days_per_year")),
     # Every value below is registered in params.py with its source, version and
     # effective date (tree() rebuilds the block from that registry).
-    "values": parameter_tree("values.defaults"),
+    "values": {**parameter_tree("values.defaults"),
+               # Stochastic-assignment and fare-cap levers from the main line.
+               "dial_theta": 1.0, "probit_sigma": 0.15, "probit_draws": 8,
+               "probit_seed": 2026, "probit_method": "monte_carlo",
+               "max_fare_cap": 8.0},
     # CIVE70120 curriculum levers.  Every module reads these with .get(...)
     # defaults, so old scenario documents keep their original behaviour.
     "curriculum": {
@@ -80,6 +84,7 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def scenarios_dir(root: Path | None = None) -> Path:
+    """Scenario directory path.  Write paths create it, read paths do not."""
     env = os.environ.get("IMPERIALTAG_SCENARIOS")
     if env:
         d = Path(env)
@@ -89,7 +94,6 @@ def scenarios_dir(root: Path | None = None) -> Path:
         if root == PROJECT_ROOT and not d.is_dir():
             # A wheel install has no scenarios beside the package: use the cwd.
             d = Path.cwd() / "scenarios"
-    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -170,6 +174,60 @@ def save_scenario(scenario: dict, path: str | Path) -> Path:
         Path(tmp).unlink(missing_ok=True)
         raise
     return p
+
+
+# scenario["observed"] keys: the three observed datasets plus an optional
+# exposure override for the STATS19 casualty-risk rates.
+OBSERVED_SCENARIO_KEYS = ("traffic_counts", "bus_delays", "stats19", "exposure_by_group")
+
+
+def _validate_observed(block) -> list[str]:
+    """Schema errors for the optional scenario['observed'] block."""
+    if not isinstance(block, dict):
+        return ["'observed' must be an object"]
+    errors: list[str] = []
+    for key, value in block.items():
+        if str(key).startswith("_"):
+            continue
+        if key not in OBSERVED_SCENARIO_KEYS:
+            errors.append(f"'observed.{key}' is not a recognised observed-data key "
+                          f"(expected one of {', '.join(OBSERVED_SCENARIO_KEYS)})")
+            continue
+        if key == "exposure_by_group":
+            if not isinstance(value, dict):
+                errors.append("'observed.exposure_by_group' must be an object of "
+                              "group -> exposure")
+                continue
+            for group, raw in value.items():
+                try:
+                    number = float(raw)
+                except (TypeError, ValueError):
+                    errors.append(f"'observed.exposure_by_group.{group}' must be numeric")
+                    continue
+                if number < 0:
+                    errors.append(f"'observed.exposure_by_group.{group}' must be >= 0")
+            continue
+        if isinstance(value, list):
+            records = value
+        elif isinstance(value, dict):
+            if "records" in value and "path" in value:
+                errors.append(f"'observed.{key}' must use 'records' or 'path', not both")
+                continue
+            if "records" in value:
+                records = value["records"]
+            elif "path" in value:
+                if not isinstance(value["path"], str) or not value["path"].strip():
+                    errors.append(f"'observed.{key}.path' must be a non-empty string")
+                continue
+            else:
+                errors.append(f"'observed.{key}' needs 'records' or 'path'")
+                continue
+        else:
+            errors.append(f"'observed.{key}' must be a list of records or an object")
+            continue
+        if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
+            errors.append(f"'observed.{key}.records' must be a list of objects")
+    return errors
 
 
 def validate_scenario(sc: dict) -> list[str]:
@@ -341,6 +399,7 @@ def validate_scenario(sc: dict) -> list[str]:
                     ("trips_per_person_day", 0.0, True),
                     ("cycle_cost_per_km", 0.0, False), ("cycle_fixed_cost", 0.0, False),
                     ("cycle_junction_penalty_min", 0.0, False),
+                    ("dial_theta", 0.0, False), ("probit_sigma", 0.0, False),
                     ("health_gbp_per_cycle_km", 0.0, False),
                     ("cycle_casualty_gbp_per_km", 0.0, False),
                     ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
@@ -368,6 +427,30 @@ def validate_scenario(sc: dict) -> list[str]:
                 else:
                     if not 0.0 < mu <= 1.0:
                         errors.append("'assumptions.values.nest_mu' must lie in (0, 1]")
+            if "nests" in values:
+                from .nested_logit import resolve_nests
+
+                try:
+                    resolve_nests(values)
+                except ValueError as exc:
+                    errors.append(f"'assumptions.values.nests': {exc}")
+            if "probit_draws" in values:
+                try:
+                    draws = int(values["probit_draws"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.values.probit_draws' must be an integer")
+                else:
+                    if draws < 1:
+                        errors.append("'assumptions.values.probit_draws' must be >= 1")
+            if "probit_seed" in values:
+                try:
+                    int(values["probit_seed"])
+                except (TypeError, ValueError):
+                    errors.append("'assumptions.values.probit_seed' must be an integer")
+            if "probit_method" in values and str(values["probit_method"]).lower() not in (
+                    "auto", "analytical", "monte_carlo"):
+                errors.append("'assumptions.values.probit_method' must be "
+                              "'auto', 'analytical' or 'monte_carlo'")
             shares = values.get("purpose_shares")
             if isinstance(shares, dict):
                 for key, raw in shares.items():
@@ -510,6 +593,8 @@ def validate_scenario(sc: dict) -> list[str]:
         errors.extend(validate_healthy_streets(sc["healthy_streets"]))
     if "safety" in sc and not isinstance(sc["safety"], dict):
         errors.append("'safety' must be an object")
+    if "observed" in sc:
+        errors.extend(_validate_observed(sc["observed"]))
     return errors
 
 

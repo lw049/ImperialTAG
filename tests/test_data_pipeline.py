@@ -72,6 +72,18 @@ def test_tampered_cache_is_detected(tmp_path):
     assert not ok and problems
 
 
+def test_crlf_working_copy_matches_lf_manifest(tmp_path):
+    from imperialtag.data_pipeline import (dataset_path, ensure_dataset, is_cached,
+                                           verify_cache)
+
+    ensure_dataset("stats19", root=tmp_path)
+    path = dataset_path("stats19", tmp_path)
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    assert is_cached("stats19", tmp_path)
+    ok, problems = verify_cache(tmp_path)
+    assert ok, problems
+
+
 def test_graphml_fallback_roundtrip(tmp_path):
     entry = ensure_dataset("osm_walk", online=False, root=tmp_path,
                            ctx={"bbox": (-0.10, 51.50, -0.05, 51.52)})
@@ -216,7 +228,7 @@ def _png_stats(raw: bytes):
 
     img = Image.open(BytesIO(raw)).convert("RGB")
     pixels = img.tobytes()
-    colours = len(set(zip(pixels[0::3], pixels[1::3], pixels[2::3])))
+    colours = len(set(zip(pixels[0::3], pixels[1::3], pixels[2::3], strict=True)))
     stddev = [pstdev(pixels[c::3]) for c in range(3)]
     return img.size, colours, stddev
 

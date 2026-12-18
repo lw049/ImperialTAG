@@ -67,14 +67,13 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 # Paths and manifest
 # ---------------------------------------------------------------------------
 def data_dir(root: Path | None = None) -> Path:
+    """Cache directory path.  Read paths must not create it."""
     root = root or PROJECT_ROOT
     base = root / "data"
     if root == PROJECT_ROOT and not base.is_dir():
         # A wheel install has no data beside the package: use the cwd.
         base = Path.cwd() / "data"
-    d = Path(os.environ.get("IMPERIALTAG_DATA", base)) / "cache"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return Path(os.environ.get("IMPERIALTAG_DATA", base)) / "cache"
 
 
 def _manifest_path(root: Path | None = None) -> Path:
@@ -1006,7 +1005,7 @@ def fetch_osm_graph(kind: str, ctx: dict):
             continue
         nodes = [n for n in el.get("nodes", []) if g.has_node(n)]
         tags = el.get("tags", {})
-        for a, b in zip(nodes[:-1], nodes[1:]):
+        for a, b in zip(nodes[:-1], nodes[1:], strict=False):
             ax, ay = g.nodes[a]["x"], g.nodes[a]["y"]
             bx, by = g.nodes[b]["x"], g.nodes[b]["y"]
             attr = {"length": round(haversine_km(ax, ay, bx, by) * 1000, 1),
@@ -1191,7 +1190,7 @@ def fallback_tile_png(z: int, x: int, y: int) -> bytes:
         if not _bbox_overlaps(box, tile_box):
             continue
         draw.polygon([(lon * scale_x + off_x, m * scale_y + off_y)
-                      for lon, m in zip(lons, mercs)], fill=TILE_LAND, outline=TILE_COAST)
+                      for lon, m in zip(lons, mercs, strict=True)], fill=TILE_LAND, outline=TILE_COAST)
         land_drawn = True
 
     lad_drawn = False
@@ -1199,7 +1198,7 @@ def fallback_tile_png(z: int, x: int, y: int) -> bytes:
         if not _bbox_overlaps(box, tile_box):
             continue
         draw.line([(lon * scale_x + off_x, m * scale_y + off_y)
-                   for lon, m in zip(lons, mercs)], fill=TILE_LAD, width=1)
+                   for lon, m in zip(lons, mercs, strict=True)], fill=TILE_LAD, width=1)
         lad_drawn = True
 
     if not land_drawn and not lad_drawn:
@@ -1370,7 +1369,7 @@ def ensure_tile_cache(online: bool = False, force: bool = False,
                 return "failed"
 
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            for job, status in zip(jobs, ex.map(work, jobs)):
+            for job, status in zip(jobs, ex.map(work, jobs), strict=True):
                 key = f"{job[0]}/{job[1]}/{job[2]}"
                 if status in ("carto", "osm"):
                     providers[key] = status
@@ -1478,6 +1477,256 @@ def _ensure_tiles_dataset(online: bool, force: bool, ctx: dict, root: Path | Non
 # ---------------------------------------------------------------------------
 # Dataset registry and orchestration
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Observed data: traffic counts, bus delays and STATS19 records
+# ---------------------------------------------------------------------------
+# Fixed offline demo tables (no randomness) so every run has a reproducible
+# shape to validate against.  A live source can be plugged into the same
+# DATASETS entries later without changing the loaders.
+OBSERVED_TRAFFIC_COUNTS = (
+    {"link_id": "A1", "label": "Approach A", "observed_flow": 842, "capacity": 1000},
+    {"link_id": "A2", "label": "Approach B", "observed_flow": 1215, "capacity": 1400},
+    {"link_id": "A3", "label": "Ring road", "observed_flow": 1904, "capacity": 1800},
+    {"link_id": "A4", "label": "River crossing", "observed_flow": 655, "capacity": 900},
+)
+
+OBSERVED_BUS_DELAYS = (
+    {"period": "peak", "route": "Monument", "modelled_min": 3.2, "forecast_min": 3.0},
+    {"period": "off_peak", "route": "Monument", "modelled_min": 1.6, "forecast_min": 2.0},
+)
+
+OBSERVED_STATS19 = (
+    {"collision_id": "C1", "date": "2024-04-12", "severity": "serious",
+     "lon": -0.0863, "lat": 51.5104,
+     "casualties": ({"group": "Cyclist", "severity": "serious", "casualty_class": 1},
+                    {"group": "Pedestrian", "severity": "slight", "casualty_class": 3}),
+     "vehicles": ({"vehicle_type": "car"}, {"vehicle_type": "pedal cycle"})},
+    {"collision_id": "C2", "date": "2024-09-02", "severity": "slight",
+     "lon": -0.0871, "lat": 51.5109,
+     "casualties": ({"group": "Car occupant", "severity": "slight", "casualty_class": 1},),
+     "vehicles": ({"vehicle_type": "car"}, {"vehicle_type": "bus"})},
+    {"collision_id": "C3", "date": "2025-01-18", "severity": "fatal",
+     "lon": -0.0858, "lat": 51.5101,
+     "casualties": ({"group": "Pedestrian", "severity": "fatal", "casualty_class": 3},),
+     "vehicles": ({"vehicle_type": "HGV"},)},
+    {"collision_id": "C4", "date": "2025-06-30", "severity": "slight",
+     "lon": -0.0866, "lat": 51.5112,
+     "casualties": ({"group": "Bus passenger", "severity": "slight", "casualty_class": 2},),
+     "vehicles": ({"vehicle_type": "bus"},)},
+)
+
+
+OBSERVED_DATASETS = ("traffic_counts", "bus_delays", "stats19")
+
+
+def fallback_traffic_counts(ctx: dict) -> list[dict]:
+    """Deterministic demo link counts (offline fallback)."""
+    return [dict(row) for row in OBSERVED_TRAFFIC_COUNTS]
+
+
+def fallback_bus_delays(ctx: dict) -> list[dict]:
+    """Deterministic demo bus-delay benchmark rows (offline fallback)."""
+    return [dict(row) for row in OBSERVED_BUS_DELAYS]
+
+
+def fallback_stats19(ctx: dict) -> list[dict]:
+    """Deterministic demo STATS19 collisions with casualties and vehicles."""
+    return [dict(row) for row in OBSERVED_STATS19]
+
+
+# Live observed-data sources.  These are best-effort: a source that moved or
+# changed its columns raises, and the deterministic fallback (or a
+# scenario-supplied file) covers the run.  Nothing here is called offline.
+DFT_AADF_URL = "https://roadtraffic.dft.gov.uk/downloads/aadf.csv"
+LONDON_DATASTORE_CKAN_URL = "https://data.london.gov.uk/api/3/action/package_search"
+TFL_BUS_PERFORMANCE_QUERY = "bus performance"
+STATS19_BASE_URL = "https://data.dft.gov.uk/road-accidents-safety-data/"
+STATS19_COLLISION_URL = STATS19_BASE_URL + "dft-road-casualty-statistics-collision-last-5-years.csv"
+STATS19_CASUALTY_URL = STATS19_BASE_URL + "dft-road-casualty-statistics-casualty-last-5-years.csv"
+
+# AADF does not publish capacity; the screening placeholder assumes 80% loading.
+AADF_ASSUMED_LOADING = 0.8
+STATS19_SEVERITY = {"1": "fatal", "2": "serious", "3": "slight"}
+
+
+def _csv_rows(raw: bytes) -> list[dict]:
+    """Decode a CSV payload into row dicts (BOM and odd encodings tolerated)."""
+    text = raw.decode("utf-8-sig", errors="replace")
+    return list(csv.DictReader(text.splitlines()))
+
+
+def _field(row: dict, *names: str):
+    """First non-empty value for any of ``names`` (case/space-insensitive keys)."""
+    lookup = {str(key).strip().lower().replace(" ", "_"): value for key, value in row.items()}
+    for name in names:
+        value = lookup.get(name.strip().lower().replace(" ", "_"))
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _in_bbox(lon: float, lat: float, bbox) -> bool:
+    xmin, ymin, xmax, ymax = bbox
+    return xmin <= lon <= xmax and ymin <= lat <= ymax
+
+
+def fetch_traffic_counts(ctx: dict) -> list[dict]:
+    """DfT AADF count points as observed link counts (best-effort live source).
+
+    Count points inside the bbox become ``{"link_id": "<road>@<point>",
+    "label", "observed_flow", "capacity"}``.  AADF has no capacity, so
+    ``capacity`` is a screening placeholder: observed flow / 0.8.
+    """
+    rows = _csv_rows(_http_get(DFT_AADF_URL, timeout=int(ctx.get("timeout", 180))))
+    bbox = ctx.get("bbox", DEFAULT_BBOX)
+    out = []
+    for row in rows:
+        try:
+            lon = float(_field(row, "longitude", "lon"))
+            lat = float(_field(row, "latitude", "lat"))
+            flow = float(_field(row, "all_motor_vehicles", "aadf", "count"))
+        except (TypeError, ValueError):
+            continue
+        if not _in_bbox(lon, lat, bbox):
+            continue
+        road = str(_field(row, "road_name", "road", "road_number") or "AADF")
+        point = str(_field(row, "count_point_id", "cp", "count_point") or len(out) + 1)
+        out.append({"link_id": f"{road}@{point}", "label": f"{road} count point {point}",
+                    "observed_flow": round(flow),
+                    "capacity": round(flow / AADF_ASSUMED_LOADING) if flow > 0 else 0})
+    if not out:
+        raise RuntimeError("DfT AADF returned no usable count points in the bbox")
+    return out
+
+
+def fetch_bus_delays(ctx: dict) -> list[dict]:
+    """TfL bus performance rows from the London Datastore (best-effort live).
+
+    The Datastore is searched through its CKAN API and the first CSV resource
+    that parses into rows with a wait/delay column is used.  The measured
+    excess/average wait (minutes) becomes ``modelled_min``; the forecast is
+    left to :data:`imperialtag.validation.TFL_BUS_DELAY_FORECAST_MIN`.
+    """
+    search = json.loads(_http_get(LONDON_DATASTORE_CKAN_URL,
+                                  params={"q": TFL_BUS_PERFORMANCE_QUERY},
+                                  timeout=int(ctx.get("timeout", 60))))
+    packages = (search.get("result") or {}).get("results") or []
+    urls = []
+    for package in packages:
+        for resource in package.get("resources") or []:
+            url = str(resource.get("url") or "")
+            fmt = str(resource.get("format") or "").lower()
+            if url and (fmt == "csv" or url.lower().endswith(".csv")):
+                urls.append(url)
+    for url in urls[:3]:
+        try:
+            rows = _csv_rows(_http_get(url, timeout=int(ctx.get("timeout", 120))))
+        except Exception:  # noqa: BLE001 - try the next candidate resource
+            continue
+        out = []
+        for row in rows:
+            period = str(_field(row, "period", "time_period", "period_name", "peak") or "")
+            wait = _field(row, "excess_wait_time_min", "average_wait_min", "wait_min",
+                          "excess_wait_time", "average_wait")
+            try:
+                minutes = float(wait)
+            except (TypeError, ValueError):
+                continue
+            label = period.strip().lower()
+            if "off" in label or "inter" in label:
+                period_key = "off_peak"
+            elif "peak" in label or "am" in label or "pm" in label:
+                period_key = "peak"
+            else:
+                period_key = label or "all"
+            out.append({"period": period_key,
+                        "route": str(_field(row, "route", "line", "route_id") or ""),
+                        "modelled_min": round(minutes, 4)})
+        if out:
+            return out
+    raise RuntimeError("London Datastore bus performance CSV not found or unparsable")
+
+
+def _stats19_code(value) -> str:
+    """STATS19 numeric code as a plain string ("2.0" -> "2")."""
+    text = str(value if value is not None else "").strip()
+    try:
+        return str(int(float(text)))
+    except ValueError:
+        return text
+
+
+def _stats19_severity(value) -> str:
+    text = _stats19_code(value).lower()
+    return STATS19_SEVERITY.get(text, text or "unknown")
+
+
+def _stats19_date(value) -> str:
+    text = str(value or "").strip()
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d/%m/%y"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return text
+
+
+def _stats19_group(casualty_class, casualty_type) -> str:
+    """Road-user group: class 3 is pedestrian, type 1 cycle, 11 bus, else motor."""
+    if _stats19_code(casualty_class) == "3":
+        return "Pedestrian"
+    if _stats19_code(casualty_type) == "1":
+        return "Cyclist"
+    if _stats19_code(casualty_type) == "11":
+        return "Bus occupant"
+    return "Motor vehicle occupant"
+
+
+def fetch_stats19(ctx: dict) -> list[dict]:
+    """DfT STATS19 collisions with their casualties (best-effort live source).
+
+    The last-5-years collision and casualty CSVs are filtered to the bbox and
+    joined on the collision index; each casualty carries a road-user ``group``
+    and a severity label for :func:`imperialtag.safety.casualty_risk`.
+    Vehicle-level detail is not ingested (a documented shortcut).
+    """
+    bbox = ctx.get("bbox", DEFAULT_BBOX)
+    records: dict[str, dict] = {}
+    for row in _csv_rows(_http_get(STATS19_COLLISION_URL,
+                                   timeout=int(ctx.get("timeout", 240)))):
+        try:
+            lon = float(_field(row, "longitude", "lon"))
+            lat = float(_field(row, "latitude", "lat"))
+        except (TypeError, ValueError):
+            continue
+        if not _in_bbox(lon, lat, bbox):
+            continue
+        collision_id = str(_field(row, "collision_index", "accident_index", "collision_id") or "")
+        if not collision_id:
+            continue
+        records[collision_id] = {
+            "collision_id": collision_id,
+            "date": _stats19_date(_field(row, "date")),
+            "severity": _stats19_severity(_field(row, "collision_severity")),
+            "lon": lon, "lat": lat, "casualties": [], "vehicles": [],
+        }
+    if not records:
+        raise RuntimeError("DfT STATS19 returned no collisions in the bbox")
+    for row in _csv_rows(_http_get(STATS19_CASUALTY_URL,
+                                   timeout=int(ctx.get("timeout", 240)))):
+        collision_id = str(_field(row, "collision_index", "accident_index") or "")
+        record = records.get(collision_id)
+        if record is None:
+            continue
+        casualty_class = _field(row, "casualty_class")
+        record["casualties"].append({
+            "group": _stats19_group(casualty_class, _field(row, "casualty_type")),
+            "severity": _stats19_severity(_field(row, "casualty_severity")),
+            "casualty_class": casualty_class,
+        })
+    return list(records.values())
+
+
 DATASETS: dict[str, dict[str, Any]] = {
     "boroughs": {"filename": "boroughs.geojson", "format": "geojson",
                  "kind": "boundaries", "fetch": fetch_boroughs, "fallback": fallback_boroughs,
@@ -1528,6 +1777,29 @@ DATASETS: dict[str, dict[str, Any]] = {
     "tiles": {"filename": "tiles/manifest.json", "format": "tiles", "kind": "tiles",
               "fetch": None, "fallback": None,
               "source": "CartoDB Positron / OpenStreetMap PNG tiles"},
+    "traffic_counts": {"filename": "traffic_counts.csv", "format": "csv",
+                       "kind": "observed", "fetch": None,
+                       "fallback": fallback_traffic_counts,
+                       "source": "DfT AADF road traffic statistics (live when --online) "
+                                 "- deterministic demo fallback"},
+    "bus_delays": {"filename": "bus_delays.csv", "format": "csv",
+                   "kind": "observed", "fetch": None,
+                   "fallback": fallback_bus_delays,
+                   "source": "TfL bus performance via London Datastore (live when --online) "
+                             "- deterministic demo fallback"},
+    "stats19": {"filename": "stats19.json", "format": "json",
+                "kind": "observed", "fetch": None,
+                "fallback": fallback_stats19,
+                "source": "DfT STATS19 road safety open data (live when --online) "
+                          "- deterministic demo fallback"},
+}
+
+# Observed evidence is opt-in: DATASETS keeps ``fetch`` None (the offline demo
+# contract) and ensure_dataset consults this map only with ``observed_online``.
+OBSERVED_FETCHERS = {
+    "traffic_counts": fetch_traffic_counts,
+    "bus_delays": fetch_bus_delays,
+    "stats19": fetch_stats19,
 }
 
 
@@ -1537,6 +1809,9 @@ def _write_dataset(name: str, path: Path, data: Any) -> int:
     if fmt == "geojson":
         _write_json(path, data)
         return len(data.get("features", []))
+    if fmt == "json":
+        _write_json(path, data)
+        return len(data) if isinstance(data, (list, dict)) else 1
     if fmt == "csv":
         rows = list(data)
         if not rows:
@@ -1577,6 +1852,9 @@ def _adopt_entry(name: str, path: Path, spec: dict) -> dict:
                 records = max(sum(1 for _ in fh) - 1, 0)
         elif spec["format"] == "geojson":
             records = len(json.loads(path.read_text(encoding="utf-8")).get("features", []))
+        elif spec["format"] == "json":
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            records = len(payload) if isinstance(payload, (list, dict)) else 0
         else:
             records = 0
     except (OSError, ValueError):
@@ -1593,8 +1871,13 @@ def _adopt_entry(name: str, path: Path, spec: dict) -> dict:
 
 def ensure_dataset(name: str, online: bool = False, force: bool = False,
                    ctx: dict | None = None, root: Path | None = None,
-                   retries: int = 1) -> dict:
-    """Return the manifest entry for ``name``, downloading or falling back as needed."""
+                   retries: int = 1, observed_online: bool = False) -> dict:
+    """Return the manifest entry for ``name``, downloading or falling back as needed.
+
+    ``observed_online`` additionally allows the live traffic-count, bus-delay
+    and STATS19 sources (opt-in: they are large and optional, so plain
+    ``online=True`` keeps their deterministic fallback contract).
+    """
     if name not in DATASETS:
         raise KeyError(f"unknown dataset '{name}'")
     if name == "tiles":
@@ -1619,14 +1902,22 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
         entry["status_cached"] = entry.get("status")
         return entry
 
+    if not force and path.exists() and path.stat().st_size > 0:
+        # The file exists but no longer matches its recorded checksum: it may be
+        # real user data or a corrupt cache, so never overwrite it silently.
+        raise RuntimeError(
+            f"cached dataset '{name}' does not match its manifest checksum; "
+            "rerun with --force to replace it")
+
     status, error = "fallback", None
     existing = manifest["datasets"].get(name)
     existing_valid = bool(existing and existing.get("sha256") and path.exists()
                           and _matches_manifest_hash(path, existing["sha256"]))
-    if online:
+    fetcher = spec.get("fetch") or (OBSERVED_FETCHERS.get(name) if observed_online else None)
+    if online and fetcher is not None:
         for attempt in range(retries + 1):
             try:
-                data = spec["fetch"](ctx)
+                data = fetcher(ctx)
                 records = _write_dataset(name, path, data)
                 status = "online"
                 break
@@ -1634,7 +1925,7 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
                 error = f"{type(exc).__name__}: {exc}"
                 time.sleep(0.5 * (attempt + 1))
     if status != "online":
-        if force and existing_valid:
+        if force and existing_valid and not observed_online:
             # Never clobber a hash-valid cache with the synthetic fallback.
             return {**existing, "status_cached": existing.get("status"),
                     "refresh_error": error or "kept the cached copy: --online not given"}
@@ -1665,14 +1956,16 @@ def ensure_dataset(name: str, online: bool = False, force: bool = False,
 
 def ensure_all(online: bool = False, force: bool = False,
                bbox: tuple[float, float, float, float] | None = None,
-               root: Path | None = None, names: list[str] | None = None) -> dict:
+               root: Path | None = None, names: list[str] | None = None,
+               observed_online: bool = False) -> dict:
     """Ensure every requested dataset; one failure does not stop the rest."""
     ctx = {"bbox": bbox} if bbox is not None else {}
     manifest = {"datasets": {}}
     for name in names or DATASETS:
         try:
-            manifest["datasets"][name] = ensure_dataset(name, online=online, force=force,
-                                                       ctx=ctx, root=root)
+            manifest["datasets"][name] = ensure_dataset(
+                name, online=online, force=force, ctx=ctx, root=root,
+                observed_online=observed_online)
         except Exception as exc:  # noqa: BLE001 - partial refresh is the contract
             manifest["datasets"][name] = {
                 "name": name, "status": "error", "records": 0,
@@ -1700,6 +1993,9 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     if fmt == "csv":
         with open(path, "r", encoding="utf-8", newline="") as fh:
             return list(csv.DictReader(fh))
+    if fmt == "json":
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
     if fmt == "graphml":
         import networkx as nx
 
@@ -1707,6 +2003,197 @@ def load_dataset(name: str, root: Path | None = None) -> Any:
     raise ValueError(fmt)
 
 
+
+
+def _observed_path(path: str, scenario: dict | None) -> Path:
+    """Resolve an observed file path against the scenario file's directory."""
+    p = Path(path)
+    if p.is_absolute() or not (scenario or {}).get("_path"):
+        return p
+    return Path(scenario["_path"]).parent / p
+
+
+def _read_observed_file(path: Path) -> list[dict]:
+    """Rows from a scenario-supplied CSV or JSON observed file."""
+    suffix = path.suffix.lower()
+    if suffix == ".csv":
+        with open(path, "r", encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+    elif suffix in (".json", ".geojson"):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        rows = payload.get("records") if isinstance(payload, dict) else payload
+    else:
+        raise ValueError(f"observed file {path} must be .csv or .json")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"observed file {path} must hold a list of objects")
+    return rows
+
+
+def scenario_observed_rows(name: str, scenario: dict | None) -> list[dict] | None:
+    """Inline records or a file path from ``scenario['observed'][name]``.
+
+    The block is a list of records or ``{"records": [...]}`` / ``{"path":
+    "..."}``.  Relative paths resolve against the scenario file's directory.
+    ``None`` means "not supplied", so the cached dataset then the fallback are
+    used - the documented precedence is scenario > cache > fallback.
+    """
+    observed = (scenario or {}).get("observed")
+    if not isinstance(observed, dict) or name not in observed:
+        return None
+    block = observed[name]
+    if isinstance(block, list):
+        rows = block
+    elif isinstance(block, dict):
+        if "records" in block:
+            rows = block["records"]
+        elif "path" in block:
+            rows = _read_observed_file(_observed_path(str(block["path"]), scenario))
+        else:
+            raise ValueError(f"observed.{name} needs 'records' or 'path'")
+    else:
+        raise ValueError(f"observed.{name} must be a list or an object")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"observed.{name} records must be a list of objects")
+    return [dict(row) for row in rows]
+
+
+def _observed_rows(name: str, root: Path | None, write_fallback: bool,
+                   scenario: dict | None = None) -> tuple[list, str]:
+    """Rows and status: scenario-supplied > cached > deterministic fallback.
+
+    ``write_fallback=False`` never mutates ``data/cache``: a missing dataset is
+    served from the same fallback table without writing it or the manifest.
+    """
+    rows = scenario_observed_rows(name, scenario)
+    if rows is not None:
+        return rows, "scenario"
+    if write_fallback or is_cached(name, root):
+        rows = load_dataset(name, root)
+        status = load_manifest(root)["datasets"].get(name, {}).get("status", "fallback")
+        return rows, status
+    return DATASETS[name]["fallback"]({}), "fallback"
+
+
+def load_observed_counts(root: Path | None = None, write_fallback: bool = True,
+                         scenario: dict | None = None) -> dict:
+    """Observed link counts ready for GEH validation.
+
+    Returns ``{"source", "status", "links": [{"link_id","label","observed",
+    "capacity"}], "labels", "observed"}``; ``labels`` and ``observed`` are
+    aligned lists for ``validation.validate_counts(modelled, observed,
+    labels)``.  Precedence: ``scenario['observed']['traffic_counts']``, then the
+    cached dataset, then the deterministic demo table.  ``write_fallback=False``
+    keeps a missing dataset's fallback in memory.
+    """
+    rows, status = _observed_rows("traffic_counts", root, write_fallback, scenario)
+    links = []
+    for row in rows:
+        link_id = str(row.get("link_id") or "")
+        if not link_id and row.get("origin") is not None and row.get("destination") is not None:
+            link_id = f"{row['origin']}->{row['destination']}"
+        links.append({"link_id": link_id,
+                      "label": str(row.get("label") or link_id),
+                      "observed": float(row.get("observed_flow", row.get("count", 0)) or 0),
+                      "capacity": float(row.get("capacity", 0) or 0)})
+    return {"source": "traffic_counts", "status": status,
+            "links": links, "labels": [row["label"] for row in links],
+            "observed": [row["observed"] for row in links]}
+
+
+def load_bus_delays(root: Path | None = None, write_fallback: bool = True,
+                    scenario: dict | None = None) -> dict:
+    """Bus-delay benchmark rows: modelled and forecast minutes by period.
+
+    ``modelled_min`` and ``forecast_min`` feed
+    ``validation.benchmark_bus_delay(modelled_min, forecast_min)``.  The same
+    scenario > cache > fallback precedence applies, and
+    ``write_fallback=False`` keeps a missing dataset's fallback in memory.
+    """
+    rows, status = _observed_rows("bus_delays", root, write_fallback, scenario)
+    modelled: dict[str, float] = {}
+    forecast: dict[str, float] = {}
+    for row in rows:
+        period = str(row.get("period", "")).strip()
+        if not period:
+            continue
+        modelled[period] = float(row.get("modelled_min", 0) or 0)
+        forecast[period] = float(row.get("forecast_min", 0) or 0)
+    return {"source": "bus_delays", "status": status,
+            "modelled_min": modelled, "forecast_min": forecast, "rows": rows}
+
+
+def load_stats19(root: Path | None = None, write_fallback: bool = True,
+                 scenario: dict | None = None) -> dict:
+    """STATS19 collisions flattened for safety analysis.
+
+    Returns the collisions with their casualties/vehicles, a flat casualty list
+    carrying ``group`` + ``severity`` for ``safety.casualty_risk``, and counts.
+    The same scenario > cache > fallback precedence applies, and
+    ``write_fallback=False`` keeps a missing dataset's fallback in memory.
+    """
+    records, status = _observed_rows("stats19", root, write_fallback, scenario)
+    collisions: list[dict] = []
+    casualties: list[dict] = []
+    for record in records:
+        row = dict(record)
+        collision_id = str(row.get("collision_id") or len(collisions) + 1)
+        row_casualties = [dict(casualty) for casualty in row.get("casualties", [])]
+        for index, casualty in enumerate(row_casualties):
+            flat = dict(casualty)
+            flat.setdefault("group", "Unknown")
+            flat["collision_id"] = collision_id
+            flat["casualty_index"] = index
+            casualties.append(flat)
+        row["casualties"] = row_casualties
+        row["vehicles"] = [dict(vehicle) for vehicle in row.get("vehicles", [])]
+        collisions.append(row)
+    ksi = sum(1 for casualty in casualties
+              if str(casualty.get("severity", "")).lower() in ("fatal", "serious", "1", "2"))
+    return {"source": "stats19", "status": status,
+            "collisions": collisions, "casualties": casualties,
+            "counts": {"collisions": len(collisions),
+                       "casualties": len(casualties), "ksi": ksi}}
+
+
+def verify_observed_data(root: Path | None = None) -> tuple[bool, list[str]]:
+    """Check the observed-data datasets and their loaders.
+
+    A dataset with a manifest entry must still match its checksum; a missing
+    dataset is allowed because every loader has a deterministic fallback.  The
+    loaders are then exercised in read-only mode so a malformed cached file is
+    reported instead of silently falling back.
+    """
+    problems: list[str] = []
+    manifest = load_manifest(root)["datasets"]
+    for name in OBSERVED_DATASETS:
+        if manifest.get(name) and not is_cached(name, root):
+            problems.append(
+                f"{name}: cached file is missing or does not match its manifest checksum")
+    try:
+        counts = load_observed_counts(root, write_fallback=False)
+        if not counts["observed"] or len(counts["observed"]) != len(counts["labels"]):
+            problems.append("traffic_counts: no aligned count pairs")
+        elif any(value < 0 for value in counts["observed"]):
+            problems.append("traffic_counts: negative observed count")
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        problems.append(f"traffic_counts: {type(exc).__name__}: {exc}")
+    try:
+        buses = load_bus_delays(root, write_fallback=False)
+        if not buses["modelled_min"]:
+            problems.append("bus_delays: no modelled periods")
+        elif any(value < 0 for value in buses["modelled_min"].values()):
+            problems.append("bus_delays: negative modelled delay")
+    except Exception as exc:  # noqa: BLE001
+        problems.append(f"bus_delays: {type(exc).__name__}: {exc}")
+    try:
+        stats = load_stats19(root, write_fallback=False)
+        if stats["counts"]["collisions"] <= 0:
+            problems.append("stats19: no collisions")
+        if stats["counts"]["ksi"] > stats["counts"]["casualties"]:
+            problems.append("stats19: KSI exceeds casualties")
+    except Exception as exc:  # noqa: BLE001
+        problems.append(f"stats19: {type(exc).__name__}: {exc}")
+    return (not problems, problems)
 
 
 def verify_cache(root: Path | None = None) -> tuple[bool, list[str]]:

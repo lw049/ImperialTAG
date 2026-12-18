@@ -5,6 +5,19 @@ engine with a UK-wide evidence base and an interactive Imperial-branded web work
 
 Built at Imperial College London.
 
+## What's new in 2.1
+
+- **Teaching layer:** a Teaching tab with eight topics at three levels and a
+  "Show the Maths" drawer backed by the O-D inspector.
+- **TAG A4.2 SDI workflow:** screening, scoping, significance, distributional
+  analysis and mitigation, plus user-group casualty risk.
+- **Signalised junctions, safety and validation:** Webster timing, queues, bus,
+  pedestrian and conflict metrics; Empirical Bayes before-after and casualty
+  risk; GEH and TfL bus-delay benchmarks.
+- **Stochastic assignment:** Dial and probit alongside UE/SO/SUE, with path
+  shares and convergence traces.
+- **Demand-coupled assignment** and scenario-configurable nested-logit nest trees.
+
 ---
 
 ## What it does
@@ -254,6 +267,38 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
 - `policy_target: true` marks services scaled by the web/CLI levers.
 - `python -m imperialtag init` writes a complete minimal example.
 
+### Observed data
+
+The optional `observed` block feeds real counts, bus delays and STATS19 casualties into
+the appraisal. Each dataset is a list of records or `{"records": [...]}` /
+`{"path": "file.csv"}`; relative paths resolve against the scenario file's directory.
+Precedence is **scenario-supplied > cached dataset > deterministic fallback**:
+
+```jsonc
+"observed": {
+  "traffic_counts": [{"link_id": "z0->z1", "observed_flow": 842, "capacity": 1000}],
+  "bus_delays": {"path": "tfl_bus_delays.csv"},
+  "stats19": {"path": "stats19_collisions.json"},
+  "exposure_by_group": {"Cyclist": 1200000}
+}
+```
+
+- **Traffic counts** validate against the assigned UE link flows. Link ids match
+  case- and whitespace-insensitively as `origin->destination` (`=>` and `→` are
+  accepted, `origin` + `destination` fields are combined); unmatched ids are skipped
+  and reported in `observed_data.validation.counts.unmatched`.
+- **Bus delays** benchmark against the TfL Monument forecasts. When a `junction` block
+  is present its average bus delay supplies the peak value, since junction flows are
+  a peak-hour model.
+- **STATS19 casualties** feed `safety.casualty_risk`. Exposure defaults to daily
+  person-trips by mode in the scheme case (each group maps to walk/cycle/bus/rail/car;
+  unmapped groups get the mean), and `exposure_by_group` overrides any group. It is a
+  trip-based proxy for comparing risk, not vehicle-km.
+- The resulting blocks (`observed_data.validation`, `observed_data.casualty_risk`,
+  `observed_data.exposure`) appear in the model result, the assembled result, the AST
+  and the teaching evidence. The older top-level `validation` and `safety` blocks are
+  unchanged.
+
 ## Method notes
 
 - **Generalised cost:** `c_ijk = m_ijk + v*(t_ivt + w_walk*t_walk + w_wait*t_wait + w_int*N_int)`
@@ -293,7 +338,12 @@ manifest at `data/cache/manifest.json` records status, source, records, bytes, S
 | Borough / MSOA / LSOA boundaries | ONS Open Geography (ArcGIS) | London detail retained for fine-grained search |
 | Walk / drive / rail graphs (`.graphml`) | OpenStreetMap via Overpass | deterministic fallback when mirrors are unavailable |
 | Basemap tiles | CartoDB Positron / OpenStreetMap | UK overview z6-8 and eight metros z11-13; vector UK fallback |
+| Traffic counts (`traffic_counts.csv`) | DfT road traffic statistics (AADF) | `data --online` only; deterministic demo fallback |
+| Bus delays (`bus_delays.csv`) | TfL bus performance via London Datastore | `data --online` only; deterministic demo fallback |
+| STATS19 (`stats19.json`) | DfT road safety open data | `data --online` only; deterministic demo fallback |
 
+The observed-data live sources are fetched only by `python -m imperialtag data --online`
+(they are large and optional); a run always works offline from the cache or fallback.
 `python -m imperialtag verify` re-checks every file against its manifest checksum.
 
 ## Testing and verification

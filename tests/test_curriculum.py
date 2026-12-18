@@ -250,11 +250,11 @@ def test_ahp_weights_consistent_matrix_has_zero_cr():
     assert eigen["consistent"] is True
     assert eigen["consistency_ratio"] == pytest.approx(0.0, abs=1e-9)
     assert sum(eigen["weights"].values()) == pytest.approx(1.0)
-    for key, value in zip(["a", "b", "c"], priority):
+    for key, value in zip(["a", "b", "c"], priority, strict=True):
         assert eigen["weights"][key] == pytest.approx(value, rel=1e-6)
     geometric = ahp_weights(pairwise, ["a", "b", "c"], method="geometric")
     assert sum(geometric["weights"].values()) == pytest.approx(1.0)
-    for key, value in zip(["a", "b", "c"], priority):
+    for key, value in zip(["a", "b", "c"], priority, strict=True):
         assert geometric["weights"][key] == pytest.approx(value, rel=1e-6)
 
 

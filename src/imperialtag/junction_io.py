@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 from .junction import Junction
+
+
+def safe_name(name: str) -> str:
+    """A file-name-safe stem: no separators or XML/script metacharacters."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(str(name)).name)
+    return safe or "junction"
 
 
 def attr(value) -> str:

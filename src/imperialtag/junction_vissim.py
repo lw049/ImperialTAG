@@ -32,7 +32,7 @@ from pathlib import Path
 from .junction import (Approach, Junction, SignalStage, webster_timing,
                        validate_junction)
 from .junction_io import (attr, conflict_pairs, document, element, fmt,
-                          roundtrip_loss as _roundtrip_loss)
+                          roundtrip_loss as _roundtrip_loss, safe_name)
 
 DEFAULT_VISSIM_SATURATION_VPH = 1800.0
 DEFAULT_VISSIM_SPEED_MPS = 13.89
@@ -47,8 +47,12 @@ def _fragment(tag: str, children: list[str], attrs: dict | None = None) -> str:
             + f"\n</{tag}>")
 
 
-def export_vissim(junction: Junction) -> dict[str, str]:
-    """Export a junction as a VISSIM interchange XML, demand CSV and COM script."""
+def export_vissim(junction: Junction, name: str | None = None) -> dict[str, str]:
+    """Export a junction as a VISSIM interchange XML, demand CSV and COM script.
+
+    ``name`` is the file stem the COM template references; it defaults to the
+    junction id and is sanitised for use in file names and Python literals.
+    """
     errors = validate_junction(junction)
     if errors:
         raise ValueError("; ".join(errors))
@@ -96,7 +100,8 @@ def export_vissim(junction: Junction) -> dict[str, str]:
         "lostTime": fmt(junction.lost_time_s)})
 
     network = document("VissimJunction", [
-        _fragment("Links", links + crossings, {"count": len(links)}),
+        _fragment("Links", links + crossings,
+                  {"count": len(links) + len(crossings)}),
         _fragment("ConflictAreas", conflicts, {"count": len(conflicts)}),
         controller,
     ], {"schema": "imperialtag.vissim/1", "id": junction.id})
@@ -109,7 +114,7 @@ def export_vissim(junction: Junction) -> dict[str, str]:
                          fmt(approach.flow_vph), fmt(approach.bus_share)])
 
     return {"network": network, "demand": buffer.getvalue(),
-            "com_script": com_script(junction.id)}
+            "com_script": com_script(safe_name(name or junction.id))}
 
 
 def _stage_min(junction: Junction, approach_id: str) -> float:
@@ -197,8 +202,9 @@ def write_vissim(junction: Junction, out_dir: str | Path,
     """Write the VISSIM interchange XML, demand CSV and COM template to disk."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    name = safe_name(name)
     written = {}
-    for key, text in export_vissim(junction).items():
+    for key, text in export_vissim(junction, name=name).items():
         path = out / f"{name}{FILE_SUFFIXES[key]}"
         path.write_text(text, encoding="utf-8")
         written[key] = path
@@ -208,6 +214,7 @@ def write_vissim(junction: Junction, out_dir: str | Path,
 def read_vissim(directory: str | Path, name: str = "junction") -> Junction:
     """Read a junction from a directory written by :func:`write_vissim`."""
     root = Path(directory)
+    name = safe_name(name)
     files = {}
     for key, suffix in FILE_SUFFIXES.items():
         if key == "com_script":

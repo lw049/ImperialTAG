@@ -163,10 +163,13 @@ def assess_matrix(base_scores: dict, groups: list[str] | None = None,
     by_impact: dict[str, dict] = {impact: {"base_score": float(base_scores.get(impact, 0.0)),
                                           "groups": {}} for impact in impacts}
     for group in groups:
+        # A caller-supplied group with no sensitivity profile is assessed
+        # neutrally instead of raising KeyError.
+        profile = sensitivities.get(group) or [1.0] * len(impacts)
         row = []
         for index, impact in enumerate(impacts):
             cell = assess_impact(impact, base_scores.get(impact, 0.0),
-                                 sensitivities[group][index])
+                                 profile[index])
             row.append(cell["score"])
             by_impact[impact]["groups"][group] = cell
         matrix.append(row)
@@ -238,8 +241,15 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
             trips_change_pct: float = 0.0, equity_flags=(),
             healthy_streets: dict | None = None, cycle: dict | None = None,
             groups: list[str] | None = None, impacts: list[str] | None = None,
-            sensitivities: dict | None = None) -> dict:
-    """Run the TAG A4.2 workflow and return the matrix plus every step's output."""
+            sensitivities: dict | None = None,
+            casualty_risk: dict | None = None) -> dict:
+    """Run the TAG A4.2 workflow and return the matrix plus every step's output.
+
+    ``casualty_risk`` is an optional road-user-group casualty block (the
+    ``safety.casualty_risk`` shape, or an observed-records summary).  It is
+    carried through unchanged as the additive ``casualty_risk`` key and its
+    basis is recorded in the summary; it does not move the matrix.
+    """
     groups = list(groups or SDI_GROUPS)
     impacts = list(impacts or SDI_IMPACTS)
     screening = screen_sdi(fare_change_pct=fare_change_pct,
@@ -249,9 +259,18 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
                            equity_flags=equity_flags,
                            healthy_streets=healthy_streets, cycle=cycle)
     scoping = scope_sdi(screening)
-    assessment = assess_matrix(base_scores, groups, impacts, sensitivities)
-    distributional = distributional_analysis(assessment["matrix"], groups, impacts)
-    mitigation = mitigation_actions(distributional)
+    if scoping["carried_forward"]:
+        assessment = assess_matrix(base_scores, groups, impacts, sensitivities)
+        distributional = distributional_analysis(assessment["matrix"], groups, impacts)
+        mitigation = mitigation_actions(distributional)
+    else:
+        # Screening found no SDI-relevant change: do not present a matrix as if
+        # an assessment had been required.
+        groups, impacts = [], []
+        assessment = {"matrix": [], "by_impact": {}, "groups": [], "impacts": []}
+        distributional = {"by_impact": {}, "impacts_with_disproportionate_effect": [],
+                          "groups_most_affected": [], "any_adverse": False}
+        mitigation = []
 
     significant_adverse = sum(
         1 for impact in assessment["by_impact"].values()
@@ -267,6 +286,11 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
         overall = "beneficial"
     else:
         overall = "neutral"
+    risk = casualty_risk if isinstance(casualty_risk, dict) else {
+        "unit": "TAG A4.2 accidents", "basis": "unavailable", "groups": {},
+        "overall": None, "ksi_gini": None,
+        "notes": ["No casualty records or collision context were supplied."],
+    }
     return {
         "unit": "DfT TAG Unit A4.2 - Social and Distributional Impacts",
         "groups": groups, "impacts": impacts,
@@ -277,6 +301,7 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
         "assessment": assessment,
         "distributional": distributional,
         "mitigation": mitigation,
+        "casualty_risk": risk,
         "summary": {
             "overall_rating": overall,
             "significant_adverse_cells": significant_adverse,
@@ -284,6 +309,7 @@ def sdi_a42(base_scores: dict, *, fare_change_pct: float = 0.0,
             "impacts_flagged": distributional["impacts_with_disproportionate_effect"],
             "groups_most_affected": distributional["groups_most_affected"],
             "mitigation_actions": len(mitigation),
+            "casualty_risk_basis": risk.get("basis"),
         },
     }
 

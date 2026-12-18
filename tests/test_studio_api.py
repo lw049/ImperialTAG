@@ -32,7 +32,7 @@ def studio_env(tmp_path, monkeypatch):
     outputs.mkdir()
     monkeypatch.setattr(web, "outputs_dir", lambda: outputs)
     web._CACHE.clear()
-    web._SUMMARY_CACHE.clear()
+    web._SCENARIO_INDEX.clear()
     web._SUGGEST_CACHE.clear()
     return tmp_path
 

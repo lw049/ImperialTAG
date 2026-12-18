@@ -16,7 +16,7 @@ from imperialtag.validation import validate_counts
 
 def _observed_records(run: dict, multiplier: float = 1.1, limit: int = 5) -> list[dict]:
     ids, flows = modelled_link_flows(run)
-    pairs = [(link, flow) for link, flow in zip(ids, flows) if flow > 0][:limit]
+    pairs = [(link, flow) for link, flow in zip(ids, flows, strict=True) if flow > 0][:limit]
     return [{"link_id": link, "count": flow * multiplier,
              "period": "am_peak", "minutes": 60} for link, flow in pairs]
 

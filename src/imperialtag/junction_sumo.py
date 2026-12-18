@@ -31,7 +31,7 @@ from pathlib import Path
 from .junction import (Approach, Junction, SignalStage, webster_timing,
                        validate_junction)
 from .junction_io import (attr, conflict_pairs, document, element, fmt,
-                          roundtrip_loss as _roundtrip_loss)
+                          roundtrip_loss as _roundtrip_loss, safe_name)
 
 # SUMO's typical per-lane saturation flow, used to rebuild the analytical field.
 DEFAULT_SUMO_SATURATION_VPH = 1800.0
@@ -214,6 +214,7 @@ def write_sumo(junction: Junction, out_dir: str | Path,
     """Write the SUMO XML documents (plus netconvert/sumo configs) to disk."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    name = safe_name(name)
     files = export_sumo(junction)
     written = {}
     for key, text in files.items():
@@ -230,6 +231,7 @@ def write_sumo(junction: Junction, out_dir: str | Path,
 def read_sumo(directory: str | Path, name: str = "junction") -> Junction:
     """Read a junction back from a directory written by :func:`write_sumo`."""
     root = Path(directory)
+    name = safe_name(name)
     files = {}
     for key, suffix in FILE_SUFFIXES.items():
         path = root / f"{name}{suffix}"

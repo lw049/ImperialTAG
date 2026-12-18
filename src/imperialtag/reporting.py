@@ -103,18 +103,6 @@ def build_ast(run: dict) -> dict:
         "population growth in the scheme case.", None)
     add("Economy - Wider impacts", "Accessibility to employment changes by "
         f"{acc['change_pct']:+.1f}% on average (Hansen accessibility).", None)
-    cc = ap.get("cost_checks") or {}
-    if cc:
-        tag_range = cc.get("tag_range_pct") or {}
-        ref = cc.get("reference_class") or {}
-        add("Economy - Cost estimate (A1.2)",
-            f"Optimism bias {cc.get('applied_pct', 0):.0f}% applied vs "
-            f"{cc.get('recommended_pct', 0):.0f}% recommended for {cc.get('scheme_type')} "
-            f"at {str(cc.get('stage', '')).upper()} (TAG range "
-            f"{tag_range.get('low', 0):.0f}-{tag_range.get('high', 0):.0f}%); "
-            f"{'within' if cc.get('within_tag_range') else 'outside'} the TAG range. "
-            f"Reference class top risk: {ref.get('top_failure_mode', 'n/a')}.",
-            None, "Neutral", "Slight")
 
     ext = ap["externality_m"]
     add("Environment - Greenhouse gases", "Change in carbon from car vehicle-km "
@@ -130,15 +118,6 @@ def build_ast(run: dict) -> dict:
         other_users)
     add("Social - Accidents", "Road casualty change from car vehicle-km.",
         ext.get("accidents"))
-    safety = run.get("safety") or {}
-    if safety.get("before_after"):
-        ba = safety["before_after"]
-        add("Social - Road safety (EB before/after)",
-            "Empirical-Bayes before/after: "
-            f"{ba['reduction_pct']:+.1f}% collision change (index of effectiveness 95% CI "
-            f"{ba['ci95_low']:.2f}-{ba['ci95_high']:.2f}; Poisson p = {ba['p_value']:.3f}).",
-            None, "Beneficial" if ba["reduction_pct"] > 0 else "Adverse",
-            "Moderate" if ba["p_value"] < 0.05 else "Slight")
     hs = run.get("healthy_streets")
     if hs:
         hs_summary = appraisal_summary(hs)
@@ -186,14 +165,6 @@ def build_ast(run: dict) -> dict:
             f"Healthy Streets risk factor {cyc.get('safety_factor', 1.0):.2f} and "
             f"{cyc.get('collision_context', {}).get('cycle') or 0} recorded cycle collisions "
             "in the junction context.", cyc.get("safety_benefit_m"))
-    walk = ap.get("walking") or {}
-    if walk.get("enabled"):
-        walk_km = walk.get("km") or {}
-        add("Social - Active travel (walking)",
-            f"{walk_km.get('change_daily', 0.0):+,.0f} walk-km/day on station access legs "
-            f"({walk_km.get('base_daily', 0.0):,.0f} -> {walk_km.get('scheme_daily', 0.0):,.0f} km); "
-            "WebTAG Unit A5.1 physical-activity appraisal.",
-            (walk.get("health_benefit_m") or 0.0) + (walk.get("safety_benefit_m") or 0.0))
     add("Social - Accessibility", f"Frequency-weighted stop access changes by "
         f"{acc['change_pct']:+.1f}%; {equity['zones_flagged']} vulnerable zones flagged by "
         "the severance audit.", None)
@@ -233,6 +204,128 @@ def build_ast(run: dict) -> dict:
             f"weighted alignment {stake_summary.get('alignment_score', 0):+d}.",
             None, "Beneficial" if stake_summary.get("alignment_score", 0) > 0 else "Adverse",
             "Moderate" if abs(stake_summary.get("alignment_score", 0)) >= 10 else "Slight")
+
+    non_converged = [purpose for purpose, block in
+                     (getattr(run.get("demand"), "purposes", {}) or {}).items()
+                     if not all((block.get("furness_converged") or {}).values())]
+    if non_converged:
+        add("Management - IPF convergence",
+            f"Furness did not converge for {', '.join(non_converged)}; the OD "
+            "matrices may not reproduce their trip-end marginals.",
+            None, "Adverse", "Moderate")
+
+    # Optional specialist engines (scenario junction / validation / safety blocks).
+    junction = run.get("junction") or {}
+    if junction and "error" not in junction:
+        sim = junction.get("simulation") or {}
+        bus = junction.get("bus") or {}
+        crossing = junction.get("crossing") or {}
+        oversaturated = bool(sim.get("oversaturated"))
+        add("Social - Junction safety and delay",
+            f"Signalised junction {junction.get('id', '')}: LOS "
+            f"{sim.get('junction_los', 'A')}, average delay "
+            f"{(sim.get('average_delay_s') or 0.0):.1f} s/veh, worst approach "
+            f"{sim.get('worst_approach') or 'n/a'}, bus delay "
+            f"{(bus.get('average_bus_delay_s') or 0.0):.1f} s, pedestrian max "
+            f"average wait {(crossing.get('max_average_wait_s') or 0.0):.1f} s"
+            f"{' (oversaturated)' if oversaturated else ''}.",
+            None, "Adverse" if oversaturated else "Beneficial",
+            "Moderate" if oversaturated else "Slight")
+    validation = run.get("validation") or {}
+    if validation and "error" not in validation:
+        counts = validation.get("counts") or {}
+        bus = validation.get("bus_delay") or {}
+        caps = validation.get("capacities") or {}
+        add("Management - Model validation",
+            f"GEH: {counts.get('count_passing', 0)}/{counts.get('count', 0)} count pairs "
+            f"pass (threshold {counts.get('geh_pass_threshold', 5):g}); bus-delay "
+            f"benchmark {'pass' if bus.get('passed') else 'fail'}; capacity screen "
+            f"{len(caps.get('overloaded') or [])} overloaded link(s).",
+            None, "Neutral", "Moderate" if validation.get("passed") else "Slight")
+    safety = run.get("safety") or {}
+    if safety and "error" not in safety:
+        eb = safety.get("before_after") or {}
+        reduction = eb.get("reduction_pct")
+        if reduction is not None:
+            add("Social - Road safety (EB before/after)",
+                f"EB before-after: {reduction:+.1f}% change in collisions (index "
+                f"{(eb.get('index_of_effectiveness') or 0):.3f}, 95% CI "
+                f"{(eb.get('ci95_low') or 0):.2f}-{(eb.get('ci95_high') or 0):.2f}, "
+                f"p = {(eb.get('p_value') or 0):.4f}).",
+                None, "Beneficial" if reduction > 0 else "Adverse",
+                "Moderate" if abs(reduction) >= 20 else "Slight")
+        risk = safety.get("casualty_risk") or {}
+        groups = risk.get("groups") or {}
+        if groups:
+            worst = max(groups, key=lambda name: groups[name].get("risk_ratio") or 0.0)
+            add("Social - Casualty risk by user group",
+                f"{len(groups)} road-user groups; highest risk ratio {worst} "
+                f"{(groups[worst].get('risk_ratio') or 0):.2f}; KSI Gini "
+                f"{(risk.get('ksi_gini') or 0):.3f}.",
+                None, "Adverse" if (groups[worst].get("risk_ratio") or 0) > 1 else "Neutral",
+                "Moderate" if (risk.get("ksi_gini") or 0) >= 0.4 else "Slight")
+
+    # Auto-wired observed evidence (scenario / cache / fallback).
+    observed = run.get("observed_data") or {}
+    observed_validation = observed.get("validation") or {}
+    obs_counts = observed_validation.get("counts") or {}
+    if obs_counts.get("rows"):
+        add("Management - Observed counts (GEH)",
+            f"{obs_counts.get('count_passing', 0)}/{obs_counts.get('count', 0)} matched "
+            f"observed links pass GEH < {obs_counts.get('geh_pass_threshold', 5):g}; "
+            f"{len(obs_counts.get('unmatched') or [])} unmatched link id(s) skipped.",
+            None, "Neutral", "Moderate" if obs_counts.get("passed") else "Slight")
+    elif obs_counts:
+        add("Management - Observed counts (GEH)",
+            f"Observed counts not validated: {obs_counts.get('reason', 'no matching links')}.",
+            None, "Neutral", "Neutral")
+    obs_bus = observed_validation.get("bus_delay") or {}
+    obs_bench = obs_bus.get("benchmark") or {}
+    if obs_bench.get("periods"):
+        pairs = "; ".join(f"{period} {row.get('modelled', 0):.2f} vs "
+                          f"{row.get('forecast', 0):.1f} min"
+                          for period, row in obs_bench["periods"].items())
+        add("Social - Bus delay benchmark",
+            f"Bus delay ({pairs}) is {'within' if obs_bench.get('passed') else 'outside'} "
+            f"the TfL Monument tolerance ({obs_bench.get('tolerance_min', 0.5):g} min); "
+            f"junction supplied the peak value: {obs_bus.get('junction_supplied_peak')}.",
+            None, "Beneficial" if obs_bench.get("passed") else "Adverse", "Slight")
+    obs_risk = observed.get("casualty_risk") or {}
+    obs_groups = obs_risk.get("groups") or {}
+    if obs_groups:
+        worst = max(obs_groups, key=lambda name: obs_groups[name].get("ksi_risk_ratio") or 0.0)
+        overall = obs_risk.get("overall") or {}
+        add("Social - Casualty risk (STATS19)",
+            f"{overall.get('casualties', 0)} casualties ({overall.get('ksi', 0)} KSI) across "
+            f"{len(obs_groups)} road-user groups; highest KSI risk ratio {worst} "
+            f"{(obs_groups[worst].get('ksi_risk_ratio') or 0):.2f}; KSI Gini "
+            f"{(obs_risk.get('ksi_gini') or 0):.3f}.",
+            None, "Adverse" if (obs_groups[worst].get("ksi_risk_ratio") or 0) > 1 else "Neutral",
+            "Moderate" if (obs_risk.get("ksi_gini") or 0) >= 0.4 else "Slight")
+
+    cc = ap.get("cost_checks") or {}
+    if cc:
+        tag_range = cc.get("tag_range_pct") or {}
+        ref = cc.get("reference_class") or {}
+        add("Economy - Cost estimate (A1.2)",
+            f"Optimism bias {cc.get('applied_pct', 0):.0f}% applied vs "
+            f"{cc.get('recommended_pct', 0):.0f}% recommended for {cc.get('scheme_type')} "
+            f"at {str(cc.get('stage', '')).upper()} (TAG range "
+            f"{tag_range.get('low', 0):.0f}-{tag_range.get('high', 0):.0f}%); "
+            f"{'within' if cc.get('within_tag_range') else 'outside'} the TAG range. "
+            f"Reference class top risk: {ref.get('top_failure_mode', 'n/a')}.",
+            None, "Neutral", "Slight")
+
+
+    walk = ap.get("walking") or {}
+    if walk.get("enabled"):
+        walk_km = walk.get("km") or {}
+        add("Social - Active travel (walking)",
+            f"{walk_km.get('change_daily', 0.0):+,.0f} walk-km/day on station access legs "
+            f"({walk_km.get('base_daily', 0.0):,.0f} -> {walk_km.get('scheme_daily', 0.0):,.0f} km); "
+            "WebTAG Unit A5.1 physical-activity appraisal.",
+            (walk.get("health_benefit_m") or 0.0) + (walk.get("safety_benefit_m") or 0.0))
+
 
     return {"caption": f"Appraisal Summary Table - {scenario['name']}",
             "columns": ["Impact area", "Assessment", "Monetised (£m PV)", "Direction", "Scale"],
@@ -395,6 +488,9 @@ def assemble_result(run: dict) -> dict:
         "future_mobility": ap.get("future_mobility"),
         "stakeholders": ap.get("stakeholders"),
         "healthy_streets": run.get("healthy_streets"),
+        "observed_data": run.get("observed_data"),
+        "junction": run.get("junction"),
+        "validation": run.get("validation"),
         "safety": run.get("safety"),
         "cycle": ap.get("cycle"),
         "assignment": run.get("assignment"),

@@ -34,6 +34,14 @@ CYCLE_ROUTE_FACTOR = 1.2
 INF = math.inf
 
 
+def mode_index(mode: str) -> int:
+    """Position of ``mode`` in MODES, with a clear error when it is absent."""
+    try:
+        return MODES.index(mode)
+    except ValueError:
+        raise ValueError(f"mode {mode!r} is not in MODES={MODES}") from None
+
+
 # ---------------------------------------------------------------------------
 # Values of time
 # ---------------------------------------------------------------------------
@@ -145,7 +153,7 @@ def _build_mode_adjacency(services: list[dict], stations: dict[str, dict],
         stops = svc["stops"]
         for stop in stops:
             at_stop[stop].append(sid)
-        for a, b in zip(stops[:-1], stops[1:]):
+        for a, b in zip(stops[:-1], stops[1:], strict=False):
             t = _segment_time_min(stations[a], stations[b], float(svc["speed_kmh"]))
             adj[(a, sid)].append(((b, sid), v * t, "ride", t))
             adj[(b, sid)].append(((a, sid), v * t, "ride", t))
@@ -310,7 +318,7 @@ def _cycle_infrastructure(services: list[dict], stations: dict[str, dict]) -> di
         treated = bool(svc.get("asl") or svc.get("cycle_gate")
                        or svc.get("junction_treatment"))
         stops = [s for s in svc.get("stops", []) if s in stations]
-        for a, b in zip(stops[:-1], stops[1:]):
+        for a, b in zip(stops[:-1], stops[1:], strict=False):
             km = haversine_m(float(stations[a]["lon"]), float(stations[a]["lat"]),
                              float(stations[b]["lon"]), float(stations[b]["lat"])) / 1000.0
             minutes = km / speed * 60.0

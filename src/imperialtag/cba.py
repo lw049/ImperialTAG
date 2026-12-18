@@ -13,13 +13,14 @@ import math
 
 import numpy as np
 
-from .generalised_cost import MODES, PURPOSES
+from .generalised_cost import MODES, PURPOSES, mode_index
 from .carbon import carbon_price, carbon_summary, emissions_tonnes
 from .distribution import DemandResult
+from .distributional import gini, observed_casualty_block, user_group_casualty_risk
 from .flyvbjerg_audit import profile_forecast
 from .healthy_streets import appraisal_summary, cycle_safety_factor
 from .params import DISCOUNT_VINTAGES, get as parameter
-from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, sdi_a42, sdi_group_report
+from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, clip7, sdi_a42, sdi_group_report
 from .vfm import vfm_summary
 
 HORIZON_DEFAULT = 60
@@ -219,29 +220,64 @@ def ramp_profile(n_years: int, ramp: list[float]) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # SDI 7-point matrix - TAG A4.2 workflow lives in sdi.py
 # ---------------------------------------------------------------------------
+def _casualty_risk_block(scenario: dict) -> dict | None:
+    """Observed casualty risk for the A4.2 block.
+
+    ``scenario["safety"]`` casualty records (with their exposure) win; the
+    observed STATS19 casualties collected by the model come next, with
+    exposure only when the safety block supplies it.  ``None`` keeps the
+    collision-involvement sketch path in ``user_group_casualty_risk``.
+    """
+    block = scenario.get("safety")
+    if isinstance(block, dict):
+        try:
+            from .safety import safety_report
+
+            risk = safety_report(block).get("casualty_risk")
+            if isinstance(risk, dict) and risk.get("groups"):
+                return risk
+        except Exception:  # noqa: BLE001 - fall through to the STATS19 records
+            pass
+    records = scenario.get("_observed_casualties") or []
+    if not records:
+        return None
+    exposure = (block or {}).get("exposure_by_group") if isinstance(block, dict) else None
+    try:
+        risk = observed_casualty_block(records, exposure)
+    except (TypeError, ValueError):
+        # Optional block: a mismatched exposure map must not abort the appraisal.
+        risk = observed_casualty_block(records)
+    return risk if risk.get("groups") else None
+
+
 def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
               car_vkm_change_pct: float, trips_change_pct: float,
               equity_flags: list[dict], healthy_streets: dict | None = None,
-              cycle: dict | None = None, zones: list[dict] | None = None) -> dict:
+              cycle: dict | None = None, zones: list[dict] | None = None,
+              collisions: dict | None = None,
+              safety: dict | None = None) -> dict:
     """Seven-point SDI matrix (7 groups x 7 impacts), scores -3..+3.
 
-    Runs the TAG A4.2 workflow in :mod:`imperialtag.sdi` (screening,
-    scoping, significance assessment, distributional analysis, mitigation) and
-    returns its matrix under the legacy keys plus the full workflow as
-    ``a42``.  ``cycle`` is the WebTAG A5.1 cycle appraisal block: its health
-    and safety benefits move Physical activity and Accidents, and a positive
-    cycle-km change with falling car-km improves Accessibility and Severance.
+    Runs the TAG A4.2 workflow in :mod:`imperialtag.sdi` (screening, scoping,
+    significance assessment, distributional analysis, mitigation) and returns
+    its matrix under the legacy keys plus the full workflow as ``a42``.
+    ``cycle`` is the WebTAG A5.1 cycle appraisal block: its health and safety
+    benefits move Physical activity and Accidents, and a positive cycle-km
+    change with falling car-km improves Accessibility and Severance.
+    ``user_group_casualty_risk`` prefers observed casualty records
+    (``safety``, the ``safety.casualty_risk`` shape) over the aggregate
+    ``collisions`` context and is passed into the A4.2 workflow.
     """
     major = sum(1 for f in equity_flags if f["severity"] == "major")
     moderate = sum(1 for f in equity_flags if f["severity"] == "moderate")
     base = {
-        "User benefits": (bcr - 1.0) * 2.0,
-        "Affordability": -fare_change_pct / 10.0,
-        "Accessibility": access_change_pct / 5.0,
-        "Severance": 0.0 if (major + moderate) == 0 else -(1.0 + 2.0 * major + moderate),
-        "Accidents": 2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0),
-        "Physical activity": 2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0),
-        "Noise": 2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0),
+        "User benefits": clip7((bcr - 1.0) * 2.0),
+        "Affordability": clip7(-fare_change_pct / 10.0),
+        "Accessibility": clip7(access_change_pct / 5.0),
+        "Severance": clip7(0.0 if (major + moderate) == 0 else -(1.0 + 2.0 * major + moderate)),
+        "Accidents": clip7(2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0.0)),
+        "Physical activity": clip7(2.0 if trips_change_pct > 1 else (1.0 if trips_change_pct > 0 else 0.0)),
+        "Noise": clip7(2.0 if car_vkm_change_pct < -1 else (-1.0 if car_vkm_change_pct > 1 else 0.0)),
     }
     if healthy_streets is not None:
         hs = appraisal_summary(healthy_streets)
@@ -261,16 +297,18 @@ def build_sdi(bcr: float, fare_change_pct: float, access_change_pct: float,
             base["Accessibility"] += 1
             if car_vkm_change_pct < 0:
                 base["Severance"] += 1
+    risk = user_group_casualty_risk(collisions=collisions, cycle=cycle, safety=safety)
     a42 = sdi_a42(base, fare_change_pct=fare_change_pct,
                   access_change_pct=access_change_pct,
                   car_vkm_change_pct=car_vkm_change_pct,
                   trips_change_pct=trips_change_pct,
                   equity_flags=equity_flags, healthy_streets=healthy_streets,
-                  cycle=cycle)
+                  cycle=cycle, casualty_risk=risk)
     return {"groups": SDI_GROUPS, "impacts": SDI_IMPACTS, "matrix": a42["matrix"],
             "scale": {str(k): v for k, v in SDI_SCALE.items()},
             "equity_flags": equity_flags, "a42": a42,
-            **({"group_report": sdi_group_report(zones, base)} if zones else {})}
+            **({"group_report": sdi_group_report(zones, base)} if zones else {}),
+            "user_group_casualty_risk": risk}
 
 
 # ---------------------------------------------------------------------------
@@ -360,6 +398,12 @@ def optimism_bias_check(applied_pct: float, scheme_type: str = "roads",
         "recommended_controls": list(profile.recommended_controls),
     }
 
+def _bcr_probabilities(bcr: np.ndarray) -> tuple[float, float]:
+    """P(BCR>1) and P(BCR>2) over every draw; infinite BCRs count as exceeding."""
+    values = np.asarray(bcr, dtype=float)
+    return (round(float(np.mean(values > 1.0)), 4),
+            round(float(np.mean(values > 2.0)), 4))
+
 
 def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
                 seed: int = 20261208) -> dict:
@@ -399,8 +443,7 @@ def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
         p5 = round(float(np.percentile(finite, 5)), 4)
         p50 = round(float(np.percentile(finite, 50)), 4)
         p95 = round(float(np.percentile(finite, 95)), 4)
-        prob1 = round(float(np.mean(finite > 1.0)), 4)
-        prob2 = round(float(np.mean(finite > 2.0)), 4)
+        prob1, prob2 = _bcr_probabilities(bcr)
     else:
         # Every draw is infinite (zero costs, positive benefits): report the limit.
         hist_counts, hist_bins = np.zeros(30, dtype=int), np.linspace(0.0, 1.0, 31)
@@ -504,11 +547,11 @@ def smarter_weights(criteria: list[str], ranking: list[str] | list[int] | None =
     elif ranking and all(isinstance(r, str) for r in ranking):
         order = [c for c in ranking if c in criteria] + [c for c in criteria if c not in ranking]
     else:
-        ranks = {c: int(r) for c, r in zip(criteria, ranking)}
+        ranks = {c: int(r) for c, r in zip(criteria, ranking, strict=True)}
         order = sorted(criteria, key=lambda c: ranks.get(c, n))
     centroid = [sum(1.0 / k for k in range(r, n + 1)) / n for r in range(1, n + 1)]
     weights = {c: 0.0 for c in criteria}
-    for c, w in zip(order, centroid):
+    for c, w in zip(order, centroid, strict=True):
         weights[c] = float(w)
     return weights
 
@@ -536,7 +579,7 @@ def ahp_weights(pairwise: np.ndarray, criteria: list[str] | None = None,
     ci = (lambda_max - n) / (n - 1) if n > 2 else 0.0
     ri = _ahp_ri(n)
     cr = float(ci / ri) if ri > 0 else 0.0
-    return {"weights": {c: round(float(x), 8) for c, x in zip(criteria, w)},
+    return {"weights": {c: round(float(x), 8) for c, x in zip(criteria, w, strict=True)},
             "consistency_ratio": round(cr, 6), "consistent": bool(cr < 0.1),
             "lambda_max": round(lambda_max, 6), "method": method, "n": int(n)}
 
@@ -554,7 +597,7 @@ def mcda(criteria: list[str], scores: dict[str, dict[str, float]],
     for c in criteria:
         vals = np.array([float(scores[a].get(c, 0.0)) for a in alts], dtype=float)
         lo, hi = float(vals.min()), float(vals.max())
-        for a, v in zip(alts, vals):
+        for a, v in zip(alts, vals, strict=True):
             norm[a][c] = 0.5 if hi - lo < 1e-12 else float((v - lo) / (hi - lo))
     w = {c: float(weights.get(c, 0.0)) for c in criteria}
     total_w = sum(w.values()) or 1.0
@@ -876,9 +919,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     fare1 = {p: _leg_matrix(scheme_model, "fare", 0.0, p) for p in PURPOSES}
     car_dist = _leg_matrix(base_model, "distance_km", 0.0, "commute")
     occupancy = float(values["car_occupancy"])
-    car_col = MODES.index("car")
-    rail_col, bus_col = MODES.index("rail"), MODES.index("bus")
-    cycle_col = MODES.index("cycle")
+    car_col = mode_index("car")
+    rail_col, bus_col = mode_index("rail"), mode_index("bus")
+    cycle_col = mode_index("cycle")
     car_vkm_scheme_ms = 0.0
     car_vkm_scheme_induced = 0.0
 
@@ -1224,7 +1267,9 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                         / max(demand.totals["trips_base_daily"], 1e-9) * 100.0)
     sdi = build_sdi(bcr, fare_change_pct, access_change_pct, car_vkm_change_pct,
                     trips_change_pct, equity_flags, healthy_streets=healthy,
-                    cycle=cycle_block, zones=base_model.zones)
+                    cycle=cycle_block, zones=base_model.zones,
+                    collisions=(scenario.get("context") or {}).get("collisions"),
+                    safety=_casualty_risk_block(scenario))
     streams = {"user": user_stream, "revenue": rev_stream, "externality": ext_stream,
                "active": health_stream + safety_stream,
                "capex": capex_stream, "opex": opex_stream,
@@ -1386,28 +1431,6 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
 # ---------------------------------------------------------------------------
 # Ethical appraisal lenses and the TAG Unit M4 uncertainty log
 # ---------------------------------------------------------------------------
-def gini(values, weights=None) -> float:
-    """Weighted Gini coefficient of non-negative values (0 = equality).
-
-    Negative values are clipped at zero because the Gini index is defined on
-    non-negative quantities; the appraisal reports per-capita benefits.
-    """
-    v = np.clip(np.asarray(values, dtype=float), 0.0, None)
-    w = np.ones_like(v) if weights is None else np.asarray(weights, dtype=float)
-    keep = (w > 0) & np.isfinite(v)
-    v, w = v[keep], w[keep]
-    if v.size == 0 or w.sum() <= 0 or float((v * w).sum()) <= 0:
-        return 0.0
-    order = np.argsort(v)
-    v, w = v[order], w[order]
-    p = w / w.sum()
-    q = v * w / (v * w).sum()
-    cum_p = np.cumsum(p)
-    cum_q = np.cumsum(q)
-    area = float(np.sum(p * (cum_q + np.concatenate(([0.0], cum_q[:-1])))))
-    return float(1.0 - area)
-
-
 def _weighted_mean(values: np.ndarray, weights: np.ndarray) -> float:
     total = float(weights.sum())
     return float((values * weights).sum() / total) if total > 0 else 0.0

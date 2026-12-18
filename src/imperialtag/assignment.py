@@ -127,6 +127,16 @@ def _aon_path_flows(P: np.ndarray, od: np.ndarray, group: int,
     return h
 
 
+def _path_shares(path_flows: np.ndarray, n_od: int, group: int) -> np.ndarray:
+    """Normalise path flows to per-OD shares (each OD row sums to one)."""
+    h = np.asarray(path_flows, dtype=float)
+    if h.size == 0 or n_od <= 0 or group <= 0:
+        return np.zeros_like(h)
+    rows = h.reshape(n_od, group)
+    totals = rows.sum(axis=1, keepdims=True)
+    return np.divide(rows, totals, out=np.zeros_like(rows), where=totals > 0).ravel()
+
+
 def _beckmann_value(v: np.ndarray, t0: np.ndarray, capacity: np.ndarray,
                     alpha: np.ndarray, gamma: np.ndarray) -> float:
     """Beckmann integral sum_a int_0^{v_a} t_a(w) dw (CIVE70120 MP1 objective)."""
@@ -168,6 +178,14 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     ``paths`` must be grouped by OD pair (all paths of OD 0, then OD 1, ...) when
     ``od_flows`` holds one demand per OD; one entry per path is also accepted
     (each path is then its own commodity).
+
+    Besides the link solution the result carries teaching traces:
+    ``path_flows`` - the convex combination of all-or-nothing path loadings
+    that reproduces ``link_flows`` (``P @ path_flows == link_flows``);
+    ``path_shares`` - those flows normalised within each OD; and
+    ``convergence`` - one ``{"iteration", "gap", "objective_value"}`` row per
+    iteration, where the gap is measured on the AON direction at the current
+    flows (the returned ``gap`` is re-evaluated on the returned flows).
     """
     if objective not in ("ue", "so"):
         raise ValueError("objective must be 'ue' or 'so'")
@@ -187,6 +205,7 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
         raise ValueError("od_flows must have one entry per path or divide the path set")
 
     v = np.zeros(len(links))
+    h = np.zeros(n_paths)
     if n_paths and od.size:
         # shortcut: fixed path set (no column generation); adequate while the
         # OD path set comes from build_od_network.
@@ -206,20 +225,27 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     converged = False
     gap = math.inf
     gap_history: list[float] = []
+    convergence: list[dict] = []
     while it < max_iter:
         it += 1
         t = bpr_time(v, t0, cap, alpha, gamma)
         mc = bpr_marginal_time(v, t0, cap, alpha, gamma)
-        h = _aon_path_flows(P, od, group, mc if objective == "so" else t)
-        y = network_load(P, h)
+        direction = _aon_path_flows(P, od, group, mc if objective == "so" else t)
+        y = network_load(P, direction)
         gap = gap_of(t, mc, y)
         gap_history.append(float(gap))
+        convergence.append({
+            "iteration": it, "gap": float(gap),
+            "objective_value": float(_beckmann_value(v, t0, cap, alpha, gamma)
+                                     if objective == "ue" else float(v @ t))})
         if gap < tol:
             converged = True
             break
         delta = y - v
         s = _bisection_line_search(v, delta, t0, cap, alpha, gamma, objective)
         v = v + s * delta
+        # Keep the path decomposition consistent with the link flows.
+        h = h + s * (direction - h)
 
     # Report the gap of the returned flows, not of the pre-update iterate.
     t = bpr_time(v, t0, cap, alpha, gamma)
@@ -234,7 +260,10 @@ def frank_wolfe(links: list[Link], paths: list[list[str]], od_flows,
     return {"objective": objective, "link_flows": v, "link_times": t,
             "total_time": total_time, "total_cost": total_time,
             "iterations": it, "gap": float(gap), "converged": bool(converged),
-            "objective_value": objective_value, "gap_history": gap_history}
+            "objective_value": objective_value, "gap_history": gap_history,
+
+            "path_flows": h, "path_shares": _path_shares(h, od.size, group),
+            "convergence": convergence}
 
 
 def relative_gap(link_flows, link_times, od_path_costs) -> float:
@@ -570,6 +599,364 @@ def price_of_anarchy(ue_result: dict, so_result: dict) -> dict:
             "efficiency_loss_pct": (ue - so) / so * 100.0 if so > 0 else 0.0}
 
 
+def _od_group(n_paths: int, od: np.ndarray) -> int:
+    """Paths per OD when od_flows holds one entry per OD (or per path)."""
+    if od.size == n_paths:
+        return 1
+    if od.size > 0 and n_paths % od.size == 0:
+        return n_paths // od.size
+    raise ValueError("od_flows must have one entry per path or divide the path set")
+
+
+def _dial_topology(links: list[Link]):
+    """Node ids plus outgoing/incoming link lists for Dial's DAG propagation."""
+    node_ids: dict[str, int] = {}
+    for link in links:
+        node_ids.setdefault(link.tail, len(node_ids))
+        node_ids.setdefault(link.head, len(node_ids))
+    n_nodes = len(node_ids)
+    outgoing: list[list[tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    incoming: list[list[tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    for index, link in enumerate(links):
+        tail, head = node_ids[link.tail], node_ids[link.head]
+        outgoing[tail].append((head, index))
+        incoming[head].append((tail, index))
+    return node_ids, outgoing, incoming
+
+
+def _dijkstra_costs(outgoing: list[list[tuple[int, int]]], times: np.ndarray,
+                    origin: int, n_nodes: int) -> np.ndarray:
+    """Shortest travel times from ``origin`` on the current link times."""
+    dist = np.full(n_nodes, np.inf)
+    dist[origin] = 0.0
+    pq: list[tuple[float, int]] = [(0.0, origin)]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > dist[u] + 1e-12:
+            continue
+        for head, link_index in outgoing[u]:
+            nd = d + float(times[link_index])
+            if nd < dist[head] - 1e-12:
+                dist[head] = nd
+                heapq.heappush(pq, (nd, head))
+    return dist
+
+
+def _dial_link_loading(links: list[Link], od_pairs: list[tuple[str, str]],
+                       od_flows: np.ndarray, times: np.ndarray, theta: float,
+                       topology) -> np.ndarray:
+    """Dial's stochastic loading for one time slice.
+
+    For each destination, demand is propagated backwards through the
+    shortest-path DAG with link likelihood
+    ``exp(-theta * (t_a - (d_j - d_i)))``, which is at most one on efficient
+    links and zero on backtracking links, so no path enumeration is needed.
+    """
+    node_ids, outgoing, incoming = topology
+    n_nodes = len(node_ids)
+    flow = np.zeros(len(links))
+    for (origin_id, destination_id), demand in zip(od_pairs, od_flows, strict=True):
+        demand = float(demand)
+        origin = node_ids.get(origin_id)
+        destination = node_ids.get(destination_id)
+        if demand <= 0 or origin is None or destination is None or origin == destination:
+            continue
+        dist = _dijkstra_costs(outgoing, times, origin, n_nodes)
+        if not math.isfinite(dist[destination]):
+            continue
+        node_flow = np.zeros(n_nodes)
+        node_flow[destination] = demand
+        order = [int(j) for j in np.argsort(-dist)
+                 if math.isfinite(dist[j]) and dist[j] <= dist[destination] + 1e-9]
+        for j in order:
+            if node_flow[j] <= 0:
+                continue
+            candidates = []
+            for tail, link_index in incoming[j]:
+                if dist[tail] < dist[j] - 1e-12:
+                    weight = math.exp(-theta * (float(times[link_index])
+                                               - (dist[j] - dist[tail])))
+                    candidates.append((tail, link_index, weight))
+            total = sum(weight for _, _, weight in candidates)
+            if total <= 0:
+                continue
+            for tail, link_index, weight in candidates:
+                share = node_flow[j] * weight / total
+                flow[link_index] += share
+                node_flow[tail] += share
+    return flow
+
+
+def _od_endpoints(links: list[Link], paths: list[list[str]], group: int,
+                  od_size: int) -> list[tuple[str, str]]:
+    """Origin/destination node ids of each OD group from its first path."""
+    by_id = {link.id: link for link in links}
+    pairs: list[tuple[str, str]] = []
+    for g in range(od_size):
+        chunk = paths[g * group:(g + 1) * group]
+        if not chunk or not chunk[0]:
+            pairs.append(("", ""))
+            continue
+        pairs.append((by_id[chunk[0][0]].tail, by_id[chunk[0][-1]].head))
+    return pairs
+
+
+def dial(links: list[Link], paths: list[list[str]], od_flows,
+         theta: float = 1.0, max_iter: int = 100, tol: float = 1e-4) -> dict:
+    """Dial stochastic assignment by the method of successive averages.
+
+    Dial propagates demand backwards through the shortest-path DAG, so only
+    efficient paths (no backtracking) carry flow and no path enumeration is
+    needed.  ``theta`` scales dispersion: larger is closer to all-or-nothing,
+    zero is uniform over efficient paths.  The gap is the relative fixed-point
+    error ``sum|y-v|/sum v`` and ``convergence`` records it per iteration.
+    """
+    theta = float(theta)
+    if not math.isfinite(theta) or theta < 0:
+        raise ValueError("theta must be non-negative")
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    group = _od_group(P.shape[1], od)
+    od_pairs = _od_endpoints(links, paths, group, od.size)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    convergence: list[dict] = []
+    converged = False
+    gap = math.inf
+    if P.shape[1] == 0 or od.size == 0:
+        v = np.zeros(len(links))
+        it = 0
+    else:
+        topology = _dial_topology(links)
+        # Seed with the free-flow loading so the first gap is informative.
+        v = _dial_link_loading(links, od_pairs, od,
+                               bpr_time(np.zeros(len(links)), t0, cap, alpha, gamma),
+                               theta, topology)
+        it = 0
+        for it in range(1, max_iter + 1):
+            t = bpr_time(v, t0, cap, alpha, gamma)
+            y = _dial_link_loading(links, od_pairs, od, t, theta, topology)
+            total = float(v.sum())
+            gap = float(np.abs(y - v).sum() / total) if total > 0 else math.inf
+            convergence.append({"iteration": it, "gap": gap,
+                                "objective_value": float(v @ t)})
+            if gap < tol:
+                converged = True
+                break
+            v = v + (y - v) / it
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    total_time = float(v @ t)
+    return {"objective": "dial", "theta": theta, "link_flows": v,
+            "link_times": t, "total_time": total_time, "total_cost": total_time,
+            "iterations": it, "gap": float(gap), "converged": bool(converged),
+            "objective_value": total_time, "convergence": convergence}
+
+
+def stochastic_user_equilibrium_probit(links: list[Link], paths: list[list[str]],
+                                       od_flows, sigma: float = 0.15,
+                                       draws: int = 8, seed: int = 2026,
+                                       max_iter: int = 100,
+                                       tol: float = 1e-4,
+                                       method: str = "auto") -> dict:
+    """Probit Stochastic User Equilibrium by the method of successive averages.
+
+    ``method`` selects the stochastic loader:
+
+    * ``"monte_carlo"`` (and ``"auto"``, the default, for backward
+      compatibility) - each draw perturbs every link time with a normal
+      multiplicative error, ``t_a * max(0, 1 + sigma * z_a)``, loads
+      all-or-nothing on the perceived times and averages the draws.
+      ``seed`` makes the result reproducible; ``sigma = 0`` reduces to
+      AON-MSA.  ``draws`` must be at least one.
+    * ``"analytical"`` - no sampling: path costs are jointly normal with the
+      shared-link covariance (:func:`path_cost_covariance`) and each OD's
+      path shares come from Clark's approximation of the minimum
+      (:func:`_clark_min`).  Deterministic by construction; ``draws`` and
+      ``seed`` are ignored.
+
+    The gap is ``sum|y-v|/sum v`` and ``convergence`` records it per
+    iteration for both methods.
+    """
+    sigma = float(sigma)
+    if not math.isfinite(sigma) or sigma < 0:
+        raise ValueError("sigma must be non-negative")
+    method = str(method or "auto").strip().lower()
+    if method == "auto":
+        method = "monte_carlo"
+    if method not in ("monte_carlo", "analytical"):
+        raise ValueError("method must be 'auto', 'analytical' or 'monte_carlo'")
+    if method == "monte_carlo" and int(draws) < 1:
+        raise ValueError("draws must be at least 1")
+    link_ids = [link.id for link in links]
+    P = path_link_incidence(paths, link_ids)
+    od = np.asarray(od_flows, dtype=float).ravel()
+    group = _od_group(P.shape[1], od)
+    t0 = np.array([link.t0 for link in links], dtype=float)
+    cap = np.array([link.capacity for link in links], dtype=float)
+    alpha = np.array([link.alpha for link in links], dtype=float)
+    gamma = np.array([link.gamma for link in links], dtype=float)
+    rng = np.random.default_rng(int(seed)) if method == "monte_carlo" else None
+
+    def loading(times: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if method == "analytical":
+            path_flow = _probit_path_flows(P, od, group, times, sigma)
+            return network_load(P, path_flow), path_flow
+        link_total = np.zeros(len(links))
+        path_total = np.zeros(P.shape[1])
+        for _ in range(int(draws)):
+            z = rng.standard_normal(times.size)
+            perceived = np.maximum(times * (1.0 + sigma * z), 0.0)
+            direction = _aon_path_flows(P, od, group, perceived)
+            link_total += network_load(P, direction)
+            path_total += direction
+        return link_total / int(draws), path_total / int(draws)
+
+    convergence: list[dict] = []
+    converged = False
+    gap = math.inf
+    if P.shape[1] == 0 or od.size == 0:
+        v, h, it = np.zeros(len(links)), np.zeros(P.shape[1]), 0
+    else:
+        v, h = loading(bpr_time(np.zeros(len(links)), t0, cap, alpha, gamma))
+        it = 0
+        for it in range(1, max_iter + 1):
+            t = bpr_time(v, t0, cap, alpha, gamma)
+            y, yh = loading(t)
+            total = float(v.sum())
+            gap = float(np.abs(y - v).sum() / total) if total > 0 else math.inf
+            convergence.append({"iteration": it, "gap": gap,
+                                "objective_value": float(v @ t)})
+            if gap < tol:
+                converged = True
+                break
+            v = v + (y - v) / it
+            h = h + (yh - h) / it
+    t = bpr_time(v, t0, cap, alpha, gamma)
+    total_time = float(v @ t)
+    result = {"objective": "sue_probit", "method": method, "sigma": sigma,
+              "link_flows": v, "link_times": t,
+              "total_time": total_time, "total_cost": total_time,
+              "iterations": it, "gap": float(gap), "converged": bool(converged),
+              "objective_value": total_time, "path_flows": h,
+              "path_shares": _path_shares(h, od.size, group),
+              "convergence": convergence}
+    if method == "monte_carlo":
+        result["draws"] = int(draws)
+        result["seed"] = int(seed)
+    return result
+
+
+def _norm_cdf(x: float) -> float:
+    """Standard normal CDF."""
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def path_cost_covariance(path_incidence: np.ndarray, link_times,
+                         sigma: float) -> np.ndarray:
+    """Covariance of probit path costs from shared links.
+
+    The stochastic loader perturbs each link time multiplicatively,
+    ``t_a * (1 + sigma * z_a)`` with independent standard normal ``z_a``, so
+    ``Cov(C_p, C_q) = sigma^2 * sum_{a in p and q} t_a^2``: paths that overlap
+    on a link are positively correlated.
+    """
+    P = np.asarray(path_incidence, dtype=float)
+    times = np.asarray(link_times, dtype=float)
+    variance = (float(sigma) * times) ** 2
+    return (P * variance[:, None]).T @ P
+
+
+def _clark_min(means: np.ndarray, covariance: np.ndarray) -> tuple[float, float, np.ndarray]:
+    """Clark's approximation of the minimum of correlated normals.
+
+    Alternatives are merged two at a time with the exact two-normal moment
+    formulas for the minimum.  The returned weights are the derivative of the
+    approximate expected minimum with respect to each mean, so they are
+    non-negative and sum to one; they are the approximate choice
+    probabilities.  The covariance between the merged minimum and the next
+    alternative is the mixture of the original covariances under those
+    weights.  Exact for two alternatives, a documented approximation beyond
+    that, and order dependent - hence the stable sort by mean.
+    """
+    means = np.asarray(means, dtype=float)
+    n = means.size
+    if n == 0:
+        return 0.0, 0.0, np.zeros(0)
+    order = np.argsort(means, kind="stable")
+    first = int(order[0])
+    m, v = float(means[first]), float(covariance[first, first])
+    weights = np.zeros(n)
+    weights[first] = 1.0
+    for idx in order[1:]:
+        idx = int(idx)
+        mx, vx = float(means[idx]), float(covariance[idx, idx])
+        c = float(weights @ covariance[:, idx])
+        s2 = v + vx - 2.0 * c
+        if s2 <= 1e-15:
+            # Perfectly correlated alternatives: the lower mean wins outright.
+            if mx < m - 1e-12:
+                m, v = mx, vx
+                weights = np.zeros(n)
+                weights[idx] = 1.0
+            continue
+        s = math.sqrt(s2)
+        a = (mx - m) / s
+        pa, pb = _norm_cdf(a), _norm_cdf(-a)
+        ph = math.exp(-0.5 * a * a) / math.sqrt(2.0 * math.pi)
+        new_m = m * pa + mx * pb - s * ph
+        new_v = ((v + m * m) * pa + (vx + mx * mx) * pb
+                 - (m + mx) * s * ph - new_m * new_m)
+        weights = pa * weights
+        weights[idx] += pb
+        m, v = new_m, max(new_v, 0.0)
+    return m, v, weights
+
+
+def _probit_path_flows(P: np.ndarray, od: np.ndarray, group: int,
+                       times: np.ndarray, sigma: float) -> np.ndarray:
+    """Analytical probit loading: Clark path shares instead of sampled draws.
+
+    Path costs are jointly normal with the shared-link covariance from
+    :func:`path_cost_covariance`; each OD's choice probabilities come from
+    :func:`_clark_min`.  Identical paths (the padded path sets of
+    :func:`build_od_network`) are merged into one alternative so a perfectly
+    correlated duplicate cannot make the merge singular; the first occurrence
+    carries the flow, matching the all-or-nothing tie-break.
+    """
+    h = np.zeros(P.shape[1])
+    if od.size == 0 or group <= 0:
+        return h
+    covariance = path_cost_covariance(P, times, sigma)
+    path_times = (P.T @ times).reshape(od.size, group)
+    for i in range(od.size):
+        if od[i] <= 0:
+            continue
+        costs = path_times[i]
+        reps: list[int] = []
+        seen: set[bytes] = set()
+        for p in np.flatnonzero(np.isfinite(costs)):
+            key = P[:, int(p)].tobytes()
+            if key in seen:
+                continue
+            seen.add(key)
+            reps.append(int(p))
+        if not reps:
+            continue
+        mu = costs[reps]
+        cov = covariance[np.ix_(reps, reps)]
+        _, _, probabilities = _clark_min(mu, cov)
+        probabilities = np.clip(probabilities, 0.0, None)
+        total = float(probabilities.sum())
+        if total <= 0:
+            continue
+        for rep, probability in zip(reps, probabilities, strict=True):
+            h[rep] += od[i] * float(probability) / total
+    return h
+
+
 def _distance_km_matrix(lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     """Great-circle distance matrix in km (haversine)."""
     radius = 6371.0088
@@ -610,11 +997,14 @@ def _demand_array(od_matrix, ids: list[str]) -> np.ndarray:
                 a, b = key
                 if a in index and b in index:
                     arr[index[a], index[b]] = float(value)
-        return arr
-    arr = np.asarray(od_matrix, dtype=float)
-    if arr.shape != (n, n):
-        raise ValueError(f"od_matrix must be ({n}, {n}) or a dict keyed by zone pairs")
-    return np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    else:
+        arr = np.asarray(od_matrix, dtype=float)
+        if arr.shape != (n, n):
+            raise ValueError(f"od_matrix must be ({n}, {n}) or a dict keyed by zone pairs")
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+    if np.any(arr < 0):
+        raise ValueError("od_matrix must be non-negative")
+    return arr
 
 
 def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
@@ -626,9 +1016,11 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
     alternatives obtained by re-weighting the first path's links) so the
     returned paths are grouped by OD for :func:`frank_wolfe`.
 
-    ``od_matrix`` (n_zones x n_zones array or ``{(origin, destination): trips}``)
-    replaces the synthetic population/employment demand when given, coupling
-    the assignment to a demand model's T0/T1 matrices.  Missing pairs are zero.
+    ``od_matrix`` optionally supplies an ``(n, n)`` array or
+    ``{(origin, destination): trips}`` mapping aligned to ``zones`` (for example
+    car person-trips from ``DemandResult``).  Positive cells replace the
+    synthetic 1%-of-residents OD flows and zero cells are dropped;
+    ``od_matrix=None`` keeps the original synthetic flows exactly.
     """
     ids = [z["id"] for z in zones]
     n = len(ids)
@@ -715,6 +1107,10 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
         for pos, j in enumerate(avail):
             if not np.isfinite(dist[j]):
                 continue
+            flow = (OD_PER_RESIDENT * float(pop[i]) * float(weights[pos])
+                    if demand is None else float(demand[i, j]))
+            if flow <= 0:
+                continue
             first = path_to(i, j, prev, prev_link)
             if not first:
                 continue
@@ -726,8 +1122,7 @@ def build_od_network(zones: list[dict], cost_matrix, k: int = 2,
             while len(group) < kk:  # pad so every OD owns exactly k paths
                 group.append(first)
             od_pairs.append((ids[i], ids[j]))
-            od_flows.append(float(weights[pos]) if demand is not None
-                            else OD_PER_RESIDENT * float(pop[i]) * float(weights[pos]))
+            od_flows.append(flow)
             paths.extend(group)
     return {"links": links, "paths": paths,
             "od_flows": np.asarray(od_flows, dtype=float), "od_pairs": od_pairs}

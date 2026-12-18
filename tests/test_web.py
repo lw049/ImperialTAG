@@ -1,4 +1,5 @@
 import io
+import json
 import threading
 import zipfile
 from http.server import ThreadingHTTPServer
@@ -286,6 +287,61 @@ def test_export_zip(server):
     names = zf.namelist()
     assert any(n.endswith("report.html") for n in names)
     assert any(n.endswith("ast.json") for n in names)
+
+
+JUNCTION = {
+    "id": "monument", "lost_time_s": 5.0,
+    "approaches": [
+        {"id": "kw_n", "flow_vph": 650, "saturation_vph": 1800, "lanes": 2,
+         "bus_share": 0.08, "pedestrian_crossing_m": 12.0,
+         "conflicting_with": ["kw_s"]},
+        {"id": "kw_s", "flow_vph": 600, "saturation_vph": 1800, "lanes": 2,
+         "bus_share": 0.10, "pedestrian_crossing_m": 12.0,
+         "conflicting_with": ["kw_n"]},
+    ],
+    "stages": [{"id": "kw", "movements": ["kw_n", "kw_s"], "min_green_s": 12}],
+}
+
+
+@pytest.fixture
+def junction_scenario(tmp_path, monkeypatch, toy_scenario):
+    """A scenario with a junction block in an isolated scenarios directory."""
+    scenarios = tmp_path / "scenarios"
+    scenarios.mkdir()
+    monkeypatch.setenv("IMPERIALTAG_SCENARIOS", str(scenarios))
+    payload = {k: v for k, v in toy_scenario.items() if not k.startswith("_")}
+    payload.update(slug="junction-toy", name="Junction Toy", junction=JUNCTION)
+    (scenarios / "junction-toy.json").write_text(json.dumps(payload), encoding="utf-8")
+    plain = {k: v for k, v in toy_scenario.items() if not k.startswith("_")}
+    plain.update(slug="plain-toy", name="Plain Toy")
+    (scenarios / "plain-toy.json").write_text(json.dumps(plain), encoding="utf-8")
+    return "junction-toy"
+
+
+@pytest.mark.parametrize("fmt,expected", [
+    ("sumo", {"junction.nod.xml", "junction.edg.xml", "junction.con.xml",
+              "junction.tll.xml", "junction.rou.xml", "junction.netccfg",
+              "junction.sumocfg"}),
+    ("vissim", {"junction.xml", "junction.demand.csv", "junction_vissim_com.py"}),
+])
+def test_junction_export_route_returns_documents(server, junction_scenario, fmt, expected):
+    r = requests.get(server + "/api/junction/export", timeout=30,
+                     params={"scenario": junction_scenario, "format": fmt})
+    assert r.status_code == 200, r.text
+    assert r.headers["Content-Type"] == "application/zip"
+    names = {name.split("/", 1)[1] for name in zipfile.ZipFile(io.BytesIO(r.content)).namelist()}
+    assert names == expected
+
+
+def test_junction_export_route_rejects_bad_requests(server, junction_scenario):
+    assert requests.get(server + "/api/junction/export", timeout=30).status_code == 400
+    assert requests.get(server + "/api/junction/export", timeout=30,
+                        params={"scenario": junction_scenario,
+                                "format": "quadrature"}).status_code == 400
+    assert requests.get(server + "/api/junction/export", timeout=30,
+                        params={"scenario": "plain-toy", "format": "sumo"}).status_code == 404
+    assert requests.get(server + "/api/junction/export", timeout=30,
+                        params={"scenario": "..%2Fwlo", "format": "sumo"}).status_code == 404
 
 
 # ---------------------------------------------------------------------------

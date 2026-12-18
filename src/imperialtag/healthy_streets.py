@@ -277,8 +277,8 @@ def _evaluate_metrics(data: dict) -> dict:
             complete = False
         metric_rows[metric] = {
             "name": METRICS[metric],
-            "existing_score": None if is_na(existing_scores[index]) else int(base),
-            "proposed_score": None if is_na(proposed_scores[index]) else int(proposed),
+            "existing_score": None if is_na(existing_scores[index]) else round(base, 3),
+            "proposed_score": None if is_na(proposed_scores[index]) else round(proposed, 3),
             "existing_adjusted": base,
             "proposed_adjusted": proposed_effective,
             "zero_capable": metric in ZERO_METRICS,

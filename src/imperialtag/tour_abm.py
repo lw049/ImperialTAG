@@ -471,7 +471,7 @@ def av_escort_tour(home_km: float, dropoffs_km: Sequence[float],
     if not dropoffs:
         raise ValueError("at least one drop-off is required")
     direct_route = [home_km, *dropoffs]
-    direct_km = sum(abs(b - a) for a, b in zip(direct_route, direct_route[1:]))
+    direct_km = sum(abs(b - a) for a, b in zip(direct_route, direct_route[1:], strict=False))
     av_km = direct_km + (abs(dropoffs[-1] - home_km) if return_to_depot else 0.0)
     solo_km = sum(abs(d - home_km) for d in dropoffs)
     return _vkm_accounting(av_km, av_km - direct_km, solo_km, co2_g_per_km)

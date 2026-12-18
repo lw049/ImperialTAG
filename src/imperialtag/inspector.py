@@ -24,8 +24,8 @@ from .cba import (discount_factors, discount_schedule, discount_segments,
                   ramp_profile)
 from .distribution import furness, trip_ends
 from .generalised_cost import MODES, PURPOSES, generalised_cost, vot_gbp_per_hour
-from .nested_logit import (DEFAULT_NESTS, compensating_variation, inclusive_values,
-                           mnl_logsum)
+from .nested_logit import (compensating_variation, inclusive_values, mnl_logsum,
+                           resolve_nests)
 
 
 def _num(value, digits: int = 6):
@@ -146,14 +146,15 @@ def trace_od(run: dict, origin: str, destination: str, purpose: str = "commute",
         "units": "GBP per trip",
     })
 
-    iv0 = inclusive_values(utilities_base, DEFAULT_NESTS, mu)
-    iv1 = inclusive_values(utilities_scheme, DEFAULT_NESTS, mu)
+    nests = resolve_nests(values)
+    iv0 = inclusive_values(utilities_base, nests, mu)
+    iv1 = inclusive_values(utilities_scheme, nests, mu)
     steps.append({
         "n": 3, "id": "nests", "title": "Mode utilities and nest inclusive values",
         "formula": "V_m = -lambda*GC_m; IV_nest = ln sum_{m in nest} exp(V_m/mu)",
         "inputs": {"utilities_base": {m: _num(v) for m, v in utilities_base.items()},
                    "utilities_scheme": {m: _num(v) for m, v in utilities_scheme.items()},
-                   "nests": {k: list(v) for k, v in DEFAULT_NESTS.items()}},
+                   "nests": {k: list(v) for k, v in nests.items()}},
         "result": (f"IV base {({k: round(v, 4) for k, v in iv0.items()})} -> "
                    f"scheme {({k: round(v, 4) for k, v in iv1.items()})}"),
         "units": "utils",
@@ -183,7 +184,7 @@ def trace_od(run: dict, origin: str, destination: str, purpose: str = "commute",
     roh = float(0.5 * (T0[i, j] + T1[i, j]) * (C0[i, j] - C1[i, j]))
     mnl_cv = float((mnl_logsum(utilities_scheme) - mnl_logsum(utilities_base)) / lam)
     nl_cv = float(compensating_variation(utilities_base, utilities_scheme,
-                                        DEFAULT_NESTS, mu, lam))
+                                        nests, mu, lam))
     avg_trips = float(0.5 * (T0[i, j] + T1[i, j]))
     steps.append({
         "n": 5, "id": "welfare", "title": "Welfare: Rule of a Half vs exact CV",

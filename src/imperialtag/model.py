@@ -7,10 +7,11 @@ import math
 import numpy as np
 
 from .config import ScenarioError, scenario_services, scenario_zones
-from .data_pipeline import is_cached, load_dataset
+from .data_pipeline import (is_cached, load_bus_delays, load_dataset,
+                            load_observed_counts, load_stats19)
 from .distribution import _cost_stack, _extended_cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
-                               healthy_streets_adjusted_values)
+                               healthy_streets_adjusted_values, mode_index)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
 from .safety import safety_report
 from .junction import apply_capacity_restraint, capacity_restraint, junction_from_dict
@@ -125,6 +126,229 @@ def _apply_appraisal_plugins(scenario: dict, appraisal: dict) -> dict:
     if results:
         appraisal["plugins"] = results
     return appraisal
+
+def _specialist_reports(scenario: dict) -> dict:
+    """Optional junction, validation and safety engines from scenario blocks.
+
+    Each block runs only when the scenario supplies its inputs, so the default
+    appraisal is unchanged.  A malformed block records its error in the block
+    instead of aborting the appraisal.
+    """
+    out: dict = {"junction": None, "validation": None, "safety": None}
+    if scenario.get("junction"):
+        try:
+            from .junction import analyse_junction, junction_from_dict
+
+            block = scenario["junction"]
+            out["junction"] = analyse_junction(
+                junction_from_dict(block),
+                window_h=float(block.get("window_h", 1.0)))
+        except Exception as exc:  # noqa: BLE001 - surfaced in the result
+            out["junction"] = {"error": f"{type(exc).__name__}: {exc}"}
+    if scenario.get("validation"):
+        try:
+            from .validation import validation_report
+
+            payload = scenario["validation"]
+            out["validation"] = validation_report(
+                counts=payload.get("counts"), bus_delay=payload.get("bus_delay"),
+                capacities=payload.get("capacities"))
+        except Exception as exc:  # noqa: BLE001
+            out["validation"] = {"error": f"{type(exc).__name__}: {exc}"}
+    if scenario.get("safety"):
+        try:
+            from .safety import safety_report
+
+            out["safety"] = safety_report(scenario["safety"])
+        except Exception as exc:  # noqa: BLE001
+            out["safety"] = {"error": f"{type(exc).__name__}: {exc}"}
+    return out
+
+
+LINK_MATCH_RULE = ("link ids are compared case- and whitespace-insensitively as "
+                   "'origin->destination' (=> and the arrow character normalise to ->); "
+                   "a record may give link_id or origin plus destination")
+
+
+def _link_key(value) -> str:
+    """Normalised link id for matching observed counts to assigned links."""
+    text = str(value or "").strip().lower().replace("→", "->").replace("=>", "->")
+    return text.replace(" ", "")
+
+
+def _match_observed_counts(counts: dict, link_flows: dict[str, float]) -> dict:
+    """Validate observed counts against assigned link flows where ids match.
+
+    Matching follows :data:`LINK_MATCH_RULE`; records whose id is missing or
+    not in the assignment network are skipped and listed under ``unmatched``.
+    When nothing matches the block reports ``status='skipped'`` instead of
+    raising, so a scenario with unrelated count ids still appraises.
+    """
+    by_key = {_link_key(link_id): float(flow)
+              for link_id, flow in (link_flows or {}).items()}
+    modelled, observed, labels = [], [], []
+    matched: list[str] = []
+    unmatched: list[str] = []
+    for link in counts.get("links") or []:
+        link_id = str(link.get("link_id") or "")
+        key = _link_key(link_id)
+        if not key or key not in by_key:
+            unmatched.append(link_id or str(link.get("label") or "?"))
+            continue
+        modelled.append(by_key[key])
+        observed.append(float(link.get("observed") or 0.0))
+        labels.append(str(link.get("label") or link_id))
+        matched.append(link_id)
+    block: dict = {"id_rule": LINK_MATCH_RULE, "matched": matched,
+                   "unmatched": sorted(set(unmatched))}
+    if not modelled:
+        block.update({"status": "skipped",
+                      "reason": "no observed link ids match the assigned network"})
+        return block
+    from .validation import validate_counts
+
+    block.update(validate_counts(modelled, observed, labels))
+    return block
+
+
+def _observed_bus_validation(buses: dict, junction: dict | None) -> dict | None:
+    """Benchmark bus delay; a junction supplies the peak measurement.
+
+    Junction flows are a peak-hour model, so its average bus delay (queue plus
+    dwell, seconds per bus) replaces the peak row in minutes.  Observed rows
+    keep the other periods, and the TfL forecast defaults apply when no
+    forecast column was supplied.
+    """
+    modelled = dict(buses.get("modelled_min") or {})
+    forecast = dict(buses.get("forecast_min") or {})
+    junction_peak = None
+    if junction and "error" not in junction:
+        seconds = (junction.get("bus") or {}).get("average_bus_delay_s")
+        if seconds is not None:
+            junction_peak = round(float(seconds) / 60.0, 4)
+            modelled["peak"] = junction_peak
+    if not modelled:
+        return None
+    from .validation import benchmark_bus_delay
+
+    return {"modelled_min": modelled, "forecast_min": forecast,
+            "junction_peak_min": junction_peak,
+            "junction_supplied_peak": junction_peak is not None,
+            "benchmark": benchmark_bus_delay(modelled, forecast)}
+
+
+# Casualty group -> modelled mode, by substring of the group label.
+_GROUP_MODE_HINTS = (("ped", "walk"), ("walk", "walk"), ("cycl", "cycle"),
+                     ("bus", "bus"), ("rail", "rail"), ("train", "rail"),
+                     ("tube", "rail"), ("metro", "rail"))
+
+
+def _group_mode(group: str) -> str:
+    text = str(group or "").lower()
+    for hint, mode in _GROUP_MODE_HINTS:
+        if hint in text:
+            return mode
+    return "car"
+
+
+def _observed_casualty_risk(stats: dict, demand, scenario: dict) -> tuple[dict, dict | None]:
+    """Casualty risk by STATS19 user group with a documented exposure proxy.
+
+    Exposure is daily person-trips by mode in the scheme case: each casualty
+    group maps to walk/cycle/bus/rail/car, groups with no modelled mode get the
+    mean mode trips, and ``scenario['observed']['exposure_by_group']`` overrides
+    any group.  Trips are a transparent proxy for risk comparisons, not
+    vehicle-km.
+    """
+    override: dict[str, float] = {}
+    observed = (scenario or {}).get("observed")
+    if isinstance(observed, dict) and isinstance(observed.get("exposure_by_group"), dict):
+        for group, value in observed["exposure_by_group"].items():
+            try:
+                override[str(group)] = float(value)
+            except (TypeError, ValueError):
+                continue  # config validation reports this for loaded scenarios
+    shares = dict(getattr(demand, "mode_share_scheme", None) or {}) if demand is not None else {}
+    totals = dict(getattr(demand, "totals", None) or {}) if demand is not None else {}
+    trips = float(totals.get("trips_scheme_daily", 0.0) or 0.0)
+    mode_trips = {str(mode): max(float(share), 0.0) * trips
+                  for mode, share in shares.items()}
+    mean_trips = (sum(mode_trips.values()) / len(mode_trips)) if mode_trips else max(trips, 1.0)
+
+    exposure: dict[str, float] = {}
+    for casualty in stats.get("casualties") or []:
+        group = str(casualty.get("group", "Unknown"))
+        if group not in exposure:
+            exposure[group] = (mode_trips.get(_group_mode(group), mean_trips)
+                               or mean_trips or 1.0)
+    exposure.update(override)
+
+    basis = {
+        "basis": ("daily person-trips by mode in the scheme case: each casualty group "
+                  "maps to walk/cycle/bus/rail/car; groups with no modelled mode get the "
+                  "mean mode trips; scenario observed.exposure_by_group wins"),
+        "trips_scheme_daily": trips,
+        "mode_trips": {mode: round(value, 4) for mode, value in sorted(mode_trips.items())},
+        "overridden": sorted(override),
+    }
+    casualties = stats.get("casualties") or []
+    if not casualties:
+        return basis, None
+    from .safety import casualty_risk
+
+    try:
+        return basis, casualty_risk(casualties, exposure)
+    except ValueError as exc:
+        return basis, {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _observed_data(scenario: dict | None = None, demand=None,
+                   junction: dict | None = None,
+                   link_flows: dict[str, float] | None = None) -> dict:
+    """Observed counts, bus delays and a STATS19 summary for the appraisal.
+
+    Each dataset follows the documented precedence
+    ``scenario['observed'][name]`` > cached dataset > deterministic fallback.
+    Loaded with ``write_fallback=False``, so a model run never mutates
+    data/cache.  The same block auto-wires the evidence into the appraisal:
+    matched link counts into GEH validation, bus delays into the TfL benchmark
+    and STATS19 casualties into casualty risk by user group.
+    """
+    scenario = scenario or {}
+    counts = load_observed_counts(write_fallback=False, scenario=scenario)
+    buses = load_bus_delays(write_fallback=False, scenario=scenario)
+    stats = load_stats19(write_fallback=False, scenario=scenario)
+    by_group: dict[str, int] = {}
+    by_severity: dict[str, int] = {}
+    for casualty in stats.get("casualties") or []:
+        group = str(casualty.get("group", "Unknown"))
+        severity = str(casualty.get("severity", "unknown"))
+        by_group[group] = by_group.get(group, 0) + 1
+        by_severity[severity] = by_severity.get(severity, 0) + 1
+    validation_block = {"counts": _match_observed_counts(counts, link_flows or {}),
+                        "bus_delay": _observed_bus_validation(buses, junction)}
+    exposure, casualty_risk_block = _observed_casualty_risk(stats, demand, scenario)
+    bus_benchmark = (validation_block.get("bus_delay") or {}).get("benchmark") or {}
+    return {
+        "traffic_counts": counts,
+        "bus_delays": buses,
+        "stats19": {"status": stats.get("status"), "counts": stats.get("counts"),
+                    "by_group": by_group, "by_severity": by_severity},
+        "validation": validation_block,
+        "casualty_risk": casualty_risk_block,
+        "exposure": exposure,
+        "summary": {
+            "count_sites": len(counts.get("observed") or []),
+            "count_sites_matched": len((validation_block.get("counts") or {}).get("matched") or []),
+            "bus_periods": sorted((buses.get("modelled_min") or {}).keys()),
+            "bus_benchmark_passed": bus_benchmark.get("passed"),
+            "collisions": (stats.get("counts") or {}).get("collisions", 0),
+            "casualties": (stats.get("counts") or {}).get("casualties", 0),
+            "ksi": (stats.get("counts") or {}).get("ksi", 0),
+            "casualty_groups": len((casualty_risk_block or {}).get("groups") or {}),
+        },
+        "ready_for": ["validate_counts", "benchmark_bus_delay", "casualty_risk"],
+    }
 
 
 def run_model(scenario: dict, use_osm: bool = True) -> dict:
@@ -267,16 +491,30 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                             "cost_factors": junction_factors}
     junction_links_restrained = 0
     assignment_mode = str(curriculum.get("assignment", "both")).lower()
+    link_flows: dict[str, float] = {}
     if assignment_mode == "off":
         assignment_block: dict = {"enabled": False, "requested": assignment_mode}
     else:
         try:
             from .assignment import (build_od_network, class_share_summary,
-                                     column_generation, displaced_car_traffic,
+                                     column_generation, dial, displaced_car_traffic,
                                      frank_wolfe, multi_class_msa,
-                                     price_of_anarchy, stochastic_user_equilibrium)
+                                     price_of_anarchy, stochastic_user_equilibrium,
+                                     stochastic_user_equilibrium_probit)
+            # Feed the demand model's car OD into the assignment network instead
+            # of the synthetic 1%-of-residents flows.
+            commute_arrays = demand.purposes["commute"]["arrays"]
+            car_col = mode_index("car")
+            occupancy = max(float(values.get("car_occupancy", 1.2)), 1e-9)
+            od_vehicles = np.nan_to_num(
+                commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col] / occupancy,
+                nan=0.0, posinf=0.0, neginf=0.0)
+            od_source = "demand.commute.car"
+            if float(od_vehicles.sum()) <= 0:
+                od_vehicles, od_source = None, "synthetic"
             network = build_od_network(base_zones, C1, k=2,
-                                       speed_kmh=float(values.get("car_speed_kmh", 30.0)))
+                                       speed_kmh=float(values.get("car_speed_kmh", 30.0)),
+                                       od_matrix=od_vehicles)
             if junction_factors:
                 before = [link.t0 for link in network["links"]]
                 network["links"] = apply_capacity_restraint(network["links"], junction_factors)
@@ -284,27 +522,55 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                     1 for old, link in zip(before, network["links"]) if old != link.t0)
             ue = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="ue", max_iter=100, tol=1e-5)
+            link_flows = {link.id: float(flow)
+                          for link, flow in zip(network["links"], ue["link_flows"], strict=True)}
             so = frank_wolfe(network["links"], network["paths"], network["od_flows"],
                              objective="so", max_iter=100, tol=1e-5)
+            dial_result = dial(network["links"], network["paths"], network["od_flows"],
+                               theta=float(values.get("dial_theta", 1.0)),
+                               max_iter=50, tol=1e-4)
+            probit = stochastic_user_equilibrium_probit(
+                network["links"], network["paths"], network["od_flows"],
+                sigma=float(values.get("probit_sigma", 0.15)),
+                draws=int(values.get("probit_draws", 8)),
+                seed=int(values.get("probit_seed", 2026)), max_iter=50, tol=1e-4,
+                method=str(values.get("probit_method", "monte_carlo")))
+            # 500 MSA iterations no longer converge on the demand-coupled OD;
+            # 2000 reaches the 1e-3 fixed-point tolerance on the benchmark set.
             sue = stochastic_user_equilibrium(
                 network["links"], network["paths"], network["od_flows"],
-                theta=float(values.get("sue_theta", 1.0)), max_iter=500, tol=1e-3)
+                theta=float(values.get("sue_theta", 1.0)), max_iter=2000, tol=1e-3)
 
             def _summary(res: dict) -> dict:
                 out = {k: res.get(k) for k in
                        ("objective", "total_time", "total_cost", "iterations",
                         "gap", "converged", "objective_value", "gap_history")}
-                if "theta" in res:
-                    out["theta"] = res["theta"]
+                for key in ("theta", "sigma", "draws", "seed", "method"):
+                    if key in res:
+                        out[key] = res[key]
                 if "expected_min_cost" in res:
                     out["expected_min_cost"] = res["expected_min_cost"]
+                raw_shares = res.get("path_shares")
+                shares = [] if raw_shares is None else [float(s) for s in raw_shares]
+                out["path_share_summary"] = {
+                    "paths": len(shares),
+                    "max": round(max(shares), 6) if shares else 0.0,
+                    "mean": round(sum(shares) / len(shares), 6) if shares else 0.0,
+                    "top": [round(s, 6) for s in sorted(shares, reverse=True)[:5]],
+                }
+                out["convergence"] = res.get("convergence")
                 return out
 
             assignment_block = {
                 "enabled": True, "requested": assignment_mode,
+                "od_source": od_source,
                 "links": len(network["links"]), "paths": len(network["paths"]),
                 "od_pairs": len(network.get("od_pairs", [])),
-                "ue": _summary(ue), "so": _summary(so), "sue": _summary(sue),
+                "link_flows": {link.id: float(flow) for link, flow in
+                               zip(network["links"], ue["link_flows"], strict=True)},
+                "ue": _summary(ue), "so": _summary(so),
+                "dial": _summary(dial_result), "probit": _summary(probit),
+                "sue": _summary(sue),
                 "price_of_anarchy": price_of_anarchy(ue, so),
                 "sue_vs_ue_total_time_pct": (
                     round((sue["total_time"] - ue["total_time"]) / ue["total_time"] * 100.0, 4)
@@ -333,12 +599,10 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 }
             # Displaced traffic: reassign the car share of the demand OD matrices
             # on the base and scheme networks and diff the link flows.
-            car_col = MODES.index("car")
-            commute = demand.purposes["commute"]["arrays"]
-            base_car = commute["T0"] * commute["p0"][:, :, car_col]
-            scheme_car = commute["T1"] * commute["p1"][:, :, car_col]
             assignment_block["displaced_traffic"] = displaced_car_traffic(
-                base_zones, C0, C1, base_car, scheme_car, k=2,
+                base_zones, C0, C1,
+                commute_arrays["T0"] * commute_arrays["p0"][:, :, car_col],
+                commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col], k=2,
                 speed_kmh=float(values.get("car_speed_kmh", 30.0)),
                 occupancy=float(values.get("car_occupancy", 1.0)))
         except Exception as exc:  # parallel module may still be landing
@@ -357,6 +621,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     scenario = dict(scenario)
     scenario["_access_change_pct"] = access_change_pct
     scenario["_healthy_streets"] = healthy
+    observed_stats19 = load_stats19(write_fallback=False)
+    scenario["_observed_casualties"] = observed_stats19.get("casualties") or []
     appraisal = appraise(scenario, demand, base_model, scheme_model, equity_flags)
     appraisal["advanced"] = _advanced_appraisal(scenario, demand, base_model, scheme_model,
                                                 base_zones, scheme_zones, appraisal)
@@ -423,6 +689,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                           "in_scheme": bool(sv.get("in_scheme", True)),
                           "policy_target": bool(sv.get("policy_target", False))})
 
+    specialists = _specialist_reports(scenario)
     return {
         "scenario": scenario,
         "demand": demand,
@@ -441,9 +708,14 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
         "healthy_streets": healthy,
-        "safety": safety,
+        "safety": safety if safety is not None else specialists["safety"],
         "curriculum": curriculum_block,
         "assignment": assignment_block,
+        "observed_data": _observed_data(scenario, demand=demand,
+                                         junction=specialists["junction"],
+                                         link_flows=link_flows),
+        "junction": specialists["junction"],
+        "validation": specialists["validation"],
     }
 
 
@@ -453,7 +725,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
 def _nested_logit_report(demand, base_model, scheme_model, values: dict) -> dict:
     mu = float(values.get("nest_mu", 0.5))
     lam = float(values["logit_lambda"])
-    nests = nested_logit.DEFAULT_NESTS
+    nests = nested_logit.resolve_nests(values)
     # The opt-in nested-active demand carries walk, so mirror its alternative
     # set here; the default demand has the core modes only.
     modes = list(demand.modes)

@@ -23,8 +23,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
 from . import __version__
-from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
-from .config import (SLUG_RE, ScenarioError, apply_overrides, load_scenario,
+from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, teaching, tour_abm
+from .config import (PROJECT_ROOT, SLUG_RE, ScenarioError, apply_overrides, load_scenario,
                      normalise_scenario, outputs_dir, save_scenario, scenarios_dir,
                      validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
@@ -48,6 +48,8 @@ _CACHE_MAX_BYTES = 64 * 1024 * 1024
 _CACHE_MAX_ENTRIES = 16
 _STUDIO_LOCK = threading.Lock()
 _RUN_LOCK = threading.RLock()
+# slug -> scenario file, rebuilt only when the scenario directory changes.
+_SCENARIO_INDEX: dict = {}
 _SUMMARY_CACHE: dict[str, dict] = {}
 _SUGGEST_CACHE: dict[str, list] = {}
 # Background appraisal jobs: each finished entry holds a full result, so only
@@ -141,16 +143,38 @@ def _scenario_file(slug: str) -> Path:
     return scenarios_dir() / f"{slug}.json"
 
 
-def _find_scenario(slug: str) -> Path | None:
-    """Scenario file holding ``slug``; its file name need not match the slug."""
-    for path in sorted(scenarios_dir().glob("*.json")):
+def _scenario_index() -> dict[str, Path]:
+    """slug -> scenario file, rebuilt only when the directory changes.
+
+    Write paths clear the cache; a file edited outside the app keeps its slug,
+    so the directory mtime is enough to notice added or removed files.
+    """
+    directory = scenarios_dir()
+    try:
+        stamp = directory.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    cached = _SCENARIO_INDEX
+    if cached.get("stamp") == stamp and cached.get("dir") == str(directory):
+        return cached["by_slug"]
+    by_slug: dict[str, Path] = {}
+    for path in sorted(directory.glob("*.json")):
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(raw, dict) and raw.get("slug") == slug:
-            return path
-    return None
+        if not isinstance(raw, dict):
+            continue
+        slug = raw.get("slug")
+        if isinstance(slug, str) and slug and slug not in by_slug:
+            by_slug[slug] = path
+    _SCENARIO_INDEX.update({"stamp": stamp, "dir": str(directory), "by_slug": by_slug})
+    return by_slug
+
+
+def _find_scenario(slug: str) -> Path | None:
+    """Scenario file holding ``slug``; its file name need not match the slug."""
+    return _scenario_index().get(str(slug))
 
 
 def _existing_scenario_file(slug: str) -> Path:
@@ -277,6 +301,7 @@ def create_scenario(raw) -> dict:
         save_scenario(scenario, path)
         _evict(slug)
         _SUMMARY_CACHE.pop(slug, None)
+        _SCENARIO_INDEX.clear()
     with _RUN_LOCK:
         result = evaluate(slug, {})
         out_dir = outputs_dir() / slug
@@ -315,6 +340,7 @@ def clone_scenario(source_slug: str, payload: dict) -> dict:
         save_scenario(scenario, dest)
     _evict(new_slug)
     _SUMMARY_CACHE.pop(new_slug, None)
+    _SCENARIO_INDEX.clear()
     return {"slug": new_slug, "name": new_name,
             "scenario": {k: v for k, v in scenario.items() if not k.startswith("_")}}
 
@@ -328,9 +354,12 @@ def delete_scenario(slug: str) -> dict:
             raise ApiError(404, f"Scenario not found: {slug}")
         path.unlink()
         with _RUN_LOCK:  # wait for an in-flight export of this folder
-            shutil.rmtree(outputs_dir() / slug, ignore_errors=True)
+            # A concurrent create may have re-used the slug; keep its outputs.
+            if not path.exists():
+                shutil.rmtree(outputs_dir() / slug, ignore_errors=True)
     _evict(slug)
     _SUMMARY_CACHE.pop(slug, None)
+    _SCENARIO_INDEX.clear()
     return {"deleted": slug}
 
 
@@ -572,7 +601,7 @@ def _bid_rent_market(scenario: dict) -> dict:
     zones = [bid_rent.Zone(id=z["id"], accessibility=10.0 * w / top,
                            supply=max(1.0, float(z.get("population", 0)) / 1000.0),
                            cost=0.0, base_rent=0.0)
-             for z, w in zip(zones_raw, weights)]
+             for z, w in zip(zones_raw, weights, strict=True)]
     total_supply = sum(z.supply for z in zones)
     bidders = [bid_rent.Bidder("households", wtp_base=12.0, wtp_access=4.0,
                               demand=0.6 * total_supply),
@@ -647,6 +676,44 @@ def research_tool(tool: str, slug: str) -> dict:
         "available": available,
         "gaps": flyvbjerg_audit.governance_gaps(available),
     }
+
+
+JUNCTION_EXPORT_FORMATS = frozenset({"sumo", "vissim"})
+
+
+def junction_export(slug: str, fmt: str) -> dict[str, str]:
+    """Named SUMO or VISSIM/Viswalk documents for a scenario's junction block.
+
+    Everything is generated in memory from the scenario's ``junction`` block
+    (nothing is written to disk).  Documents are named after ``junction`` so
+    the SUMO netconvert/sumo configs and the VISSIM COM template reference the
+    files in the same archive.
+    """
+    fmt = str(fmt or "").strip().lower()
+    if fmt not in JUNCTION_EXPORT_FORMATS:
+        raise ApiError(400, "Query parameter 'format' must be 'sumo' or 'vissim'")
+    _scenario_file(slug)  # reject path separators before touching the filesystem
+    scenario = load_scenario(slug)
+    block = scenario.get("junction")
+    if not isinstance(block, dict) or not block:
+        raise ApiError(404, f"Scenario '{slug}' has no junction block to export")
+    from .junction import junction_from_dict
+
+    junction = junction_from_dict(block)
+    if fmt == "sumo":
+        from .junction_sumo import (FILE_SUFFIXES, export_sumo, netconvert_config,
+                                    sumo_config)
+
+        docs = {f"junction{FILE_SUFFIXES[key]}": text
+                for key, text in export_sumo(junction).items()}
+        docs["junction.netccfg"] = netconvert_config("junction")
+        docs["junction.sumocfg"] = sumo_config("junction")
+    else:
+        from .junction_vissim import FILE_SUFFIXES, export_vissim
+
+        docs = {f"junction{FILE_SUFFIXES[key]}": text
+                for key, text in export_vissim(junction).items()}
+    return docs
 
 
 def _tile_in_uk(z: int, x: int, y: int) -> bool:
@@ -773,6 +840,38 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._error(400, str(exc))
                 return self._json(200, trace)
+            if path == "/api/junction/export":
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                fmt = (query.get("format", ["sumo"])[0] or "sumo").strip().lower()
+                if not slug:
+                    return self._error(400, "Query parameter 'scenario' is required")
+                return self._junction_export(slug, fmt)
+            if path == "/api/teaching":
+                return self._json(200, teaching.catalogue())
+            if path.startswith("/api/teaching/"):
+                topic = unquote(path[len("/api/teaching/"):]).strip("/")
+                query = parse_qs(urlparse(self.path).query)
+                slug = (query.get("scenario", [""])[0] or "").strip()
+                if not slug:
+                    return self._error(400, "Query parameter 'scenario' is required")
+                level = (query.get("level", ["foundation"])[0] or "foundation").strip()
+                purpose = (query.get("purpose", ["commute"])[0] or "commute").strip()
+                result = evaluate(slug, {})
+                pair = ((result.get("advanced") or {}).get("inspector") or {}).get("default_pair") or {}
+                origin = (query.get("origin", [pair.get("origin", "")])[0] or "").strip()
+                destination = (query.get("destination", [pair.get("destination", "")])[0] or "").strip()
+                trace = None
+                if origin and destination:
+                    try:
+                        trace = trace_od(result["_run"], origin, destination, purpose)
+                    except ValueError as exc:
+                        return self._error(400, str(exc))
+                try:
+                    lesson = teaching.lesson(topic, level, result=result, trace=trace)
+                except ValueError as exc:
+                    return self._error(404, str(exc))
+                return self._json(200, lesson)
             if path.startswith("/api/research/"):
                 tool = path[len("/api/research/"):].strip("/")
                 query = parse_qs(urlparse(self.path).query)
@@ -795,6 +894,15 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - surfaced to the UI
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
+    def _discard_body(self) -> None:
+        """Consume a small request body so closing cannot reset the client."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            return
+        if 0 < length <= 2_000_000:
+            self.rfile.read(length)
+
     def _read_json(self, limit: int = 2_000_000):
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -812,9 +920,11 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         path = api_version_path(urlparse(self.path).path)
         if not self._local_host():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Request Host is not local")
         if self._cross_origin():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
         if not writes_allowed(self.client_address[0],
@@ -880,9 +990,11 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:  # noqa: N802
         path = api_version_path(urlparse(self.path).path)
         if not self._local_host():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Request Host is not local")
         if self._cross_origin():
+            self._discard_body()
             self.close_connection = True
             return self._error(403, "Cross-origin request rejected")
         if not writes_allowed(self.client_address[0],
@@ -904,6 +1016,20 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
             return self._error(500, f"{type(exc).__name__}: {exc}")
 
     # -- static and export --------------------------------------------------
+    def _junction_export(self, slug: str, fmt: str) -> None:
+        """ZIP the in-memory SUMO or VISSIM documents for a junction block."""
+        try:
+            documents = junction_export(slug, fmt)
+        except (KeyError, TypeError, ValueError) as exc:  # malformed junction schema
+            return self._error(400, f"Invalid junction block: {exc}")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, text in documents.items():
+                zf.writestr(f"{fmt}/{name}", text)
+        return self._send(200, buf.getvalue(), "application/zip",
+                          {"Content-Disposition":
+                           f'attachment; filename="imperialtag-{slug}-junction-{fmt}.zip"'})
+
     def _static(self, rel: str) -> None:
         rel = unquote(rel).replace("\\", "/")
         target = (STATIC_DIR / rel).resolve()
