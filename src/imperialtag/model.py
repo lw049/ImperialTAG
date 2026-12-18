@@ -6,12 +6,13 @@ import math
 
 import numpy as np
 
-from .config import scenario_services, scenario_zones
+from .config import ScenarioError, scenario_services, scenario_zones
 from .data_pipeline import is_cached, load_dataset
 from .distribution import _cost_stack, _extended_cost_stack, build_demand
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
+from .safety import safety_report
 from .junction import apply_capacity_restraint, capacity_restraint, junction_from_dict
 from .place_based import place_based_analysis
 from .spatial import (WalkNetwork, equity_severance_audit, hansen_accessibility,
@@ -136,6 +137,11 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     values = scenario["assumptions"]["values"]
     hs_block = scenario.get("healthy_streets")
     healthy = evaluate_healthy_streets(hs_block) if hs_block else None
+    safety_block = scenario.get("safety")
+    try:
+        safety = safety_report(safety_block) if safety_block else None
+    except ValueError as exc:
+        raise ScenarioError(f"invalid 'safety' block: {exc}") from exc
 
     walk = build_walk_network(scenario, use_osm=use_osm)
     cycle_enabled = (any(sv.get("mode") == "cycle" for sv in scenario["services"])
@@ -212,6 +218,39 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         except Exception as exc:  # parallel module may still be landing
             curriculum_block["lutm"] = {"error": f"{type(exc).__name__}: {exc}"}
 
+    # CIVE70120: agent-based demand engine when enabled. It synthesises a
+    # household population from the zones and validates its commute OD against
+    # the gravity demand rather than silently replacing it.
+    if curriculum.get("abm_demand"):
+        try:
+            from .tour_abm import (abm_od_matrix, allocate_household_tours,
+                                   synthetic_population, validate_population)
+            # Household records only: tours derive from them, and the
+            # per-person list would be ~500 MB on a million-person scenario.
+            population = synthetic_population(base_zones, include_people=False)
+            tours = allocate_household_tours(population)
+            od = abm_od_matrix(base_zones, tours)
+            order = [od["zones"].index(zid) for zid in demand.zone_ids]
+            abm = np.array(od["matrix"])[np.ix_(order, order)].ravel()
+            gravity = np.asarray(demand.purposes["commute"]["arrays"]["T1"],
+                                 dtype=float).ravel()
+            agreement_corr = (float(np.corrcoef(abm, gravity)[0, 1])
+                              if abm.std() > 0 and gravity.std() > 0 else 0.0)
+            gravity_total = float(gravity.sum())
+            curriculum_block["abm_demand"] = {
+                "households": len(population["households"]),
+                "people": sum(int(h["size"]) for h in population["households"]),
+                "tours": od["tours"],
+                "validation": validate_population(population, base_zones),
+                "gravity_agreement": {
+                    "correlation": round(agreement_corr, 4),
+                    "total_ratio": (round(float(abm.sum()) / gravity_total, 4)
+                                    if gravity_total > 0 else 0.0),
+                },
+            }
+        except Exception as exc:  # a research engine must not break an appraisal
+            curriculum_block["abm_demand"] = {"error": f"{type(exc).__name__}: {exc}"}
+
     # CIVE70120: WP1/WP2 assignment and the Price of Anarchy on the commute OD.
     # v2.3: an optional scenario "junction" block restrains link travel times by
     # its approach cost factors (matched on link id or head node).
@@ -254,7 +293,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             def _summary(res: dict) -> dict:
                 out = {k: res.get(k) for k in
                        ("objective", "total_time", "total_cost", "iterations",
-                        "gap", "converged", "objective_value")}
+                        "gap", "converged", "objective_value", "gap_history")}
                 if "theta" in res:
                     out["theta"] = res["theta"]
                 if "expected_min_cost" in res:
@@ -402,6 +441,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
         "healthy_streets": healthy,
+        "safety": safety,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
     }

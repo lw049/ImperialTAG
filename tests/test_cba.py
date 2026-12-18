@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 from imperialtag.cba import (build_sdi, discount_factors, discount_schedule,
-                             discount_segments, monte_carlo, rule_of_half,
-                             tornado, vfm_rating)
+                             discount_segments, monte_carlo, optimism_bias_check,
+                             risk_register, rule_of_half, tornado, vfm_rating)
 from imperialtag.model import run_model
-from imperialtag.params import DISCOUNT_VINTAGES
+from imperialtag.params import DISCOUNT_VINTAGES, PARAMETERS
 
 
 def test_green_book_discount_factors():
@@ -169,6 +169,69 @@ def test_discount_segments_truncate_at_the_horizon():
     assert discount_segments(DISCOUNT_VINTAGES["legacy"], 60) == [[30.0, 0.035], [60.0, 0.03]]
 
 
+def test_vot_uprating_switch_raises_bcr(toy_scenario):
+    import copy
+
+    base = run_model(toy_scenario, use_osm=False)["appraisal"]
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["appraisal"]["vot_uprating"] = True
+    uprated = run_model(sc, use_osm=False)["appraisal"]
+    assert uprated["npv"]["bcr"] > base["npv"]["bcr"]
+    # An explicit zero growth is honoured, not replaced by the 1.5% default.
+    sc["assumptions"]["values"]["vot_growth_per_year"] = 0.0
+    flat = run_model(sc, use_osm=False)["appraisal"]
+    assert flat["npv"]["bcr"] == pytest.approx(base["npv"]["bcr"])
+
+
+def test_risk_register_expected_value_and_percentiles():
+    block = risk_register([
+        {"name": "Ground conditions", "probability": 0.5, "impact_m": 10.0},
+        {"name": "Utility diversion", "probability": 0.2, "impact_m": -4.0},
+        {"name": "Unpriced item"},
+    ])
+    assert block["expected_m"] == pytest.approx(4.2)  # 0.5*10 + 0.2*(-4)
+    assert block["std_m"] == pytest.approx(math.sqrt(0.25 * 100 + 0.16 * 16), abs=1e-4)
+    assert block["p90_m"] > block["p80_m"] > block["expected_m"]
+    assert block["p80_m"] == pytest.approx(
+        block["expected_m"] + 0.8416 * block["std_m"], abs=1e-4)
+    assert [row["expected_m"] for row in block["items"]] == [5.0, -0.8, 0.0]
+    assert risk_register([{}])["items"][0]["name"] == "Risk"
+
+
+def test_risk_register_empty_is_neutral():
+    block = risk_register([])
+    assert block == {"items": [], "expected_m": 0.0, "std_m": 0.0,
+                     "p80_m": 0.0, "p90_m": 0.0}
+
+
+def test_risk_register_lowers_bcr(toy_scenario):
+    import copy
+
+    base = run_model(toy_scenario, use_osm=False)["appraisal"]
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["appraisal"]["risk_register"] = [
+        {"name": "Optimism", "probability": 0.5, "impact_m": 100.0}]
+    with_risk = run_model(sc, use_osm=False)["appraisal"]
+    assert with_risk["npv"]["bcr"] < base["npv"]["bcr"]
+    assert with_risk["costs_m"]["risk_register_m"] == pytest.approx(50.0)
+    assert with_risk["costs_m"]["capex_total_m"] == pytest.approx(
+        base["costs_m"]["capex_total_m"] + 50.0)
+
+
+def test_risk_register_validation(toy_scenario):
+    import copy
+
+    from imperialtag.config import validate_scenario
+
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["appraisal"]["risk_register"] = [
+        {"name": "Bad probability", "probability": 1.5, "impact_m": 1.0}]
+    errors = validate_scenario(sc)
+    assert any("probability" in error for error in errors)
+    sc["assumptions"]["appraisal"]["risk_register"] = "not a list"
+    assert any("risk_register" in error for error in validate_scenario(sc))
+
+
 def test_operating_years_start_after_construction(toy_scenario):
     import copy
 
@@ -185,3 +248,76 @@ def test_operating_years_start_after_construction(toy_scenario):
         row["user_benefit_m"] + row["fare_revenue_m"] + row["externalities_m"]
         + row["active_travel_m"]) for row in ap["annual"])
     assert discounted == pytest.approx(ap["annual_summary"]["discounted_benefits_m"], abs=0.1)
+
+
+def test_tag_a12_optimism_bias_uplifts_registered():
+    p = PARAMETERS["appraisal.optimism_bias_uplift_pct"]
+    assert (p.source, p.version, p.effective) == (
+        "DfT TAG A1.2, Cost estimation", "May 2025", "2025-05")
+    assert p.value == {
+        "roads": {"sobc": 46, "obc": 23, "fbc": 20},
+        "rail": {"sobc": 56, "obc": 33, "fbc": 30},
+        "fixed_link": {"sobc": 55, "obc": 32, "fbc": 28},
+        "buildings": {"sobc": 70, "obc": 48, "fbc": 44},
+        "it": {"sobc": 69, "obc": 50, "fbc": 42},
+        "land": {"sobc": 33, "obc": 14, "fbc": 0},
+        "rolling_stock": {"sobc": 61, "obc": 38, "fbc": 35},
+    }
+
+
+def test_optimism_bias_check_compares_with_tag_table():
+    block = optimism_bias_check(40.0, "roads", "OBC")
+    assert (block["scheme_type"], block["stage"]) == ("roads", "obc")
+    assert block["applied_pct"] == 40.0
+    assert block["recommended_pct"] == 23.0
+    assert block["difference_pct"] == pytest.approx(17.0)
+    assert block["tag_range_pct"] == {"low": 20.0, "high": 46.0}
+    assert block["within_tag_range"] is True
+    assert block["reference_class"]["transport_mode"] == "road"
+    assert block["recommended_controls"]
+    rail = optimism_bias_check(50.0, "rail", "sobc")
+    assert rail["recommended_pct"] == 56.0
+    assert rail["reference_class"]["transport_mode"] == "rail"
+    assert rail["within_tag_range"] is True
+    # Outside the scheme range is reported, not clamped.
+    assert optimism_bias_check(40.0, "land", "obc")["within_tag_range"] is False
+    # transport_mode overrides the scheme type's natural reference class.
+    overridden = optimism_bias_check(23.0, "roads", "obc", transport_mode="rail")
+    assert overridden["reference_class"]["transport_mode"] == "rail"
+
+
+def test_optimism_bias_check_rejects_unknown_scheme_or_stage():
+    with pytest.raises(ValueError):
+        optimism_bias_check(20.0, "spaceport")
+    with pytest.raises(ValueError):
+        optimism_bias_check(20.0, "roads", "outline")
+    with pytest.raises(ValueError):
+        optimism_bias_check(20.0, "roads", "obc", transport_mode="bike")
+
+
+def test_appraisal_cost_checks_are_informational(toy_scenario):
+    import copy
+
+    base = run_model(toy_scenario, use_osm=False)["appraisal"]
+    assert (base["cost_checks"]["scheme_type"], base["cost_checks"]["stage"]) == (
+        "roads", "obc")
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["appraisal"]["scheme_type"] = "rail"
+    sc["assumptions"]["appraisal"]["bc_stage"] = "FBC"
+    rail = run_model(sc, use_osm=False)["appraisal"]
+    assert (rail["cost_checks"]["scheme_type"], rail["cost_checks"]["stage"]) == (
+        "rail", "fbc")
+    assert rail["cost_checks"]["recommended_pct"] == 30.0
+    # Declaring the scheme type and stage never moves the BCR.
+    assert rail["npv"]["bcr"] == pytest.approx(base["npv"]["bcr"])
+
+
+def test_ast_and_report_carry_the_a12_cost_check(toy_scenario):
+    from imperialtag.reporting import assemble_result
+
+    result = assemble_result(run_model(toy_scenario, use_osm=False))
+    rows = [r for r in result["ast"]["rows"] if r[0] == "Economy - Cost estimate (A1.2)"]
+    assert len(rows) == 1
+    assert "roads" in rows[0][1] and "OBC" in rows[0][1]
+    assert "## Cost estimate check (TAG A1.2)" in result["report_markdown"]
+    assert result["cost_checks"]["reference_class"]["top_failure_mode"]

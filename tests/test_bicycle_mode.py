@@ -167,3 +167,28 @@ def test_benchmark_and_uk_pack_scenarios_run_cleanly(legacy_runs, name):
         # No cycle target or cycle service: the legacy choice set is unchanged.
         assert shares["cycle"] == 0, (name, variant)
     assert entry["run"]["demand"].mode_share_scheme["cycle"] == 0
+
+
+def test_walking_appraisal_is_opt_in(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+
+    # Stations sit ~450 m from their zone centroid, so access walking is real.
+    sc = copy.deepcopy(toy_scenario)
+    for station in sc["stations"]:
+        station["lat"] = float(station["lat"]) + 0.004
+    off = run_model(sc, use_osm=False)["appraisal"]
+    assert off["walking"]["enabled"] is False
+    sc["assumptions"]["curriculum"]["walking_appraisal"] = True
+    walk = run_model(sc, use_osm=False)["appraisal"]
+    assert walk["walking"]["enabled"] is True
+    assert walk["walking"]["km"]["base_daily"] > 0
+    assert walk["walking"]["km"]["scheme_daily"] > 0
+    # Walking to stops is appraised, so the active-travel benefit moves the BCR.
+    assert walk["npv"]["bcr"] != off["npv"]["bcr"]
+    # Zero valuation rates leave the appraisal unchanged even when enabled.
+    sc["assumptions"]["values"]["health_gbp_per_walk_km"] = 0.0
+    sc["assumptions"]["values"]["walk_casualty_gbp_per_km"] = 0.0
+    zero = run_model(sc, use_osm=False)["appraisal"]
+    assert zero["npv"]["bcr"] == off["npv"]["bcr"]

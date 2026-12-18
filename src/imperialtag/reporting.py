@@ -103,6 +103,18 @@ def build_ast(run: dict) -> dict:
         "population growth in the scheme case.", None)
     add("Economy - Wider impacts", "Accessibility to employment changes by "
         f"{acc['change_pct']:+.1f}% on average (Hansen accessibility).", None)
+    cc = ap.get("cost_checks") or {}
+    if cc:
+        tag_range = cc.get("tag_range_pct") or {}
+        ref = cc.get("reference_class") or {}
+        add("Economy - Cost estimate (A1.2)",
+            f"Optimism bias {cc.get('applied_pct', 0):.0f}% applied vs "
+            f"{cc.get('recommended_pct', 0):.0f}% recommended for {cc.get('scheme_type')} "
+            f"at {str(cc.get('stage', '')).upper()} (TAG range "
+            f"{tag_range.get('low', 0):.0f}-{tag_range.get('high', 0):.0f}%); "
+            f"{'within' if cc.get('within_tag_range') else 'outside'} the TAG range. "
+            f"Reference class top risk: {ref.get('top_failure_mode', 'n/a')}.",
+            None, "Neutral", "Slight")
 
     ext = ap["externality_m"]
     add("Environment - Greenhouse gases", "Change in carbon from car vehicle-km "
@@ -118,6 +130,15 @@ def build_ast(run: dict) -> dict:
         other_users)
     add("Social - Accidents", "Road casualty change from car vehicle-km.",
         ext.get("accidents"))
+    safety = run.get("safety") or {}
+    if safety.get("before_after"):
+        ba = safety["before_after"]
+        add("Social - Road safety (EB before/after)",
+            "Empirical-Bayes before/after: "
+            f"{ba['reduction_pct']:+.1f}% collision change (index of effectiveness 95% CI "
+            f"{ba['ci95_low']:.2f}-{ba['ci95_high']:.2f}; Poisson p = {ba['p_value']:.3f}).",
+            None, "Beneficial" if ba["reduction_pct"] > 0 else "Adverse",
+            "Moderate" if ba["p_value"] < 0.05 else "Slight")
     hs = run.get("healthy_streets")
     if hs:
         hs_summary = appraisal_summary(hs)
@@ -165,6 +186,14 @@ def build_ast(run: dict) -> dict:
             f"Healthy Streets risk factor {cyc.get('safety_factor', 1.0):.2f} and "
             f"{cyc.get('collision_context', {}).get('cycle') or 0} recorded cycle collisions "
             "in the junction context.", cyc.get("safety_benefit_m"))
+    walk = ap.get("walking") or {}
+    if walk.get("enabled"):
+        walk_km = walk.get("km") or {}
+        add("Social - Active travel (walking)",
+            f"{walk_km.get('change_daily', 0.0):+,.0f} walk-km/day on station access legs "
+            f"({walk_km.get('base_daily', 0.0):,.0f} -> {walk_km.get('scheme_daily', 0.0):,.0f} km); "
+            "WebTAG Unit A5.1 physical-activity appraisal.",
+            (walk.get("health_benefit_m") or 0.0) + (walk.get("safety_benefit_m") or 0.0))
     add("Social - Accessibility", f"Frequency-weighted stop access changes by "
         f"{acc['change_pct']:+.1f}%; {equity['zones_flagged']} vulnerable zones flagged by "
         "the severance audit.", None)
@@ -268,9 +297,11 @@ def build_cases(run: dict) -> dict:
             "existing alignments where possible, limiting land acquisition and utility risk."),
         "summary": "Procurement route and delivery plan are assumed to be deliverable within the appraisal period.",
     }
+    risk = ap.get("risk_register") or {}
     financial = {
         "capex_m": capex, "opex_m": opex, "fare_revenue_m": revenue,
-        "summary": (f"Capital cost is {money(capex)} including optimism bias; annual operating cost is "
+        "summary": (f"Capital cost is {money(capex)} including optimism bias and the "
+                    f"quantified cost-risk register; annual operating cost is "
                     f"{money(opex)}. Discounted fare revenue is {money(revenue)}. "
                     + (f"The discounted net public funding requirement is "
                        f"{money(-ap['public_accounts']['total']['total'])}."
@@ -288,7 +319,10 @@ def build_cases(run: dict) -> dict:
             f"Demand risk: 5th percentile BCR is {ap['monte_carlo']['p5']:.2f}.",
             f"Equity risk: {run['equity']['zones_flagged']} vulnerable zones flagged in the severance audit.",
             "Delivery risk from construction inflation and utility diversion.",
-        ],
+        ] + ([f"Cost-risk register: P80 exposure {money(risk['p80_m'])} "
+              f"(expected {money(risk['expected_m'])}); largest risk "
+              f"'{max(risk['items'], key=lambda item: item['expected_m'])['name']}'."]
+             if risk.get("items") else []),
         "summary": "Risks are managed through the Green Book five-case assurance process.",
     }
     if overrides:
@@ -351,6 +385,8 @@ def assemble_result(run: dict) -> dict:
         "sdi": ap["sdi"],
         "vfm": ap.get("vfm_detail"),
         "carbon": ap.get("carbon"),
+        "risk_register": ap.get("risk_register"),
+        "cost_checks": ap.get("cost_checks"),
         "advanced": ap.get("advanced", {}),
         "tornado": ap["tornado"],
         "monte_carlo": ap["monte_carlo"],
@@ -359,6 +395,7 @@ def assemble_result(run: dict) -> dict:
         "future_mobility": ap.get("future_mobility"),
         "stakeholders": ap.get("stakeholders"),
         "healthy_streets": run.get("healthy_streets"),
+        "safety": run.get("safety"),
         "cycle": ap.get("cycle"),
         "assignment": run.get("assignment"),
         "curriculum": run.get("curriculum"),
@@ -480,6 +517,47 @@ def _carbon_markdown(result: dict) -> list[str]:
             "Car tailpipe emissions only (non-traded); factor-cost values."]
 
 
+def _risk_register_markdown(result: dict) -> list[str]:
+    """Quantified cost-risk register and its P80/P90 exposure (TAG A1.2)."""
+    block = result.get("risk_register") or {}
+    if not block.get("items"):
+        return []
+    rows = [[item.get("name"), f"{float(item.get('probability', 0)) * 100:.0f}%",
+             f"{float(item.get('impact_m', 0)):+.2f}",
+             f"{float(item.get('expected_m', 0)):+.2f}"]
+            for item in block["items"]]
+    return ["", "## Cost risk register (TAG A1.2)", "",
+            _md_table(rows, ["Risk", "Probability", "Impact £m", "Expected £m"]),
+            "",
+            f"Expected value {money(block.get('expected_m', 0))}, standard deviation "
+            f"{money(block.get('std_m', 0))}, P80 {money(block.get('p80_m', 0))}, "
+            f"P90 {money(block.get('p90_m', 0))} (normal approximation of the sum "
+            f"of independent risks; a full FRA is in the Monte Carlo)."]
+
+
+def _cost_checks_markdown(result: dict) -> list[str]:
+    """TAG A1.2 Table 7 optimism-bias check and reference-class controls."""
+    block = result.get("cost_checks") or {}
+    if not block:
+        return []
+    ref = block.get("reference_class") or {}
+    tag_range = block.get("tag_range_pct") or {}
+    controls = block.get("recommended_controls") or []
+    return ["", "## Cost estimate check (TAG A1.2)", "",
+            f"Optimism-bias uplift applied: **{float(block.get('applied_pct', 0)):.0f}%**; "
+            f"TAG A1.2 Table 7 recommends **{float(block.get('recommended_pct', 0)):.0f}%** "
+            f"for {block.get('scheme_type')} at {str(block.get('stage', '')).upper()} "
+            f"(scheme range {float(tag_range.get('low', 0)):.0f}-"
+            f"{float(tag_range.get('high', 0)):.0f}%). Within the TAG range: "
+            f"**{'yes' if block.get('within_tag_range') else 'no'}**.",
+            "",
+            f"Flyvbjerg reference class `{ref.get('transport_mode')}`: top failure mode "
+            f"`{ref.get('top_failure_mode')}`, overall risk {ref.get('overall_risk')}.",
+            "",
+            "Recommended validation controls:",
+            *[f"- {control}" for control in controls]]
+
+
 def _evaluation_markdown(result: dict) -> list[str]:
     """TAG E1 evaluation plan: indicators, recommended design and reports."""
     plan = result.get("evaluation") or {}
@@ -550,6 +628,13 @@ def _curriculum_markdown(result: dict) -> list[str]:
             f"{p}: telework {d.get('telework_share', 0):.0%}, "
             f"{d.get('virtual_trips', 0):,.0f} virtual trips"
             for p, d in category.items() if d)]
+    abm = cur.get("abm_demand") or {}
+    if abm and not abm.get("error"):
+        agreement = abm.get("gravity_agreement") or {}
+        lines += ["", f"**Agent-based demand engine:** {abm.get('households', 0):,} households, "
+                      f"{abm.get('tours', 0):,} commute tours; agreement with the gravity "
+                      f"demand r = {agreement.get('correlation', 0):.3f} "
+                      f"(total ratio {agreement.get('total_ratio', 0):.3f})."]
 
     future = result.get("future_mobility") or {}
     if future:
@@ -566,12 +651,18 @@ def _curriculum_markdown(result: dict) -> list[str]:
         lines += ["", "### Assignment (WP1 / WP2)", "",
                   _md_table([
                       ["WP1 User Equilibrium", f"{(ue.get('total_time') or 0):,.1f}",
-                       f"{(ue.get('gap') or 0):.2e}", str(ue.get("converged"))],
+                       f"{(ue.get('gap') or 0):.2e}", str(ue.get("iterations")),
+                       str(ue.get("converged"))],
                       ["WP2 System Optimal", f"{(so.get('total_time') or 0):,.1f}",
-                       f"{(so.get('gap') or 0):.2e}", str(so.get("converged"))],
-                  ], ["Objective", "Total time (veh-min)", "Gap", "Converged"]),
+                       f"{(so.get('gap') or 0):.2e}", str(so.get("iterations")),
+                       str(so.get("converged"))],
+                  ], ["Objective", "Total time (veh-min)", "Gap", "Iterations", "Converged"]),
                   "", f"Price of Anarchy: **{(poa.get('poa') or 0):.4f}** "
-                      f"(efficiency loss {(poa.get('efficiency_loss_pct') or 0):.2f}%)."]
+                      f"(efficiency loss {(poa.get('efficiency_loss_pct') or 0):.2f}%)."
+                      + (" Not converged within the iteration cap: "
+                         + ", ".join(name for name, res in (("WP1", ue), ("WP2", so))
+                                     if not res.get("converged")) + "."
+                         if not (ue.get("converged") and so.get("converged")) else "")]
     elif assignment.get("error"):
         lines += ["", f"**Assignment:** unavailable - {assignment['error']}"]
 
@@ -671,6 +762,49 @@ def _healthy_streets_markdown(result: dict) -> list[str]:
         lines += ["", f"Published overall: {published.get('existing')}% -> "
                       f"{published.get('proposed')}% "
                       f"({published.get('change_pp'):+} pp)."]
+    return lines
+
+
+def _safety_markdown(result: dict) -> list[str]:
+    """Safety analysis: EB before/after, near misses, casualties and STATS19."""
+    block = result.get("safety") or {}
+    if not block:
+        return []
+    lines = ["", "## Safety analysis (TAG A4.1)", ""]
+    ba = block.get("before_after")
+    if ba:
+        lines += [f"Empirical-Bayes before/after: **{ba['reduction_pct']:+.1f}%** collision "
+                  f"change, index of effectiveness {ba['index_of_effectiveness']:.3f} "
+                  f"(95% CI {ba['ci95_low']:.3f}-{ba['ci95_high']:.3f}), Poisson "
+                  f"p = {ba['p_value']:.3f}. Observational, not causal proof.", ""]
+    nm = block.get("near_misses")
+    if nm:
+        lines += [f"Near misses: **{nm['near_misses']}** against **{nm['collisions']}** "
+                  f"collisions"
+                  + (f" (ratio {nm['near_miss_per_collision']:.2f})"
+                     if nm.get("near_miss_per_collision") else "")
+                  + f"; pyramid {nm['severity_pyramid']}.", ""]
+    nm_ba = block.get("near_miss_before_after")
+    if nm_ba:
+        lines += [f"Near-miss rate ratio {nm_ba['rate_ratio']:.3f} "
+                  f"({nm_ba['change_pct']:+.1f}%, p = {nm_ba['p_value']:.3f}).", ""]
+    cr = block.get("casualty_risk")
+    if cr:
+        overall = cr.get("overall") or {}
+        lines += [f"Casualties: {overall.get('casualties')} ({overall.get('ksi')} KSI); "
+                  f"KSI Gini across groups {cr.get('ksi_gini', 0):.3f}."]
+        rows = [[group, str(row.get("casualties")), str(row.get("ksi")),
+                 f"{float(row.get('risk_ratio') or 0):.2f}",
+                 f"{float(row.get('ksi_share') or 0) * 100:.1f}%"]
+                for group, row in (cr.get("groups") or {}).items()]
+        lines += ["", _md_table(rows, ["Group", "Casualties", "KSI", "Risk ratio",
+                                       "KSI share"])]
+    stats19 = block.get("stats19")
+    if stats19:
+        lines += ["", f"STATS19 collision {stats19.get('date')}: "
+                      f"{stats19.get('severity')} severity, {stats19.get('n_vehicles')} "
+                      f"vehicle(s), {stats19.get('n_casualties')} casualt(ies), "
+                      f"{stats19.get('ksi_casualties')} KSI."]
     return lines
 
 
@@ -782,6 +916,8 @@ def render_report_markdown(result: dict, run: dict) -> str:
         f"**PV benefits:** {money(result['amcb']['benefits_m'])} · "
         f"**PV costs:** {money(result['amcb']['costs_m'])} · "
         f"**NPV:** {money(result['amcb']['npv_m'])} · **BCR:** {result['amcb']['bcr']}",
+        *_risk_register_markdown(result),
+        *_cost_checks_markdown(result),
         "",
         "## Social and Distributional Impacts (7-point matrix)",
         "",
@@ -802,6 +938,7 @@ def render_report_markdown(result: dict, run: dict) -> str:
                               f["reason"]] for f in flags],
                             ["Zone", "Name", "Severity", "Access change", "Reason"])]
     lines += _healthy_streets_markdown(result)
+    lines += _safety_markdown(result)
     lines += _cycle_markdown(result)
     lines += _curriculum_markdown(result)
     lines += [

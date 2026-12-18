@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .params import DISCOUNT_VINTAGES, get as parameter
+from .params import DISCOUNT_VINTAGES, get as parameter, tree as parameter_tree
 
 SCHEMA = "imperialtag.scenario/1"
 # The one slug format: it is used as a directory name by the CLI and the web API.
@@ -33,56 +33,10 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
     # legacy rate_1/rate_2/switch_year or an explicit schedule.
     "discount": {"vintage": "2026",
                  "horizon_years": int(parameter("discount.horizon_years"))},
-    "days_per_year": int(parameter("appraisal.days_per_year")),
-    "values": {
-        "vot_business_hr": float(parameter("values.vot_business_hr")),
-        "vot_commute_hr": float(parameter("values.vot_commute_hr")),
-        "vot_leisure_hr": float(parameter("values.vot_leisure_hr")),
-        "walk_weight": 2.0,
-        "wait_weight": 2.0,
-        "interchange_penalty_min": 8.0,
-        "logit_lambda": 0.08,
-        "gravity_lambda": 0.10,
-        "sue_theta": 1.0,
-        "hansen_beta": 0.08,
-        "logsum_beta": 0.08,
-        "nest_mu": 0.5,
-        "mixed_logit_sigma": 0.0,
-        "mixed_logit_draws": 128,
-        "walk_speed_kmh": 4.8,
-        "car_cost_per_km": 0.35,
-        "car_fixed_cost": 4.0,
-        "car_speed_kmh": 24.0,
-        "car_occupancy": 1.2,
-        # WebTAG Unit A5.1 active-mode assumptions.  cycle_ivt_weight is the
-        # effort/risk multiplier on in-vehicle time; segregated lanes use the
-        # lower factor.  mode_targets.cycle defaults to 0 so legacy scenarios
-        # keep their original choice set.
-        "cycle_speed_kmh": 15.5,
-        "cycle_cost_per_km": 0.02,
-        "cycle_fixed_cost": 0.0,
-        "cycle_ivt_weight": 1.35,
-        "cycle_ivt_weight_segregated": 0.95,
-        "cycle_junction_penalty_min": 1.5,
-        "health_gbp_per_cycle_km": 0.18,
-        "cycle_casualty_gbp_per_km": 0.06,
-        "trips_per_person_day": 1.8,
-        "purpose_shares": {"commute": 0.50, "business": 0.12, "leisure": 0.38},
-        "mode_targets": {"rail": 0.20, "bus": 0.25, "car": 0.55, "cycle": 0.0,
-                         # walk is only used by the opt-in nested-active choice.
-                         "walk": 0.15},
-        # Productive in-vehicle time: Wi-Fi/USB-equipped vehicles and real-time
-        # passenger information.  Both apply only to equipped legs.
-        "ict_ivt_discount": 0.85,
-        "rti_wait_discount": 0.85,
-        "rti_reliability_share": 0.2,
-        # Path Size Logit overlap correction (PS_k = sum_a (l_a/L_k)/N_a).
-        "path_size_beta": 0.5,
-        # Departure-time choice: schedule-delay penalties as fractions of VoT.
-        "schedule_early_factor": 0.6,
-        "schedule_late_factor": 2.0,
-        "reliability_factor": 1.2,
-    },
+    "days_per_year": int(parameter("appraisal.defaults.days_per_year")),
+    # Every value below is registered in params.py with its source, version and
+    # effective date (tree() rebuilds the block from that registry).
+    "values": parameter_tree("values.defaults"),
     # CIVE70120 curriculum levers.  Every module reads these with .get(...)
     # defaults, so old scenario documents keep their original behaviour.
     "curriculum": {
@@ -101,24 +55,13 @@ DEFAULT_ASSUMPTIONS: dict[str, Any] = {
         "lutm_emp_elasticity": 0.10,
         "income_effect": 0.0,
         "declining_elasticity": False,
+        "walking_appraisal": False,       # A5.1 walking health/safety from access legs
+        "abm_demand": False,              # synthesise agents and validate against gravity
         "mcda_mode": "basic",             # basic | expert
         "future_mobility": "hybrid_work",
         "stakeholder_perspective": "predict_provide",
     },
-    "appraisal": {
-        "capex_m": 0.0,
-        "construction_years": 5,
-        "opex_m_per_year": 0.0,
-        "optimism_bias_pct": float(parameter("appraisal.optimism_bias_pct")),
-        "demand_growth_pct_per_year": 1.0,
-        "land_use_growth": {"population_pct": 0.0, "employment_pct": 0.0},
-        "externality_gbp_per_vkm": dict(
-            parameter("appraisal.externality_gbp_per_vkm")),
-        "price_base": int(parameter("appraisal.price_base")),
-        "vfm_framework": "2024",
-        "carbon_enabled": True,
-        "ramp_up": [0.6, 0.85, 1.0],
-    },
+    "appraisal": parameter_tree("appraisal.defaults"),
 }
 
 
@@ -300,6 +243,33 @@ def validate_scenario(sc: dict) -> list[str]:
                     continue
                 if value < minimum:
                     errors.append(f"'assumptions.appraisal.{field}' must be >= {minimum}")
+            register = appraisal.get("risk_register")
+            if register is not None and not isinstance(register, list):
+                errors.append("'assumptions.appraisal.risk_register' must be a list")
+            elif isinstance(register, list):
+                for i, entry in enumerate(register):
+                    if not isinstance(entry, dict):
+                        errors.append(f"'assumptions.appraisal.risk_register[{i}]' "
+                                      "must be an object")
+                        continue
+                    try:
+                        probability = float(entry.get("probability", 0.0))
+                    except (TypeError, ValueError):
+                        errors.append(f"'assumptions.appraisal.risk_register[{i}]"
+                                      ".probability' must be numeric")
+                    else:
+                        if not 0.0 <= probability <= 1.0:
+                            errors.append(f"'assumptions.appraisal.risk_register[{i}]"
+                                          ".probability' must be within [0, 1]")
+                    try:
+                        impact = float(entry.get("impact_m", 0.0))
+                    except (TypeError, ValueError):
+                        errors.append(f"'assumptions.appraisal.risk_register[{i}]"
+                                      ".impact_m' must be numeric")
+                    else:
+                        if not math.isfinite(impact):
+                            errors.append(f"'assumptions.appraisal.risk_register[{i}]"
+                                          ".impact_m' must be finite")
         discount = assumptions.get("discount")
         if isinstance(discount, dict):
             vintage = discount.get("vintage")
@@ -538,6 +508,8 @@ def validate_scenario(sc: dict) -> list[str]:
         from .healthy_streets import validate_healthy_streets
 
         errors.extend(validate_healthy_streets(sc["healthy_streets"]))
+    if "safety" in sc and not isinstance(sc["safety"], dict):
+        errors.append("'safety' must be an object")
     return errors
 
 

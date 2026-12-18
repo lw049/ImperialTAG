@@ -16,8 +16,9 @@ import numpy as np
 from .generalised_cost import MODES, PURPOSES
 from .carbon import carbon_price, carbon_summary, emissions_tonnes
 from .distribution import DemandResult
+from .flyvbjerg_audit import profile_forecast
 from .healthy_streets import appraisal_summary, cycle_safety_factor
-from .params import DISCOUNT_VINTAGES
+from .params import DISCOUNT_VINTAGES, get as parameter
 from .sdi import SDI_GROUPS, SDI_IMPACTS, SDI_SCALE, sdi_a42, sdi_group_report
 from .vfm import vfm_summary
 
@@ -287,6 +288,77 @@ def _bcr_from_pv(pv_user: float, pv_rev: float, pv_ext: float, pv_capex: float,
     if costs <= 0:
         return math.inf if benefits > 0 else 0.0
     return benefits / costs
+
+
+def risk_register(entries: list[dict]) -> dict:
+    """Quantified cost-risk register (TAG A1.2): expected value, std and P80/P90.
+
+    Each entry is ``{"name", "probability" (0-1), "impact_m" (GBP m, positive is
+    a cost increase)}``.  Percentiles use a normal approximation of the sum of
+    independent Bernoulli outcomes, so they are indicative, not a full FRA.
+    """
+    rows: list[dict] = []
+    mean = variance = 0.0
+    for entry in entries:
+        probability = float(entry.get("probability", 0.0))
+        impact = float(entry.get("impact_m", 0.0))
+        expected = probability * impact
+        rows.append({"name": str(entry.get("name") or "Risk"),
+                     "probability": probability, "impact_m": impact,
+                     "expected_m": round(expected, 4)})
+        mean += expected
+        variance += probability * (1.0 - probability) * impact * impact
+    std = math.sqrt(variance)
+    return {"items": rows, "expected_m": round(mean, 4), "std_m": round(std, 4),
+            "p80_m": round(mean + 0.8416 * std, 4),
+            "p90_m": round(mean + 1.2816 * std, 4)}
+
+
+# Scheme type -> Flyvbjerg reference class (only road and rail are profiled).
+OPTIMISM_BIAS_REFERENCE_CLASS = {
+    "roads": "road", "rail": "rail", "fixed_link": "road",
+    "buildings": "road", "it": "road", "land": "road", "rolling_stock": "rail",
+}
+BC_STAGES = ("sobc", "obc", "fbc")
+
+
+def optimism_bias_check(applied_pct: float, scheme_type: str = "roads",
+                        stage: str = "obc",
+                        transport_mode: str | None = None) -> dict:
+    """Compare an applied optimism-bias uplift with TAG A1.2 Table 7.
+
+    Informational only: it reports the applied and recommended uplifts, whether
+    the applied value is inside the scheme type's SOBC-FBC range, the Flyvbjerg
+    reference-class profile and its validation controls.  ``stage`` is
+    SOBC/OBC/FBC (case-insensitive); ``transport_mode`` overrides the reference
+    class ("road" or "rail").
+    """
+    uplifts = parameter("appraisal.optimism_bias_uplift_pct")
+    scheme = str(scheme_type).strip().lower().replace(" ", "_").replace("-", "_")
+    if scheme not in uplifts:
+        raise ValueError(f"unknown scheme type {scheme_type!r}; "
+                         f"expected one of {sorted(uplifts)}")
+    stage_key = str(stage).strip().lower()
+    if stage_key not in BC_STAGES:
+        raise ValueError(f"unknown business-case stage {stage!r}; "
+                         f"expected one of {list(BC_STAGES)}")
+    mode = transport_mode or OPTIMISM_BIAS_REFERENCE_CLASS[scheme]
+    profile = profile_forecast(mode)
+    applied = float(applied_pct)
+    recommended = float(uplifts[scheme][stage_key])
+    low = float(min(uplifts[scheme].values()))
+    high = float(max(uplifts[scheme].values()))
+    return {
+        "scheme_type": scheme,
+        "stage": stage_key,
+        "applied_pct": applied,
+        "recommended_pct": recommended,
+        "difference_pct": round(applied - recommended, 2),
+        "tag_range_pct": {"low": low, "high": high},
+        "within_tag_range": bool(low <= applied <= high),
+        "reference_class": profile.summary(),
+        "recommended_controls": list(profile.recommended_controls),
+    }
 
 
 def monte_carlo(streams: dict, df: np.ndarray, draws: int = 1000,
@@ -823,8 +895,24 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     cycle_vkm_avoided = 0.0
     cycle_health_daily = {p: 0.0 for p in PURPOSES}
     cycle_safety_daily = {p: 0.0 for p in PURPOSES}
-    health_rate = float(values.get("health_gbp_per_cycle_km", 0.18))
-    casualty_rate = float(values.get("cycle_casualty_gbp_per_km", 0.06))
+    # A5.1 walking appraisal: access/egress walking to stops, opt-in per scenario.
+    walk_speed = float(values["walk_speed_kmh"] if values.get("walk_speed_kmh") is not None
+                       else parameter("values.defaults.walk_speed_kmh"))
+    walking_enabled = bool(curriculum.get("walking_appraisal", False))
+    walk_km_base_by_purpose = {p: 0.0 for p in PURPOSES}
+    walk_km_scheme_by_purpose = {p: 0.0 for p in PURPOSES}
+    walk_health_rate = float(values["health_gbp_per_walk_km"]
+                             if values.get("health_gbp_per_walk_km") is not None
+                             else parameter("values.defaults.health_gbp_per_walk_km"))
+    walk_casualty_rate = float(values["walk_casualty_gbp_per_km"]
+                               if values.get("walk_casualty_gbp_per_km") is not None
+                               else parameter("values.defaults.walk_casualty_gbp_per_km"))
+    health_rate = float(values["health_gbp_per_cycle_km"]
+                        if values.get("health_gbp_per_cycle_km") is not None
+                        else parameter("values.defaults.health_gbp_per_cycle_km"))
+    casualty_rate = float(values["cycle_casualty_gbp_per_km"]
+                          if values.get("cycle_casualty_gbp_per_km") is not None
+                          else parameter("values.defaults.cycle_casualty_gbp_per_km"))
     safety_factor = cycle_safety_factor(scenario.get("_healthy_streets"))
     collisions = (scenario.get("context") or {}).get("collisions") or {}
     collision_factor = 1.0 + float(collisions.get("cycle", 0) or 0) / max(
@@ -873,6 +961,14 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         risk_scheme = casualty_rate * (1.0 - 0.75 * seg_share_p) * safety_factor
         cycle_safety_daily[purpose] = ((casualty_rate * km0_p - risk_scheme * km1_p)
                                        * collision_factor)
+        if walking_enabled:
+            transit = [rail_col, bus_col]
+            walk0 = _leg_matrix(base_model, "walk_min", 0.0, purpose)
+            walk1 = _leg_matrix(scheme_model, "walk_min", 0.0, purpose)
+            walk_km_base_by_purpose[purpose] += float(
+                (T0m[:, :, transit] * walk0[:, :, transit]).sum()) / 60.0 * walk_speed
+            walk_km_scheme_by_purpose[purpose] += float(
+                (T1m[:, :, transit] * walk1[:, :, transit]).sum()) / 60.0 * walk_speed
         car_km_cut = float((np.maximum(T0m[:, :, car_col] - T1m[:, :, car_col], 0.0)
                             * car_dist[:, :, car_col]).sum()) / occupancy
         cycle_gain = float(np.maximum(arr["p1"][:, :, cycle_col]
@@ -906,7 +1002,14 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     operating = (np.arange(horizon) >= construction).astype(float)
     demand_factor = (1.0 + growth) ** np.arange(horizon) * ramp
     operating_factor = demand_factor * operating
-    user_stream = user_total_daily * days * operating_factor
+    # TAG A1.3: values of time grow 1.5%/yr in real terms from the appraisal
+    # year. The switch keeps the published benchmarks on their old basis.
+    vot_growth = float(values["vot_growth_per_year"]
+                       if values.get("vot_growth_per_year") is not None
+                       else parameter("values.vot_growth_per_year"))
+    vot_factor = ((1.0 + vot_growth) ** np.arange(horizon)
+                  if appraisal.get("vot_uprating") else np.ones(horizon))
+    user_stream = user_total_daily * days * operating_factor * vot_factor
     rev_stream = revenue_delta_daily * days * operating_factor
     ext_units = appraisal["externality_gbp_per_vkm"]
     ext_daily = {k: -car_vkm_change * float(v) for k, v in ext_units.items()}
@@ -925,12 +1028,25 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
     # valued at the same externality rates already counted in ext_stream.
     cycle_ext_daily = {k: cycle_vkm_avoided * float(ext_units.get(k, 0.0))
                        for k in ("ghg", "air_quality", "noise", "congestion")}
-    health_daily = sum(cycle_health_daily.values())
-    safety_daily = sum(cycle_safety_daily.values())
+    walk_health_daily = {p: ((walk_km_scheme_by_purpose[p] - walk_km_base_by_purpose[p])
+                             * walk_health_rate if walking_enabled else 0.0)
+                         for p in PURPOSES}
+    walk_safety_daily = {p: ((walk_km_base_by_purpose[p] - walk_km_scheme_by_purpose[p])
+                             * walk_casualty_rate if walking_enabled else 0.0)
+                         for p in PURPOSES}
+    health_daily = sum(cycle_health_daily.values()) + sum(walk_health_daily.values())
+    safety_daily = sum(cycle_safety_daily.values()) + sum(walk_safety_daily.values())
     health_stream = np.full(horizon, health_daily * days) * operating_factor
     safety_stream = np.full(horizon, safety_daily * days) * operating_factor
 
     capex_total_m = float(appraisal["capex_m"]) * (1.0 + float(appraisal["optimism_bias_pct"]) / 100.0)
+    risk = risk_register(list(appraisal.get("risk_register") or []))
+    capex_total_m += risk["expected_m"]
+    # TAG A1.2 Table 7 check: informational, it never changes the uplift above.
+    cost_checks = optimism_bias_check(
+        float(appraisal["optimism_bias_pct"]),
+        scheme_type=str(appraisal.get("scheme_type") or "roads"),
+        stage=str(appraisal.get("bc_stage") or "obc"))
     capex_stream = np.zeros(horizon)
     for y in range(1, min(construction, horizon) + 1):
         capex_stream[y - 1] += capex_total_m * 1e6 / construction
@@ -961,13 +1077,17 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         })
 
     # TEE -------------------------------------------------------------------------------
-    purpose_pv = {p: _pv(np.full(horizon, user_by_purpose_daily[p] * days) * operating_factor, df)
+    purpose_pv = {p: _pv(np.full(horizon, user_by_purpose_daily[p] * days)
+                         * operating_factor * vot_factor, df)
                   for p in PURPOSES}
     purpose_rev_pv = {p: _pv(np.full(horizon, revenue_daily[p] * days) * operating_factor, df)
                       for p in PURPOSES}
     cycle_active_pv = {p: _pv(np.full(horizon, (cycle_health_daily[p]
                                                 + cycle_safety_daily[p]) * days)
                               * operating_factor, df) for p in PURPOSES}
+    walk_active_pv = {p: _pv(np.full(horizon, (walk_health_daily[p]
+                                               + walk_safety_daily[p]) * days)
+                             * operating_factor, df) for p in PURPOSES}
     tee_rows = []
     for p in PURPOSES:
         tee_rows.append({"line_item": f"User benefits - {p}", "business": round(purpose_pv[p] / 1e6, 4) if p == "business" else 0.0,
@@ -979,6 +1099,12 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                          "commuter": round(cycle_active_pv[p] / 1e6, 4) if p == "commute" else 0.0,
                          "leisure": round(cycle_active_pv[p] / 1e6, 4) if p == "leisure" else 0.0,
                          "total": round(cycle_active_pv[p] / 1e6, 4)})
+        if walking_enabled:
+            tee_rows.append({"line_item": f"Active travel (walking) - {p}",
+                             "business": round(walk_active_pv[p] / 1e6, 4) if p == "business" else 0.0,
+                             "commuter": round(walk_active_pv[p] / 1e6, 4) if p == "commute" else 0.0,
+                             "leisure": round(walk_active_pv[p] / 1e6, 4) if p == "leisure" else 0.0,
+                             "total": round(walk_active_pv[p] / 1e6, 4)})
     tee_rows.append({"line_item": "Fare revenue (transfer)", "business": round(purpose_rev_pv["business"] / 1e6, 4),
                      "commuter": round(purpose_rev_pv["commute"] / 1e6, 4),
                      "leisure": round(purpose_rev_pv["leisure"] / 1e6, 4),
@@ -1019,7 +1145,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         {"category": "Congestion", "type": "Benefit", "value_m": round(ext_pv.get("congestion", 0.0) / 1e6, 4)},
         {"category": "Accidents", "type": "Benefit", "value_m": round(ext_pv.get("accidents", 0.0) / 1e6, 4)},
         {"category": "Physical activity (cycling)", "type": "Benefit", "value_m": round(pv_health / 1e6, 4)},
-        {"category": "Safety (cycling)", "type": "Benefit", "value_m": round(pv_safety / 1e6, 4)},
+        {"category": "Safety (active travel)", "type": "Benefit", "value_m": round(pv_safety / 1e6, 4)},
         {"category": "Exchequer fare revenue", "type": "Benefit", "value_m": round(pv_rev / 1e6, 4)},
         {"category": "Capital costs (incl. optimism bias)", "type": "Cost", "value_m": round(-pv_capex / 1e6, 4)},
         {"category": "Operating costs", "type": "Cost", "value_m": round(-pv_opex / 1e6, 4)},
@@ -1070,6 +1196,25 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
             "total": round(sum(cycle_ext_pv.values()) / 1e6, 4),
             "note": "Attributed share of the car externality already counted in the AMCB.",
         },
+    }
+
+    walk_health_pv = _pv(np.full(horizon, sum(walk_health_daily.values()) * days)
+                         * operating_factor, df)
+    walk_safety_pv = _pv(np.full(horizon, sum(walk_safety_daily.values()) * days)
+                         * operating_factor, df)
+    walk_km_base = sum(walk_km_base_by_purpose.values())
+    walk_km_scheme = sum(walk_km_scheme_by_purpose.values())
+    walking_block = {
+        "enabled": walking_enabled,
+        "web_tag_unit": "A5.1 Active modes",
+        "km": {"base_daily": round(walk_km_base, 3),
+               "scheme_daily": round(walk_km_scheme, 3),
+               "change_daily": round(walk_km_scheme - walk_km_base, 3)},
+        "health_benefit_m": round(walk_health_pv / 1e6, 4),
+        "safety_benefit_m": round(walk_safety_pv / 1e6, 4),
+        "health_gbp_per_walk_km": walk_health_rate,
+        "casualty_gbp_per_km": walk_casualty_rate,
+        "walk_speed_kmh": walk_speed,
     }
 
     # SDI, MC, Tornado ---------------------------------------------------------------------
@@ -1193,9 +1338,12 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
         "carbon": carbon_block,
         "costs_m": {"capex_gross_m": float(appraisal["capex_m"]),
                     "optimism_bias_m": round(float(appraisal["capex_m"]) * float(appraisal["optimism_bias_pct"]) / 100.0, 4),
+                    "risk_register_m": risk["expected_m"],
                     "capex_total_m": round(capex_total_m, 4),
                     "opex_m": round(pv_opex / 1e6, 4),
                     "total_m": round(pv_costs / 1e6, 4)},
+        "risk_register": risk,
+        "cost_checks": cost_checks,
         "vfm": vfm_block["category"],
         "vfm_detail": vfm_block,
         "tee": {"caption": "Transport Economic Efficiency (TEE), GBP m PV, 2026 prices",
@@ -1217,6 +1365,7 @@ def appraise(scenario: dict, demand: DemandResult, base_model, scheme_model,
                     "induced_daily": round(car_vkm_scheme_induced, 2),
                     "full_scheme_daily": round(car_vkm_scheme, 2)},
         "cycle": cycle_block,
+        "walking": walking_block,
         "zone_benefit_m": {zid: round(float(zone_pv[i]), 6) for i, zid in enumerate(demand.zone_ids)},
         "fare_change_pct": round(fare_change_pct, 3),
         "trips_change_pct": round(trips_change_pct, 3),
@@ -1392,7 +1541,8 @@ def uncertainty_log(scenario: dict, appraisal: dict | None = None) -> dict:
         f"+/-20% (tornado BCR {vot['low_bcr']:.2f} to {vot['high_bcr']:.2f})" if vot else "+/-20%",
         "Sensitivity test at +/-20%; use DfT-sourced VOT where available.",
         "Economic appraisal lead", bcr_anchor=cas)
-    ob = float(ap.get("optimism_bias_pct", 40.0))
+    ob = float(ap["optimism_bias_pct"] if ap.get("optimism_bias_pct") is not None
+               else parameter("appraisal.defaults.optimism_bias_pct"))
     add("MPE", "Model Parameter Error",
         "Capital cost optimism bias",
         "Green Book supplementary guidance / TAG Unit A1.2",

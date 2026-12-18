@@ -252,3 +252,39 @@ def test_collision_severity_keys_are_normalised():
                            "collisions": [{"severity": 2}, {"severity": "slight"}]}
                           )["near_misses"]
     assert block["collision_by_severity"] == {"serious": 1, "slight": 1}
+
+# ---------------------------------------------------------------------------
+# Wired into the appraisal (roadmap MDL-06)
+# ---------------------------------------------------------------------------
+def test_safety_block_flows_into_appraisal_and_report(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+
+    sc = copy.deepcopy(toy_scenario)
+    sc["safety"] = {
+        "before_after": {"site_before": 20, "site_after": 20,
+                         "comparison_before": 200, "comparison_after": 200,
+                         "spf_before": 50, "overdispersion_k": 0.02},
+        "near_misses": 90, "collisions": 30,
+        "casualties": [{"group": "pedestrian", "severity": "serious"},
+                       {"group": "cyclist", "severity": "slight"}],
+        "exposure_by_group": {"pedestrian": 10.0, "cyclist": 20.0},
+    }
+    run = run_model(sc, use_osm=False)
+    assert run["safety"]["before_after"]["reduction_pct"] > 0
+    result = assemble_result(run)
+    assert result["safety"]["near_misses"]["near_miss_per_collision"] == 3.0
+    assert any("Road safety (EB before/after)" in row[0] for row in result["ast"]["rows"])
+    assert "## Safety analysis (TAG A4.1)" in result["report_markdown"]
+
+
+def test_safety_block_must_be_an_object(toy_scenario):
+    import copy
+
+    from imperialtag.config import validate_scenario
+
+    sc = copy.deepcopy(toy_scenario)
+    sc["safety"] = [1, 2]
+    assert "'safety' must be an object" in validate_scenario(sc)
