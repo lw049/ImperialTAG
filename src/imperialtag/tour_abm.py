@@ -12,7 +12,11 @@ Three self-contained components, each usable on its own:
 * Hagerstrand space-time prisms (:class:`SpaceTimePrism`, :func:`couple_agents`,
   :func:`substitute_virtual_activity`) and household ridesharing/AV escort
   accounting (:func:`rideshare_tour`, :func:`av_escort_tour`) test
-  capability/coupling constraints and VKM substitution.
+  capability/coupling constraints and VKM substitution;
+* household synthesis (:func:`synthetic_population`,
+  :func:`allocate_household_tours`, :func:`abm_od_matrix`,
+  :func:`validate_population`) builds agents from zone controls, resolves car
+  access inside each household and validates the totals against the controls.
 
 Distances are km, times minutes and emissions grams. Emission factors are
 illustrative research values for comparing tour structures, not a certified
@@ -471,3 +475,180 @@ def av_escort_tour(home_km: float, dropoffs_km: Sequence[float],
     av_km = direct_km + (abs(dropoffs[-1] - home_km) if return_to_depot else 0.0)
     solo_km = sum(abs(d - home_km) for d in dropoffs)
     return _vkm_accounting(av_km, av_km - direct_km, solo_km, co2_g_per_km)
+
+
+# ---------------------------------------------------------------------------
+# Synthetic population, household allocation and OD validation
+# ---------------------------------------------------------------------------
+# Illustrative demographic shares (rounded ONS-style household composition):
+# a research demonstrator, not a census microdata simulator.
+HOUSEHOLD_SIZE_SHARES: dict[int, float] = {1: 0.30, 2: 0.34, 3: 0.15, 4: 0.15, 5: 0.06}
+TWO_CAR_SHARE = 0.2          # of car-owning households
+INCOME_BANDS: dict[str, range] = {"low": range(1, 4), "mid": range(4, 8), "high": range(8, 11)}
+WORK_DEPART_MIN, WORK_RETURN_MIN = 8 * 60.0, 17 * 60.0 + 30
+SCHOOL_DEPART_MIN, SCHOOL_RETURN_MIN = 8 * 60.0 + 30, 15 * 60.0 + 30
+
+
+def _largest_remainder(total: int, shares: Mapping) -> dict:
+    """Integer allocation of ``total`` by shares, largest remainder first."""
+    raw = {key: total * float(share) for key, share in shares.items()}
+    out = {key: int(value) for key, value in raw.items()}
+    remaining = total - sum(out.values())
+    for key in sorted(raw, key=lambda k: (-(raw[k] - out[k]), k))[:remaining]:
+        out[key] += 1
+    return out
+
+
+def income_stratum(imd_decile: float) -> str:
+    """Income stratum from an IMD decile (10 = least deprived)."""
+    decile = int(round(float(imd_decile)))
+    return next((name for name, band in INCOME_BANDS.items() if decile in band), "mid")
+
+
+def synthetic_population(zones: Sequence[Mapping], include_people: bool = True) -> dict:
+    """Household and person agents from zone controls, deterministically.
+
+    Each zone gets ``population / mean household size`` households split by
+    HOUSEHOLD_SIZE_SHARES, car bands from its car-ownership share and an
+    income stratum from its IMD decile. The first two members are adults
+    (workers); any further members are children. No random draw, so a run is
+    reproducible. Pass ``include_people=False`` when only the household
+    records are needed (the tours are derived from them): a million-person
+    scenario then allocates half a million households instead of a million
+    person dicts.
+    """
+    households: list[dict] = []
+    people: list[dict] = []
+    mean_size = sum(size * share for size, share in HOUSEHOLD_SIZE_SHARES.items())
+    for zone in zones:
+        zid = str(zone["id"])
+        population = int(round(float(zone.get("population", 0) or 0)))
+        if population <= 0:
+            continue
+        n_households = max(1, int(round(population / mean_size)))
+        sizes = _largest_remainder(n_households, HOUSEHOLD_SIZE_SHARES)
+        ownership = min(max(float(zone.get("car_ownership", 0) or 0), 0.0), 1.0)
+        with_car = int(round(ownership * n_households))
+        second_car = int(round(with_car * TWO_CAR_SHARE))
+        income = income_stratum(zone.get("imd_decile", 5))
+        index = 0
+        for size in sorted(sizes):
+            for _ in range(sizes[size]):
+                hid = f"{zid}-H{index}"
+                cars = 2 if index < second_car else 1 if index < with_car else 0
+                adults = min(size, 2)
+                households.append({"id": hid, "zone": zid, "size": size, "cars": cars,
+                                   "income": income, "adults": adults,
+                                   "children": size - adults})
+                if include_people:
+                    for member in range(size):
+                        people.append({"id": f"{hid}-P{member}", "household": hid,
+                                       "zone": zid,
+                                       "role": "worker" if member < adults else "child",
+                                       "income": income, "car_access": cars > 0})
+                index += 1
+    return {"households": households, "people": people}
+
+
+def allocate_household_tours(population: Mapping) -> list[dict]:
+    """Tours per person, with car access resolved inside each household.
+
+    Workers commute; the car goes to the first worker when the household owns
+    one, and to the second worker only with a second car. Children go to
+    school, by car when a car is free after the workers (escorted), else walk.
+    """
+    tours: list[dict] = []
+    for household in population["households"]:
+        hid, zone = household["id"], household["zone"]
+        cars = int(household["cars"])
+        adults, children_n = int(household["adults"]), int(household["children"])
+        workers = [f"{hid}-P{i}" for i in range(adults)]
+        children = [f"{hid}-P{i}" for i in range(adults, adults + children_n)]
+        allocated = 0
+        worker_tours = []
+        for worker in workers:
+            by_car = allocated < cars
+            allocated += by_car
+            tour = {"agent": worker, "household": hid, "zone": zone,
+                    "purpose": "commute", "mode": "car" if by_car else "transit",
+                    "depart_min": WORK_DEPART_MIN, "return_min": WORK_RETURN_MIN,
+                    "escort": False}
+            worker_tours.append(tour)
+            tours.append(tour)
+        escort_car = bool(children) and cars > allocated
+        child_tours = []
+        for child in children:
+            tour = {"agent": child, "household": hid, "zone": zone,
+                    "purpose": "school", "mode": "car" if escort_car else "walk",
+                    "depart_min": SCHOOL_DEPART_MIN, "return_min": SCHOOL_RETURN_MIN,
+                    "escort": escort_car}
+            child_tours.append(tour)
+            tours.append(tour)
+            escort_car = False
+        # Exactly the worker who actually drives the children is flagged.
+        if any(tour["escort"] for tour in child_tours):
+            driver = next((tour for tour in worker_tours if tour["mode"] == "car"), None)
+            if driver is not None:
+                driver["escort"] = True
+    return tours
+
+
+def abm_od_matrix(zones: Sequence[Mapping], tours: Sequence[Mapping],
+                  purpose: str = "commute") -> dict:
+    """Origin-destination person-tours for one purpose from the ABM tours.
+
+    Destinations are distributed by attractiveness - employment for commute,
+    population for school - as a singly constrained model, because the ABM
+    gives reliable origins while destinations need a choice rule.
+    """
+    ids = [str(zone["id"]) for zone in zones]
+    index = {zid: i for i, zid in enumerate(ids)}
+    weight_key = "employment" if purpose == "commute" else "population"
+    weights = [max(float(zone.get(weight_key, 0) or 0), 0.0) for zone in zones]
+    total_weight = sum(weights)
+    matrix = [[0.0] * len(ids) for _ in ids]
+    count = 0
+    for tour in tours:
+        if tour.get("purpose") != purpose or tour.get("zone") not in index:
+            continue
+        origin = index[tour["zone"]]
+        count += 1
+        if total_weight <= 0:
+            matrix[origin][origin] += 1.0
+            continue
+        for destination, weight in enumerate(weights):
+            matrix[origin][destination] += weight / total_weight
+    return {"zones": ids, "matrix": matrix, "tours": count,
+            "row_totals": [round(sum(row), 6) for row in matrix],
+            "col_totals": [round(sum(matrix[i][j] for i in range(len(ids))), 6)
+                           for j in range(len(ids))]}
+
+
+def validate_population(population: Mapping, zones: Sequence[Mapping],
+                        tolerance: float = 0.02) -> dict:
+    """Check the synthetic totals against the zone controls.
+
+    Population must match each zone within ``tolerance`` (households are whole
+    units) and the car-owning household share within 0.05 of the zone input.
+    """
+    check_rows: list[dict] = []
+    by_zone: dict[str, list] = {}
+    for household in population["households"]:
+        by_zone.setdefault(household["zone"], []).append(household)
+    for zone in zones:
+        zid = str(zone["id"])
+        target = float(zone.get("population", 0) or 0)
+        if target <= 0:
+            continue
+        households = by_zone.get(zid, [])
+        total = sum(int(h["size"]) for h in households)
+        check_rows.append({"name": f"{zid} population",
+                           "ok": abs(total - target) <= tolerance * target,
+                           "detail": f"{total} synthetic vs {target:g} control"})
+        ownership = (sum(1 for h in households if h["cars"] > 0) / len(households)
+                     if households else 0.0)
+        expected = float(zone.get("car_ownership", 0) or 0)
+        check_rows.append({"name": f"{zid} car ownership",
+                           "ok": abs(ownership - expected) <= 0.05,
+                           "detail": f"{ownership:.3f} synthetic vs {expected:.3f} control"})
+    return {"ok": all(row["ok"] for row in check_rows), "checks": check_rows}

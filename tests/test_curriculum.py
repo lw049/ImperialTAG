@@ -106,6 +106,22 @@ def test_run_model_reports_sue_assignment(toy_scenario):
     assert "sue_vs_ue_total_time_pct" in block
 
 
+def test_abm_demand_engine_is_opt_in_and_validated(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+    off = run_model(toy_scenario, use_osm=False)["curriculum"]
+    assert "abm_demand" not in off
+    sc = copy.deepcopy(toy_scenario)
+    sc["assumptions"]["curriculum"]["abm_demand"] = True
+    block = run_model(sc, use_osm=False)["curriculum"]["abm_demand"]
+    assert block["households"] > 0 and block["tours"] > 0
+    assert block["validation"]["ok"], block["validation"]["checks"]
+    agreement = block["gravity_agreement"]
+    assert -1.0 <= agreement["correlation"] <= 1.0
+    assert agreement["total_ratio"] > 0
+
+
 # ---------------------------------------------------------------------------
 # Category analysis (trip generation)
 # ---------------------------------------------------------------------------
