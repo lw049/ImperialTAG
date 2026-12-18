@@ -1,0 +1,9 @@
+# Pinned development tools (roadmap ENG-08). Install with:
+#   python -m pip install -r requirements-dev.txt
+# The package itself is installed editable; runtime dependencies come from
+# pyproject.toml, the tools below are locked so CI and local runs agree.
+-e .[dev]
+pytest==9.1.1
+pytest-cov==7.1.0
+ruff==0.16.4
+requests==2.34.2

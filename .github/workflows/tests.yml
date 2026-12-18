@@ -16,6 +16,7 @@ jobs:
           - { os: ubuntu-latest, python-version: "3.13" }
           - { os: ubuntu-latest, python-version: "3.14" }
           - { os: windows-latest, python-version: "3.12" }
+          - { os: macos-latest, python-version: "3.12" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +27,6 @@ jobs:
       - name: Lint
         run: python -m ruff check .
       - name: Test
-        run: python -m pytest -q --cov=imperialtag --cov-report=term
+        run: python -m pytest -q --cov=imperialtag --cov-report=term --cov-fail-under=85
       - name: Verify the offline evidence cache
         run: python -m imperialtag verify
