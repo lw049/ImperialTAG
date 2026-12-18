@@ -85,3 +85,52 @@ def test_raw_json_drawer_keeps_focus(dom):
                "return true; })()")
     time.sleep(0.8)  # longer than the 450 ms deferred form refresh
     assert _eval(dom, "document.activeElement?.id") == "studio-json"
+
+
+def test_portfolio_and_saved_runs_in_the_studio(dom):
+    # The Scenario Studio intro carries the comparison card; reach it by
+    # opening the author form and discarding back to the intro.
+    dom("click", "#new-scenario-btn")
+    dom("click", "[data-studio-action='discard']")
+    dom("wait", "--text", "Option comparison")
+    assert _eval(dom, "!!document.querySelector('#portfolio-budget')")
+    checked = _eval(dom, "(() => { const boxes = document.querySelectorAll('[data-compare-slug]'); if (boxes.length < 2) return 0; boxes[0].click(); document.querySelectorAll('[data-compare-slug]')[1].click(); return document.querySelectorAll('[data-compare-slug]:checked').length; })()")
+    assert checked == 2
+    dom("click", "[data-studio-action='portfolio-analyse']")
+    dom("wait", "--text", "MCDA ranking")
+    assert _eval(dom, "document.querySelectorAll('[aria-label=\"Portfolio comparison\"] tbody tr').length") == 2
+    dom("click", "[data-studio-action='run-save']")
+    dom("wait", "--text", "Saved run snapshot")
+    assert _eval(dom, "document.querySelectorAll('.run-list li').length") >= 1
+    dom("click", "[data-studio-action='run-delete']")
+    dom("wait", "--text", "Run snapshot deleted")
+
+
+def test_research_tab_runs_a_module(dom):
+    dom("click", "#research-lab-btn")
+    dom("wait", "--text", "Forecast failure modes")  # /api/research/meta has rendered
+    assert _eval(dom, "document.querySelector('#tab-research').getAttribute('aria-selected')") == "true"
+    assert _eval(dom, "!!document.querySelector('#panel-research a[href=\"/research\"]')")
+    dom("click", "[data-research='sifting']")
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and not _eval(dom, "!!document.querySelector('.research-panel .research-json')"):
+        time.sleep(0.5)
+    assert _eval(dom, "!!document.querySelector('.research-panel .research-json')")
+    assert _eval(dom, "document.querySelector('.research-panel .research-json').textContent.length") > 10
+
+
+def test_evaluate_uses_the_background_job_api(dom):
+    # Record the next appraisal request while still performing it for real.
+    dom("eval", "(() => { window.__evalBody = null; window.__realFetch = window.fetch; window.fetch = (url, options = {}) => { if (String(url) === '/api/evaluate' && options.body) window.__evalBody = JSON.parse(options.body); return window.__realFetch(url, options); }; return true; })()")
+    dom("eval", "(() => { const s = document.querySelector('#sl-headway'); s.value = '1.25'; s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()")
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and not _eval(dom, "Boolean(window.__evalBody)"):
+        time.sleep(0.5)
+    assert _eval(dom, "window.__evalBody && window.__evalBody.async") is True
+    assert _eval(dom, "window.__evalBody.scenario") == _eval(dom, "document.querySelector('#scenario-select').value")
+    # Let the polled job finish before restoring fetch, so the page settles.
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline and _eval(dom, "document.querySelector('#eval-status').textContent") != "Appraisal up to date.":
+        time.sleep(0.5)
+    assert _eval(dom, "document.querySelector('#eval-status').textContent") == "Appraisal up to date."
+    dom("eval", "window.fetch = window.__realFetch; true")

@@ -10,8 +10,24 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def json_safe(value):
+    """Replace non-finite floats with None: JSON has no Infinity or NaN.
+
+    A browser's JSON parser rejects both, so any payload leaving the server
+    (a BCR of infinity on a zero-cost option, for example) must be sanitised.
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    return value
 
 
 def _host_name(host_header: str | None) -> str:
@@ -95,11 +111,15 @@ class JsonHandlerMixin:
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json")
                          else "no-cache")
+        # Baseline hardening. No CSP: the workspace relies on inline scripts.
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
     def _json(self, code: int, payload: dict) -> None:
-        self._send(code, json.dumps(payload).encode("utf-8"),
+        self._send(code, json.dumps(json_safe(payload)).encode("utf-8"),
                    "application/json; charset=utf-8")

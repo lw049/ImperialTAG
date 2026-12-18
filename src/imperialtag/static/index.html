@@ -31,7 +31,7 @@
         </label>
         <button class="btn btn-secondary" id="new-scenario-btn" type="button">+ New Scenario</button>
         <button class="btn btn-secondary" id="clone-option-btn" type="button">Clone Option</button>
-        <a class="btn btn-secondary" href="/research">Research lab</a>
+        <button class="btn btn-secondary" id="research-lab-btn" type="button">Research lab</button>
         <a class="btn btn-primary" id="export-btn" href="#" aria-disabled="true">Export</a>
       </div>
     </div>
@@ -199,6 +199,7 @@
         <button class="tab" id="tab-curriculum" role="tab" aria-selected="false" aria-controls="panel-curriculum" data-tab="curriculum" tabindex="-1" type="button">Methods</button>
         <button class="tab" id="tab-strategy" role="tab" aria-selected="false" aria-controls="panel-strategy" data-tab="strategy" tabindex="-1" type="button">Strategy &amp; Data</button>
         <button class="tab" id="tab-advanced" role="tab" aria-selected="false" aria-controls="panel-advanced" data-tab="advanced" tabindex="-1" type="button">Advanced</button>
+        <button class="tab" id="tab-research" role="tab" aria-selected="false" aria-controls="panel-research" data-tab="research" tabindex="-1" type="button">Research</button>
         <button class="tab" id="tab-report" role="tab" aria-selected="false" aria-controls="panel-report" data-tab="report" tabindex="-1" type="button">Report</button>
       </nav>
 
@@ -217,6 +218,10 @@
       <section class="tab-panel" id="panel-curriculum" role="tabpanel" aria-labelledby="tab-curriculum" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-strategy" role="tabpanel" aria-labelledby="tab-strategy" tabindex="0" hidden></section>
       <section class="tab-panel" id="panel-advanced" role="tabpanel" aria-labelledby="tab-advanced" tabindex="0" hidden></section>
+      <section class="tab-panel" id="panel-research" role="tabpanel" aria-labelledby="tab-research" tabindex="0" hidden>
+        <div id="research-main"></div>
+        <p class="research-standalone">The full interactive workbench (tour ABM, bid-rent, forecast governance, validation, junction, safety, observations and cycling) stays available at <a href="/research">the standalone Research Lab</a>.</p>
+      </section>
       <section class="tab-panel" id="panel-report" role="tabpanel" aria-labelledby="tab-report" tabindex="0" hidden></section>
     </main>
   </div>

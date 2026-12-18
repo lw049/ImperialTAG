@@ -59,6 +59,15 @@ _QUERY = {
     "tool": {"name": "tool", "in": "path", "required": True,
              "schema": {"type": "string"},
              "description": "sifting, switching, abm, bid-rent or flyvbjerg"},
+    "job": {"name": "id", "in": "path", "required": True,
+            "schema": {"type": "string"}, "description": "Background job id"},
+    "run_id": {"name": "id", "in": "path", "required": True,
+               "schema": {"type": "string"}, "description": "Saved run id"},
+    "scenarios": {"name": "scenarios", "in": "query",
+                  "schema": {"type": "string"},
+                  "description": "Comma-separated scenario slugs"},
+    "budget": {"name": "budget", "in": "query", "schema": {"type": "number"},
+               "description": "Capital budget (GBP m) for a package"},
 }
 
 SPEC: dict = {
@@ -99,10 +108,34 @@ SPEC: dict = {
         "/api/v1/scenarios/{slug}/clone": {
             **_post("Clone an option to a new slug", "scenarios"),
         },
+        "/api/v1/runs": {
+            **_get("Saved runs, newest first, optionally for one scenario",
+                  "appraisal", parameters=[_QUERY["scenario"]]),
+            **_post("Run a scenario with overrides and save the result", "appraisal"),
+        },
+        "/api/v1/runs/{slug}/{id}": {
+            **_get("One saved run with its full result", "appraisal",
+                  parameters=[_SLUG, _QUERY["run_id"]], errors=True),
+            "delete": {
+                "summary": "Delete a saved run", "tags": ["appraisal"],
+                "parameters": [_SLUG, _QUERY["run_id"]],
+                "responses": {"200": {"description": "Deleted", "content": _JSON},
+                              **_ERRORS},
+            },
+        },
+        "/api/v1/portfolio": _get(
+            "Compare scenarios as portfolio options (MCDA, totals, staged decision)",
+            "appraisal", parameters=[_QUERY["scenarios"], _QUERY["budget"]],
+            errors=True),
         "/api/v1/scenario/{slug}": _get(
             "Scenario document plus its full appraisal result", "appraisal",
             parameters=[_SLUG], errors=True),
-        "/api/v1/evaluate": _post("Re-run a scenario with slider overrides", "appraisal"),
+        "/api/v1/evaluate": _post(
+            "Re-run a scenario with slider overrides; "
+            "\"async\": true returns a background job (202)", "appraisal"),
+        "/api/v1/jobs/{id}": _get(
+            "Background appraisal job status, with the result when done",
+            "appraisal", parameters=[_QUERY["job"]], errors=True),
         "/api/v1/export/{slug}": _get("ZIP appraisal pack", "appraisal",
                                      parameters=[_SLUG], errors=True),
         "/api/v1/suggest": _get("UK place search, nearest stop and zone lookup", "data",

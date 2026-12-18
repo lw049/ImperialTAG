@@ -2850,6 +2850,16 @@ details.chart-data .table-wrap + .table-wrap {
   margin-top: 8px;
 }
 
+.research-standalone {
+  margin-top: 16px;
+  font-size: 0.875rem;
+  color: var(--slate-ink);
+}
+
+.research-standalone a {
+  color: var(--blue);
+}
+
 /* Healthy Streets ------------------------------------------------------- */
 .hs-overall {
   display: flex;

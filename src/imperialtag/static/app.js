@@ -77,6 +77,10 @@
       highlight: null,
     },
     derive: { origin: null, destination: null, purpose: 'commute', trace: null, loading: false, error: null },
+    research: {},
+    researchMeta: null,
+    researchMetaLoading: false,
+    researchMetaError: null,
     studio: defaultStudio(),
   };
 
@@ -360,6 +364,42 @@
     }
   }
 
+  const EVAL_POLL_MS = 400;
+  const EVAL_POLL_LIMIT = 600;  // 4 minutes at 400 ms, then give up
+
+  // A stale evaluation is one whose sequence number or scenario changed while
+  // it was waiting: a newer evaluate (or loadScenario) took over, so its
+  // result, error and loading bar must be ignored.
+  function staleEval(seq, slug) {
+    return seq !== state.evalSeq || slug !== state.slug;
+  }
+
+  async function postEvaluate(slug) {
+    const response = await fetch('/api/evaluate', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario: slug, overrides: { ...state.overrides }, async: true }),
+    });
+    if (!response.ok) {
+      throw new Error(`The server responded with status ${response.status}.`);
+    }
+    return { status: response.status, data: await response.json() };
+  }
+
+  // Poll a background job until it finishes; null when a newer evaluation
+  // superseded it, so the caller leaves the newer one's state alone.
+  async function waitForJob(jobId, seq, slug) {
+    for (let attempt = 0; attempt < EVAL_POLL_LIMIT; attempt += 1) {
+      if (staleEval(seq, slug)) return null;
+      const job = await getJSON(`/api/jobs/${encodeURIComponent(jobId)}`);
+      if (staleEval(seq, slug)) return null;
+      if (job.status === 'done') return job.result || null;
+      if (job.status === 'error') throw new Error(job.error || 'The appraisal job failed.');
+      await new Promise((resolve) => setTimeout(resolve, EVAL_POLL_MS));
+    }
+    throw new Error('The appraisal job did not finish in time.');
+  }
+
   async function evaluate() {
     if (!state.slug || !state.result || state.loading) return;
     // The server runs one appraisal at a time: queue a single re-run instead.
@@ -375,20 +415,22 @@
     setLoadingBar(true);
     renderEvalStatus();
     try {
-      const data = await getJSON('/api/evaluate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario: slug, overrides: { ...state.overrides } }),
-      });
+      const { status, data } = await postEvaluate(slug);
+      // 202 means a background job: poll it while the loading bar stays up.
+      // A 200 is the synchronous fallback of an older server, kept as-is.
+      let result = data && data.result;
+      if (status === 202 && data && data.job) {
+        result = await waitForJob(data.job.id, seq, slug);
+      }
       // Drop the response if a newer evaluation or another scenario took over.
-      if (seq !== state.evalSeq || slug !== state.slug) return;
-      if (data && data.result) {
-        state.result = data.result;
+      if (staleEval(seq, slug)) return;
+      if (result) {
+        state.result = result;
         state.derive.trace = null;
         renderAll();
       }
     } catch (error) {
-      if (seq !== state.evalSeq || slug !== state.slug) return;
+      if (staleEval(seq, slug)) return;
       state.evalError = error?.message || 'The appraisal could not be recalculated.';
       renderEvalStatus();
     } finally {
@@ -505,6 +547,11 @@
     if (newScenario) newScenario.addEventListener('click', () => openStudio('new'));
     const cloneOption = $('#clone-option-btn');
     if (cloneOption) cloneOption.addEventListener('click', () => openStudio('clone'));
+    const researchLab = $('#research-lab-btn');
+    if (researchLab) researchLab.addEventListener('click', () => {
+      activateTab('research');
+      renderAll();  // applies the view change when the studio was open
+    });
 
     bindStudioEvents();
 
@@ -834,6 +881,8 @@
       renderStrategy();
     } else if (name === 'advanced') {
       renderAdvanced();
+    } else if (name === 'research') {
+      renderResearch();
     } else if (name === 'report') {
       renderReport();
     }
@@ -2858,7 +2907,6 @@
       ${placeBasedCard(advanced.place_based)}
       ${evaluation}
       ${inspectorCard(advanced.inspector || {})}
-      ${researchLabCard()}
     </div>`;
   }
 
@@ -3076,7 +3124,7 @@
   }
 
   /* ---------------------------------------------------------------------- *
-   * Research lab: standalone research modules behind /api/research/<tool>
+   * Research tab: module catalogue + per-scenario research tools
    * ---------------------------------------------------------------------- */
   const RESEARCH_TOOLS = [
     ['sifting', 'EAST sift'],
@@ -3086,9 +3134,55 @@
     ['flyvbjerg', 'Flyvbjerg audit'],
   ];
 
-  function researchLabCard() {
+  function renderResearch() {
+    const element = $('#research-main');
+    if (!element || gatePanel(element, 'research')) return;
+    if (!state.researchMeta && !state.researchMetaLoading && !state.researchMetaError) loadResearchMeta();
+    element.innerHTML = `<div class="stack">
+      <div class="adv-heading">
+        <p class="eyebrow">CIVE70120 · Research lab</p>
+        <h2>Research lab</h2>
+        <p class="muted">Standalone research modules computed against the selected scenario: EAST sifting, TAG A2.2 switching values, tour ABM, a bid-rent land market and the Flyvbjerg governance audit.</p>
+      </div>
+      ${researchMetaCard()}
+      ${researchToolsCard()}
+    </div>`;
+  }
+
+  function researchMetaCard() {
+    const meta = state.researchMeta;
+    const head = `<div class="card-head"><div><p class="eyebrow">Module catalogue</p><h2>Research API metadata</h2></div></div>`;
+    if (state.researchMetaError) {
+      return `<section class="card">${head}<p class="form-error">${esc(state.researchMetaError)}</p></section>`;
+    }
+    if (!meta) {
+      return `<section class="card">${head}<p class="muted">Loading the research module catalogue…</p></section>`;
+    }
+    const dimensions = Array.isArray(meta.dimensions) ? meta.dimensions : [];
+    const rows = dimensions.map((dimension) => [
+      titleCase(dimension.key),
+      fmtNum(dimension.four_stage_baseline, 1),
+      (dimension.indicators || []).length,
+      (dimension.indicators || []).map((indicator) => indicator.label).join(', '),
+    ]);
+    const failureModes = Object.values(meta.failure_modes || {})
+      .reduce((total, modes) => total + (Array.isArray(modes) ? modes.length : 0), 0);
+    return `<section class="card">${head}
+      <div class="adv-chips">
+        ${metricChip('Pollutants', (meta.pollutants || []).join(' · ') || '–')}
+        ${metricChip('Five cases', (meta.five_cases || []).map(titleCase).join(' · ') || '–')}
+        ${metricChip('Stages', (meta.stages || []).map(titleCase).join(' · ') || '–')}
+        ${metricChip('Governance items', fmtNum((meta.governance_items || []).length, 0))}
+        ${metricChip('Forecast failure modes', fmtNum(failureModes, 0))}
+      </div>
+      ${arrayTable('Six-dimensional ABM capability model with its four-stage baseline.', ['Dimension', 'Four-stage baseline', 'Indicators', 'Indicator keys'], rows)}
+    </section>`;
+  }
+
+  function researchToolsCard() {
     const outputs = state.research || {};
-    const buttons = RESEARCH_TOOLS.map(([tool, label]) => `<button class="btn btn-secondary btn-small" type="button" data-research="${tool}"${outputs[tool]?.loading ? ' disabled' : ''}>${esc(label)}</button>`).join('');
+    const ready = Boolean(state.slug && state.result);
+    const buttons = RESEARCH_TOOLS.map(([tool, label]) => `<button class="btn btn-secondary btn-small" type="button" data-research="${tool}"${!ready || outputs[tool]?.loading ? ' disabled' : ''}>${esc(label)}</button>`).join('');
     const panels = RESEARCH_TOOLS.map(([tool, label]) => {
       const entry = outputs[tool];
       if (!entry) return '';
@@ -3098,22 +3192,41 @@
           : `<pre class="studio-json research-json" tabindex="0">${esc(JSON.stringify(entry.data, null, 2))}</pre>`;
       return `<details class="research-panel"${entry.loading || entry.error ? ' open' : ''}><summary>${esc(label)}</summary>${body}</details>`;
     }).join('');
-    return advCard('Research lab', 'EAST sifting, TAG A2.2 switching values, tour ABM, bid-rent land market and the Flyvbjerg governance audit, computed on demand for the selected scenario.', `
+    return `<section class="card">
+      <div class="card-head"><div><p class="eyebrow">Per-scenario modules</p><h2>Run a module</h2></div></div>
       <div class="research-actions">${buttons}</div>
-      <div class="research-output" aria-live="polite">${panels || '<p class="muted">Pick a module to run it against this scenario.</p>'}</div>`, 'Research lab');
+      <div class="research-output" aria-live="polite">${panels || '<p class="muted">Pick a module to run it against this scenario.</p>'}</div>
+    </section>`;
+  }
+
+  async function loadResearchMeta() {
+    state.researchMetaLoading = true;
+    try {
+      state.researchMeta = await getJSON('/api/research/meta');
+      state.researchMetaError = null;
+    } catch (error) {
+      state.researchMetaError = error?.message || 'Could not load the research module catalogue.';
+    } finally {
+      state.researchMetaLoading = false;
+      if (state.tab === 'research') renderResearch();
+    }
   }
 
   async function runResearch(tool) {
+    if (!state.slug) return;
+    const slug = state.slug;
     state.research = state.research || {};
     state.research[tool] = { loading: true, error: null, data: null };
-    renderAdvanced();
+    renderResearch();
     try {
-      const data = await getJSON(`/api/research/${tool}?scenario=${encodeURIComponent(state.slug)}`);
+      const data = await getJSON(`/api/research/${tool}?scenario=${encodeURIComponent(slug)}`);
+      if (slug !== state.slug) return;  // the scenario changed while it ran
       state.research[tool] = { loading: false, error: null, data };
     } catch (error) {
+      if (slug !== state.slug) return;
       state.research[tool] = { loading: false, error: error?.message || 'Could not run the module.', data: null };
     }
-    renderAdvanced();
+    renderResearch();
   }
 
   /* ---------------------------------------------------------------------- *
@@ -3279,6 +3392,13 @@
       jsonTimer: null,
       jsonStatus: null,
       compare: [],
+      portfolio: null,
+      portfolioBusy: false,
+      portfolioError: null,
+      budget: 500,
+      runs: [],
+      runsBusy: false,
+      runsStatus: null,
       place: { query: '', results: [], selectedIndex: null, busy: false, error: null },
       authoring: {
         mode: 'pan',
@@ -3427,6 +3547,7 @@
     state.view = 'studio';
     if (location.hash !== '#studio') history.pushState(null, '', '#studio');
     renderAll();
+    loadRuns();
   }
 
   function applyPreset(key) {
@@ -3853,7 +3974,50 @@
           <tbody>${rows.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th>${chosen.map((item) => `<td class="num">${esc(value(item.kpis || {}))}</td>`).join('')}</tr>`).join('')}</tbody>
         </table>
       </div>` : `<p class="studio-note">${chosen.length === 1 ? 'Select one more scenario to compare.' : 'No options selected yet.'}</p>`}
+      <div class="studio-actions">
+        <label class="studio-note" for="portfolio-budget">Capital budget (£m)</label>
+        <input id="portfolio-budget" class="cell-input" type="number" min="0" step="10" value="${escAttr(state.studio.budget ?? 500)}">
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="portfolio-analyse"${chosen.length < 2 || state.studio.portfolioBusy ? ' disabled' : ''}>${state.studio.portfolioBusy ? 'Analysing…' : 'Analyse as portfolio'}</button>
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="run-save"${state.slug && !state.studio.runsBusy ? '' : ' disabled'}>${state.studio.runsBusy ? 'Saving run…' : 'Save current run'}</button>
+      </div>
+      ${portfolioMarkup()}
+      ${runsMarkup()}
     </section>`;
+  }
+
+  function portfolioMarkup() {
+    if (state.studio.portfolioError) {
+      return `<p class="studio-status is-error" role="alert">${esc(state.studio.portfolioError)}</p>`;
+    }
+    const data = state.studio.portfolio;
+    if (!data) return '';
+    const comparison = data.comparison || {};
+    const summary = data.summary || {};
+    const staged = data.staged || {};
+    const byId = Object.fromEntries((data.options || []).map((option) => [option.id, option]));
+    const ranking = comparison.ranking || [];
+    const totals = summary.totals || {};
+    const pkg = summary.package;
+    return `<div class="table-wrap" tabindex="0" role="region" aria-label="Portfolio comparison">
+        <table class="data-table compare-table">
+          <caption>MCDA ranking across ${ranking.length} options.</caption>
+          <thead><tr><th scope="col">Rank</th><th scope="col">Option</th><th scope="col" class="num">BCR</th><th scope="col" class="num">NPV</th><th scope="col" class="num">Capex</th></tr></thead>
+          <tbody>${ranking.map((id, index) => `<tr><td>${index + 1}</td><th scope="row">${esc(id)}</th><td class="num">${esc(fmtNum(byId[id]?.bcr, 2))}</td><td class="num">${esc(fmtMoney(byId[id]?.npv_m))}</td><td class="num">${esc(fmtMoney(byId[id]?.capex_m))}</td></tr>`).join('')}</tbody>
+        </table>
+      </div>
+      <p class="studio-note">Portfolio: ${fmtMoney(totals.capex_m)} capex, ${fmtMoney(totals.npv_m)} NPV${pkg ? `; budget package of ${pkg.options.length} option(s) within ${fmtMoney(pkg.budget_m)}` : ''}. Staged decision: commit ${staged.summary?.commit ?? 0}, wait ${staged.summary?.wait ?? 0} (recommended: ${esc(staged.recommended || '–')}).</p>`;
+  }
+
+  function runsMarkup() {
+    const runs = state.studio.runs || [];
+    const status = state.studio.runsStatus
+      ? `<p class="studio-status" role="status">${esc(state.studio.runsStatus)}</p>` : '';
+    return `${status}
+      <h3 class="rail-subtitle">Saved runs</h3>
+      ${runs.length ? `<ul class="run-list">${runs.map((run) => `<li>
+        <span>${esc(run.name)} · ${esc(String(run.saved_at || '').slice(0, 16).replace('T', ' '))} · BCR ${esc(fmtNum(run.kpis?.bcr, 2))}</span>
+        <button class="btn btn-secondary btn-small" type="button" data-studio-action="run-delete" data-run-id="${escAttr(run.id)}">Delete</button>
+      </li>`).join('')}</ul>` : '<p class="studio-note">No saved runs for this scenario yet.</p>'}`;
   }
 
   function renderStudio() {
@@ -4329,6 +4493,82 @@
     }
   }
 
+  async function analysePortfolio() {
+    const studio = state.studio;
+    if (studio.compare.length < 2 || studio.portfolioBusy) return;
+    studio.budget = toNum($('#portfolio-budget')?.value);
+    studio.portfolioBusy = true;
+    studio.portfolioError = null;
+    renderStudio();
+    try {
+      const query = new URLSearchParams({ scenarios: studio.compare.join(',') });
+      if (studio.budget !== null) query.set('budget', String(studio.budget));
+      studio.portfolio = await getJSON(`/api/portfolio?${query.toString()}`);
+    } catch (error) {
+      studio.portfolioError = error?.message || 'The portfolio comparison failed.';
+    } finally {
+      studio.portfolioBusy = false;
+      renderStudio();
+    }
+  }
+
+  async function loadRuns() {
+    if (!state.slug) {
+      state.studio.runs = [];
+      return;
+    }
+    try {
+      const data = await getJSON(`/api/runs?scenario=${encodeURIComponent(state.slug)}`);
+      state.studio.runs = Array.isArray(data.runs) ? data.runs : [];
+    } catch {
+      state.studio.runs = [];
+    }
+    renderStudio();
+  }
+
+  async function saveRunSnapshot() {
+    const studio = state.studio;
+    if (!state.slug || studio.runsBusy) return;
+    studio.runsBusy = true;
+    studio.runsStatus = 'Saving run snapshot…';
+    renderStudio();
+    try {
+      const response = await fetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          scenario: state.slug,
+          overrides: { ...state.overrides },
+          name: `${state.scenario?.name || state.slug} · ${new Date().toLocaleString('en-GB')}`,
+        }),
+      });
+      const data = await response.json();
+      studio.runsStatus = response.ok
+        ? `Saved run snapshot “${data.name}”.`
+        : (data.error || `The server responded with status ${response.status}.`);
+    } catch (error) {
+      studio.runsStatus = error?.message || 'The run could not be saved.';
+    } finally {
+      studio.runsBusy = false;
+      await loadRuns();
+    }
+  }
+
+  async function deleteRunSnapshot(runId) {
+    if (!state.slug || !runId) return;
+    try {
+      const response = await fetch(
+        `/api/runs/${encodeURIComponent(state.slug)}/${encodeURIComponent(runId)}`,
+        { method: 'DELETE', headers: { Accept: 'application/json' } });
+      state.studio.runsStatus = response.ok
+        ? 'Run snapshot deleted.'
+        : `The server responded with status ${response.status}.`;
+    } catch (error) {
+      state.studio.runsStatus = error?.message || 'The run could not be deleted.';
+    }
+    await loadRuns();
+  }
+
   async function cloneOption() {
     const studio = state.studio;
     const working = studio.working;
@@ -4373,6 +4613,9 @@
       state.studio = defaultStudio();
       renderAll();
     } else if (action === 'save-run') saveAndRun();
+    else if (action === 'portfolio-analyse') analysePortfolio();
+    else if (action === 'run-save') saveRunSnapshot();
+    else if (action === 'run-delete') deleteRunSnapshot(element?.dataset.runId);
     else if (action === 'clone-save') cloneOption();
     else if (action === 'apply-json') applyRawJson();
     else if (action === 'import-json') $('#studio-import')?.click();

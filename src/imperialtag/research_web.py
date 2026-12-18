@@ -38,8 +38,10 @@ from .junction import analyse_junction, junction_from_dict
 from .observations import normalise_observations
 from .safety import safety_report
 from .tour_abm import (DIMENSION_INDICATORS, FOUR_STAGE_BASELINE, POLLUTANTS,
-                       SIX_DIMENSIONS, TourLeg, compare_tour_vs_trips,
-                       evaluate_policy)
+                       SIX_DIMENSIONS, TourLeg, abm_od_matrix,
+                       allocate_household_tours, compare_tour_vs_trips,
+                       evaluate_policy, synthetic_population,
+                       validate_population)
 from .validation import TFL_BUS_DELAY_FORECAST_MIN, validation_report
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -93,20 +95,36 @@ def _legs(payload: list[dict]) -> list[TourLeg]:
 def api_abm(payload: dict) -> dict:
     matrix = evaluate_policy(payload.get("policy") or {},
                              payload.get("weights"))
+    out: dict = {"matrix": matrix.summary(), "tour": None, "legs": []}
     legs_payload = payload.get("legs") or []
-    if not legs_payload:
-        return {"matrix": matrix.summary(), "tour": None, "legs": []}
-    cmp = compare_tour_vs_trips(_legs(legs_payload))
-    return {
-        "matrix": matrix.summary(),
-        "tour": {
-            "chained": cmp["chained"].summary(),
-            "independent": cmp["independent"].summary(),
-            "saved_g": cmp["saved_g"],
-            "saved_pct": cmp["saved_pct"],
-        },
-        "legs": list(cmp["chained"].per_leg),
-    }
+    if legs_payload:
+        cmp = compare_tour_vs_trips(_legs(legs_payload))
+        out.update({
+            "tour": {
+                "chained": cmp["chained"].summary(),
+                "independent": cmp["independent"].summary(),
+                "saved_g": cmp["saved_g"],
+                "saved_pct": cmp["saved_pct"],
+            },
+            "legs": list(cmp["chained"].per_leg),
+        })
+    zones_payload = payload.get("zones") or []
+    if zones_payload:
+        if len(zones_payload) > 500:
+            raise ValueError("at most 500 zones are accepted")
+        population = synthetic_population(zones_payload)
+        tours = allocate_household_tours(population)
+        od = abm_od_matrix(zones_payload, tours)
+        out["population"] = {
+            "households": len(population["households"]),
+            "people": len(population["people"]),
+            "validation": validate_population(population, zones_payload),
+        }
+        out["tours"] = {purpose: sum(1 for tour in tours if tour["purpose"] == purpose)
+                        for purpose in ("commute", "school")}
+        out["od"] = {"zones": od["zones"], "tours": od["tours"],
+                     "row_totals": od["row_totals"], "col_totals": od["col_totals"]}
+    return out
 
 
 def api_bid_rent(payload: dict) -> dict:

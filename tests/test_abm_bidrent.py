@@ -281,3 +281,90 @@ def test_bid_rent_rejects_non_finite_inputs():
         Bidder("b", wtp_base=1.0, wtp_access=1.0, demand=float("inf"))
     with pytest.raises(ValueError):
         Bidder("b", wtp_base=1.0, wtp_access=1.0, demand=float("nan"))
+
+# ---------------------------------------------------------------------------
+# Household synthesis and the ABM demand engine
+# ---------------------------------------------------------------------------
+ZONES = [
+    {"id": "A", "population": 40000, "car_ownership": 0.3, "imd_decile": 3,
+     "employment": 12000},
+    {"id": "B", "population": 20000, "car_ownership": 0.6, "imd_decile": 9,
+     "employment": 30000},
+]
+
+
+def test_synthetic_population_matches_zone_controls():
+    from imperialtag.tour_abm import synthetic_population, validate_population
+
+    population = synthetic_population(ZONES)
+    assert population["households"] and population["people"]
+    report = validate_population(population, ZONES)
+    assert report["ok"], report["checks"]
+    # Deterministic: the same controls give the same agents.
+    assert synthetic_population(ZONES) == population
+    # Income strata follow the IMD decile.
+    incomes = {h["zone"]: h["income"] for h in population["households"]}
+    assert incomes == {"A": "low", "B": "high"}
+    # Car bands: a high-ownership zone has households with 0, 1 and 2 cars.
+    cars_b = {h["cars"] for h in population["households"] if h["zone"] == "B"}
+    assert cars_b == {0, 1, 2}
+
+
+def test_household_allocation_respects_car_supply():
+    from imperialtag.tour_abm import allocate_household_tours, synthetic_population
+
+    population = synthetic_population(ZONES)
+    tours = allocate_household_tours(population)
+    workers = {p["id"] for p in population["people"] if p["role"] == "worker"}
+    assert {t["agent"] for t in tours if t["purpose"] == "commute"} == workers
+    car_tours: dict[str, int] = {}
+    for tour in tours:
+        if tour["mode"] == "car":
+            car_tours[tour["household"]] = car_tours.get(tour["household"], 0) + 1
+    cars = {h["id"]: h["cars"] for h in population["households"]}
+    assert all(count <= cars[hid] for hid, count in car_tours.items())
+
+
+def test_abm_od_matrix_conserves_tours():
+    from imperialtag.tour_abm import (abm_od_matrix, allocate_household_tours,
+                                      synthetic_population)
+
+    tours = allocate_household_tours(synthetic_population(ZONES))
+    od = abm_od_matrix(ZONES, tours)
+    assert od["tours"] == sum(1 for t in tours if t["purpose"] == "commute")
+    assert sum(od["row_totals"]) == pytest.approx(od["tours"])
+    assert sum(od["col_totals"]) == pytest.approx(od["tours"])
+    # Employment attracts work tours: zone B gets more destinations than A.
+    assert od["col_totals"][1] > od["col_totals"][0]
+    school = abm_od_matrix(ZONES, tours, purpose="school")
+    assert school["tours"] == sum(1 for t in tours if t["purpose"] == "school")
+
+
+def test_research_abm_endpoint_accepts_zones():
+    from imperialtag.research_web import api_abm
+
+    plain = api_abm({"policy": {"agent": ["*"]}})
+    assert set(plain) == {"matrix", "tour", "legs"}
+    out = api_abm({"zones": ZONES})
+    assert out["population"]["households"] > 0
+    assert out["population"]["validation"]["ok"]
+    assert out["tours"]["commute"] > 0
+    assert sum(out["od"]["row_totals"]) == pytest.approx(out["od"]["tours"])
+
+
+def test_household_records_alone_drive_the_tours():
+    from imperialtag.tour_abm import allocate_household_tours, synthetic_population
+
+    light = synthetic_population(ZONES, include_people=False)
+    assert light["people"] == []
+    tours = allocate_household_tours(light)
+    assert tours and all(tour["purpose"] in ("commute", "school") for tour in tours)
+    # At most one escorting worker per household, and only when a child rides.
+    by_household: dict[str, list] = {}
+    for tour in tours:
+        by_household.setdefault(tour["household"], []).append(tour)
+    for household_tours in by_household.values():
+        escorts = [t for t in household_tours if t["purpose"] == "commute" and t["escort"]]
+        child_car = [t for t in household_tours if t["purpose"] == "school" and t["mode"] == "car"]
+        assert len(escorts) <= 1
+        assert bool(escorts) == bool(child_car)

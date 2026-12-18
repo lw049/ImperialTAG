@@ -16,9 +16,11 @@ import re
 import shutil
 import threading
 import zipfile
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
+from uuid import uuid4
 
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, tour_abm
@@ -48,6 +50,11 @@ _STUDIO_LOCK = threading.Lock()
 _RUN_LOCK = threading.RLock()
 _SUMMARY_CACHE: dict[str, dict] = {}
 _SUGGEST_CACHE: dict[str, list] = {}
+# Background appraisal jobs: each finished entry holds a full result, so only
+# the newest few stay; running jobs are never pruned.
+_JOBS: dict[str, dict] = {}
+_JOBS_LOCK = threading.Lock()
+_JOBS_KEEP_DONE = 4
 BENCHMARK_SLUGS = frozenset({"wlo", "sl11"})
 _SLUG_RE = SLUG_RE
 
@@ -327,6 +334,100 @@ def delete_scenario(slug: str) -> dict:
     return {"deleted": slug}
 
 
+RUN_ID_RE = re.compile(r"^[0-9a-f]{12}$")  # uuid4().hex[:12]
+
+
+def _runs_dir(slug: str) -> Path:
+    _scenario_file(slug)  # reject path separators before touching the filesystem
+    return outputs_dir() / slug / "runs"
+
+
+def _run_file(slug: str, run_id: str) -> Path:
+    directory = _runs_dir(slug)
+    if not RUN_ID_RE.match(str(run_id)):
+        raise ApiError(400, f"Invalid run id: {run_id}")
+    return directory / f"{run_id}.json"
+
+
+def save_run(slug: str, overrides: dict | None = None, name: str | None = None) -> dict:
+    """Evaluate a scenario with overrides and persist the result as a named run."""
+    result = evaluate(slug, overrides or {})
+    run_id = uuid4().hex[:12]
+    meta = {"id": run_id, "name": str(name or "").strip() or f"Run {run_id[:4]}",
+            "scenario": slug, "overrides": dict(overrides or {}),
+            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "kpis": result.get("kpis")}
+    path = _run_file(slug, run_id)
+    with _STUDIO_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({**meta, "result": public_result(result)}, fh, ensure_ascii=False)
+        # The small sidecar keeps listing cheap: the full file can be tens of MB.
+        with open(path.with_name(f"{run_id}.meta.json"), "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False)
+    return meta
+
+
+def _run_meta(raw: dict) -> dict:
+    return {key: raw.get(key) for key in
+            ("id", "name", "scenario", "overrides", "saved_at", "kpis")}
+
+
+def list_runs(slug: str | None = None) -> list[dict]:
+    """Saved run records, newest first; every scenario unless one is named."""
+    directories = ([_runs_dir(slug)] if slug
+                   else sorted(p for p in outputs_dir().glob("*/runs") if p.is_dir()))
+    out = []
+    for directory in directories:
+        for path in directory.glob("*.json"):
+            if path.name.endswith(".meta.json"):
+                continue
+            # Prefer the metadata sidecar; older runs without one are read whole.
+            meta_path = path.with_name(f"{path.stem}.meta.json")
+            try:
+                with open(meta_path if meta_path.exists() else path,
+                          "r", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(raw, dict):
+                out.append(_run_meta(raw))
+    return sorted(out, key=lambda item: (str(item.get("saved_at") or ""),
+                                         str(item.get("id") or "")), reverse=True)
+
+
+def load_run(slug: str, run_id: str) -> dict:
+    path = _run_file(slug, run_id)
+    if not path.is_file():
+        raise ApiError(404, f"Run not found: {run_id}")
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def delete_run(slug: str, run_id: str) -> dict:
+    path = _run_file(slug, run_id)
+    with _STUDIO_LOCK:
+        if not path.is_file():
+            raise ApiError(404, f"Run not found: {run_id}")
+        path.unlink()
+        path.with_name(f"{path.stem}.meta.json").unlink(missing_ok=True)
+    return {"deleted": run_id}
+
+
+def portfolio_compare(slugs: list[str], budget_m: float | None = None) -> dict:
+    """Compare scenarios as options: MCDA ranking, totals and staged decision."""
+    from .portfolio import (compare_options, option_record, portfolio_summary,
+                            staged_decision)
+
+    slugs = [str(s).strip() for s in slugs if str(s).strip()][:8]
+    if not slugs:
+        raise ApiError(400, "Query parameter 'scenarios' is required")
+    options = [option_record(evaluate(slug, {}), name=slug) for slug in slugs]
+    return {"options": options, "comparison": compare_options(options),
+            "summary": portfolio_summary(options, budget_m=budget_m),
+            "staged": staged_decision(options)}
+
+
 def _nearest(points: list[dict], lon: float, lat: float) -> dict | None:
     best = None
     for point in points:
@@ -404,6 +505,59 @@ def evaluate(slug: str, overrides: dict | None = None) -> dict:
 
 def public_result(result: dict) -> dict:
     return {k: v for k, v in result.items() if not k.startswith("_")}
+
+
+def _prune_jobs() -> None:
+    """Drop the oldest finished job records; the caller holds _JOBS_LOCK."""
+    finished = [key for key, entry in _JOBS.items() if entry["status"] != "running"]
+    for key in finished[:max(0, len(finished) - _JOBS_KEEP_DONE)]:
+        del _JOBS[key]
+
+
+def _job_public(job: dict) -> dict:
+    """A job record; the heavy result is only included once the job is done."""
+    view = {key: job[key] for key in ("id", "status", "scenario")}
+    if job.get("error"):
+        view["error"] = job["error"]
+    if job["status"] == "done":
+        view["result"] = job["result"]
+    return view
+
+
+def _job_work(job_id: str, slug: str, overrides: dict) -> None:
+    try:
+        update = {"status": "done", "result": public_result(evaluate(slug, overrides))}
+    except Exception as exc:  # noqa: BLE001 - the job record carries its own failure
+        update = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+    with _JOBS_LOCK:
+        _JOBS[job_id].update(update)
+
+
+def start_evaluate_job(slug: str, overrides: dict | None = None) -> dict:
+    """Queue an appraisal on a worker thread and return its job record.
+
+    The client polls ``GET /api/jobs/<id>`` until ``status`` is ``done`` (the
+    result is included) or ``error``. Runs still serialise on the run lock, so
+    a job is progress for the client, not parallel appraisal.
+    """
+    _scenario_file(slug)  # reject path separators before the thread starts
+    job_id = uuid4().hex[:12]
+    job = {"id": job_id, "status": "running", "scenario": slug,
+           "overrides": dict(overrides or {})}
+    with _JOBS_LOCK:
+        _JOBS[job_id] = job
+        _prune_jobs()
+    threading.Thread(target=_job_work, args=(job_id, slug, job["overrides"]),
+                     daemon=True, name=f"imperialtag-{job_id}").start()
+    return _job_public(job)
+
+
+def job_status(job_id: str) -> dict:
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        if job is None:
+            raise ApiError(404, f"Unknown job: {job_id}")
+        return _job_public(job)
 
 
 RESEARCH_TOOLS = ("sifting", "switching", "abm", "bid-rent", "flyvbjerg")
@@ -559,6 +713,24 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                                         "datasets": manifest.get("datasets", {})})
             if path == "/api/scenarios":
                 return self._json(200, {"scenarios": list_scenarios()})
+            if path == "/api/portfolio":
+                query = parse_qs(urlparse(self.path).query)
+                slugs = ",".join(query.get("scenarios", [])).split(",")
+                budget = (query.get("budget", [""])[0] or "").strip()
+                try:
+                    budget_m = float(budget) if budget else None
+                except ValueError:
+                    return self._error(400, "Query parameter 'budget' must be numeric")
+                return self._json(200, portfolio_compare(slugs, budget_m))
+            if path == "/api/runs":
+                query = parse_qs(urlparse(self.path).query)
+                return self._json(200, {"runs": list_runs(
+                    (query.get("scenario", [""])[0] or "").strip() or None)})
+            if path.startswith("/api/runs/"):
+                parts = path[len("/api/runs/"):].strip("/").split("/")
+                if len(parts) != 2:
+                    return self._error(404, f"Not found: {path}")
+                return self._json(200, load_run(unquote(parts[0]), unquote(parts[1])))
             if path == "/api/suggest":
                 query = parse_qs(urlparse(self.path).query)
                 q = (query.get("q", [""])[0] or "").strip() or None
@@ -576,6 +748,9 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                     return self._error(400, "Query parameters 'lon' and 'lat' are required")
                 return self._json(200, suggest_location(lon, lat, q,
                                                         query.get("scenario", [None])[0]))
+            if path.startswith("/api/jobs/"):
+                return self._json(200, job_status(
+                    unquote(path[len("/api/jobs/"):]).strip("/")))
             if path.startswith("/api/scenario/"):
                 slug = unquote(path[len("/api/scenario/"):])
                 result = evaluate(slug, {})
@@ -670,8 +845,21 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                 overrides = payload.get("overrides") or {}
                 if not isinstance(overrides, dict):
                     return self._error(400, "'overrides' must be an object")
+                if payload.get("async"):
+                    return self._json(202, {"job": start_evaluate_job(str(slug), overrides)})
                 result = evaluate(str(slug), overrides)
                 return self._json(200, {"result": public_result(result)})
+            if path == "/api/runs":
+                payload = self._read_json()
+                if not isinstance(payload, dict):
+                    return self._error(400, "Request body must be an object")
+                slug = payload.get("scenario")
+                if not slug:
+                    return self._error(400, "Missing 'scenario'")
+                overrides = payload.get("overrides") or {}
+                if not isinstance(overrides, dict):
+                    return self._error(400, "'overrides' must be an object")
+                return self._json(201, save_run(str(slug), overrides, payload.get("name")))
             if path == "/api/scenarios":
                 return self._json(201, create_scenario(self._read_json()))
             if path.startswith("/api/scenarios/") and path.endswith("/clone"):
@@ -701,6 +889,11 @@ class Handler(JsonHandlerMixin, BaseHTTPRequestHandler):
                               getattr(self.server, "allow_remote_writes", False)):
             return self._error(403, "Remote writes are disabled")
         try:
+            if path.startswith("/api/runs/"):
+                parts = path[len("/api/runs/"):].strip("/").split("/")
+                if len(parts) != 2:
+                    return self._error(404, f"Not found: {path}")
+                return self._json(200, delete_run(unquote(parts[0]), unquote(parts[1])))
             if not path.startswith("/api/scenarios/"):
                 return self._error(404, f"Not found: {path}")
             slug = unquote(path[len("/api/scenarios/"):]).strip("/")

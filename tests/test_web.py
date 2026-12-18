@@ -95,7 +95,8 @@ def test_openapi_is_self_consistent():
             continue
         assert path.replace("/api/v1", "/api") in {
             "/api/health", "/api/data", "/api/scenarios", "/api/evaluate",
-            "/api/suggest", "/api/derive", "/api/research/meta"}, path
+            "/api/suggest", "/api/derive", "/api/research/meta", "/api/runs",
+            "/api/portfolio"}, path
 
 
 def test_non_local_host_is_rejected(server):
@@ -164,6 +165,86 @@ def test_static_frontend_served(server):
     assert r.status_code == 200
     assert "text/html" in r.headers["Content-Type"]
     assert "ImperialTAG" in r.text
+
+
+def test_evaluate_async_job(server):
+    import time
+
+    r = requests.post(server + "/api/evaluate", timeout=120,
+                      json={"scenario": "sl11", "async": True})
+    assert r.status_code == 202
+    job = r.json()["job"]
+    assert job["status"] in ("running", "done")
+    deadline = time.monotonic() + 120
+    while job["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.1)
+        job = requests.get(server + f"/api/jobs/{job['id']}", timeout=10).json()
+    assert job["status"] == "done"
+    assert job["result"]["kpis"]["bcr"] > 0
+    # The background result matches the synchronous run.
+    sync = requests.get(server + "/api/scenario/sl11", timeout=120).json()["result"]
+    assert job["result"]["kpis"]["bcr"] == sync["kpis"]["bcr"]
+
+
+def test_unknown_job_is_404(server):
+    assert requests.get(server + "/api/jobs/does-not-exist", timeout=10).status_code == 404
+
+
+def test_portfolio_comparison(server):
+    r = requests.get(server + "/api/portfolio", timeout=300,
+                     params={"scenarios": "wlo,sl11", "budget": 5000})
+    assert r.status_code == 200
+    payload = r.json()
+    assert [option["id"] for option in payload["options"]] == ["wlo", "sl11"]
+    assert payload["comparison"]["ranking"]
+    assert payload["summary"]["count"] == 2
+    assert payload["summary"]["package"]["budget_m"] == 5000
+    assert payload["staged"]["recommended"] in ("wlo", "sl11")
+
+
+def test_portfolio_requires_scenarios(server):
+    assert requests.get(server + "/api/portfolio", timeout=10).status_code == 400
+    assert requests.get(server + "/api/portfolio?budget=abc&scenarios=wlo",
+                        timeout=10).status_code == 400
+
+
+def test_saved_runs_round_trip(server):
+    saved = requests.post(server + "/api/runs", timeout=300,
+                          json={"scenario": "sl11", "overrides": {"capex_m": 500},
+                                "name": "Costly option"}).json()
+    assert saved["name"] == "Costly option"
+    listed = requests.get(server + "/api/runs", params={"scenario": "sl11"},
+                          timeout=30).json()["runs"]
+    assert any(run["id"] == saved["id"] for run in listed)
+    loaded = requests.get(server + f"/api/runs/sl11/{saved['id']}", timeout=30).json()
+    assert loaded["result"]["kpis"]["bcr"] == saved["kpis"]["bcr"]
+    assert requests.delete(server + f"/api/runs/sl11/{saved['id']}",
+                           timeout=30).json() == {"deleted": saved["id"]}
+    assert requests.get(server + f"/api/runs/sl11/{saved['id']}",
+                        timeout=10).status_code == 404
+
+
+def test_run_ids_reject_traversal(server):
+    assert requests.get(server + "/api/runs/sl11/..%2Fconfig",
+                        timeout=10).status_code == 400
+
+
+def test_json_safe_replaces_non_finite_numbers():
+    from imperialtag.http_common import json_safe
+
+    payload = {"bcr": float("inf"), "rows": [{"x": float("nan")}, 1.5, "ok"],
+               "nested": (float("-inf"),)}
+    assert json_safe(payload) == {"bcr": None, "rows": [{"x": None}, 1.5, "ok"],
+                                  "nested": [None]}
+    assert json_safe(2) == 2 and json_safe("text") == "text" and json_safe(None) is None
+
+
+def test_security_headers_present(server):
+    for path in ("/", "/api/scenarios"):
+        r = requests.get(server + path, timeout=10)
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+        assert r.headers["X-Frame-Options"] == "DENY"
+        assert r.headers["Referrer-Policy"] == "no-referrer"
 
 
 def test_static_traversal_blocked(server):
@@ -278,6 +359,20 @@ def test_frontend_surfaces_the_v24_blocks(server):
         assert marker in js, marker
 
 
+def test_workspace_research_tab_uses_the_research_api(server):
+    html = requests.get(server + "/", timeout=10).text
+    for marker in ('data-tab="research"', 'id="panel-research"',
+                   'id="research-main"', 'id="research-lab-btn"', 'href="/research"'):
+        assert marker in html, marker
+    meta = requests.get(server + "/api/research/meta", timeout=10).json()
+    assert len(meta["dimensions"]) == 6
+    for tool in ("sifting", "switching", "abm", "bid-rent", "flyvbjerg"):
+        r = requests.get(server + f"/api/research/{tool}", params={"scenario": "wlo"},
+                         timeout=120)
+        assert r.status_code == 200, tool
+        assert isinstance(r.json(), dict) and r.json(), tool
+
+
 def test_cross_site_get_side_effects_are_rejected(server):
     headers = {"Sec-Fetch-Site": "cross-site"}
     assert requests.get(server + "/api/export/wlo", headers=headers,
@@ -342,3 +437,22 @@ def test_discard_body_reads_a_normal_body():
     discard_body(handler)
     assert handler.rfile.read() == b""
     assert not handler.close_connection
+
+def test_finished_jobs_are_pruned():
+    from imperialtag import web
+
+    saved = dict(web._JOBS)
+    try:
+        web._JOBS.clear()
+        for i in range(8):
+            web._JOBS[f"job-{i}"] = {"id": f"job-{i}", "status": "done"}
+        web._JOBS["running"] = {"id": "running", "status": "running"}
+        with web._JOBS_LOCK:
+            web._prune_jobs()
+        assert len(web._JOBS) == web._JOBS_KEEP_DONE + 1
+        assert "running" in web._JOBS       # running jobs are never pruned
+        assert "job-7" in web._JOBS         # the newest finished job is kept
+        assert "job-0" not in web._JOBS
+    finally:
+        web._JOBS.clear()
+        web._JOBS.update(saved)
