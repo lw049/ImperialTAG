@@ -128,13 +128,13 @@ def _apply_appraisal_plugins(scenario: dict, appraisal: dict) -> dict:
     return appraisal
 
 def _specialist_reports(scenario: dict) -> dict:
-    """Optional junction, validation and safety engines from scenario blocks.
+    """Optional junction and validation engines from scenario blocks.
 
     Each block runs only when the scenario supplies its inputs, so the default
     appraisal is unchanged.  A malformed block records its error in the block
     instead of aborting the appraisal.
     """
-    out: dict = {"junction": None, "validation": None, "safety": None}
+    out: dict = {"junction": None, "validation": None}
     if scenario.get("junction"):
         try:
             from .junction import analyse_junction, junction_from_dict
@@ -155,13 +155,6 @@ def _specialist_reports(scenario: dict) -> dict:
                 capacities=payload.get("capacities"))
         except Exception as exc:  # noqa: BLE001
             out["validation"] = {"error": f"{type(exc).__name__}: {exc}"}
-    if scenario.get("safety"):
-        try:
-            from .safety import safety_report
-
-            out["safety"] = safety_report(scenario["safety"])
-        except Exception as exc:  # noqa: BLE001
-            out["safety"] = {"error": f"{type(exc).__name__}: {exc}"}
     return out
 
 
@@ -708,7 +701,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
         "healthy_streets": healthy,
-        "safety": safety if safety is not None else specialists["safety"],
+        "safety": safety,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
         "observed_data": _observed_data(scenario, demand=demand,
