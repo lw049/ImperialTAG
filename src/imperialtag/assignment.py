@@ -1136,7 +1136,9 @@ def link_lengths_km(links: list[Link], speed_kmh: float) -> np.ndarray:
 
 def displaced_car_traffic(zones: list[dict], cost_base, cost_scheme,
                           base_od, scheme_od, k: int = 2, speed_kmh: float = 30.0,
-                          occupancy: float = 1.0, top: int = 10) -> dict:
+                          occupancy: float = 1.0, top: int = 10,
+                          base_factors: dict[str, float] | None = None,
+                          scheme_factors: dict[str, float] | None = None) -> dict:
     """Reassign base and scheme car demand and report link-level displaced car-km.
 
     ``base_od``/``scheme_od`` are car person-trip matrices (n x n or
@@ -1144,6 +1146,8 @@ def displaced_car_traffic(zones: list[dict], cost_base, cost_scheme,
     get vehicle demand.  ``cost_base``/``cost_scheme`` are the matching
     generalised-cost matrices, so each case is assigned on its own network while
     the zone-centroid link geometry stays shared and comparable.
+    ``base_factors``/``scheme_factors`` are optional junction cost factors
+    (approach id -> factor) applied to each case's links.
 
     ``displaced_vkm`` is the sum of per-link decreases (car traffic removed or
     displaced), ``induced_vkm`` the sum of increases, and
@@ -1168,6 +1172,11 @@ def displaced_car_traffic(zones: list[dict], cost_base, cost_scheme,
     else:
         scheme_net = build_od_network(zones, cost_scheme, k=k, speed_kmh=speed_kmh,
                                       od_matrix=scheme_arr)
+    if base_factors or scheme_factors:
+        from .junction import apply_capacity_restraint  # lazy: no module-level dependency
+
+        base_net["links"] = apply_capacity_restraint(base_net["links"], base_factors or {})
+        scheme_net["links"] = apply_capacity_restraint(scheme_net["links"], scheme_factors or {})
     base_ids = [link.id for link in base_net["links"]]
     if base_ids != [link.id for link in scheme_net["links"]]:
         raise ValueError("base and scheme networks must share link geometry")

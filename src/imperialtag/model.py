@@ -6,10 +6,12 @@ import math
 
 import numpy as np
 
-from .config import ScenarioError, scenario_services, scenario_zones
+from .config import (ScenarioError, scenario_car_penalties, scenario_junctions,
+                     scenario_services, scenario_station_access, scenario_zones)
 from .data_pipeline import (is_cached, load_bus_delays, load_dataset,
                             load_observed_counts, load_stats19)
-from .distribution import _cost_stack, _extended_cost_stack, build_demand
+from .distribution import (_cost_stack, _extended_cost_stack, build_demand,
+                           crowding_multipliers, service_crowding)
 from .generalised_cost import (MODES, PURPOSES, TransportModel,
                                healthy_streets_adjusted_values, mode_index)
 from .healthy_streets import evaluate_healthy_streets, junction_uplift
@@ -127,24 +129,72 @@ def _apply_appraisal_plugins(scenario: dict, appraisal: dict) -> dict:
         appraisal["plugins"] = results
     return appraisal
 
+def _junction_comparison(analyses: list[dict]) -> dict | None:
+    """Aggregate do-minimum vs do-something junction metrics (base minus scheme).
+
+    A positive delta is an improvement.  Only variants that analysed without
+    error are aggregated, and both a base and a scheme variant must exist.
+    """
+    base = [a for a in analyses if a["in_base"] and "error" not in a]
+    scheme = [a for a in analyses if a["in_scheme"] and "error" not in a]
+    if not base or not scheme:
+        return None
+
+    def summary(rows: list[dict]) -> dict:
+        sims = [row["simulation"] for row in rows]
+        total_flow = sum(s["total_flow_vph"] for s in sims)
+        delay = (sum(s["average_delay_s"] * s["total_flow_vph"] for s in sims) / total_flow
+                 if total_flow > 0 else 0.0)
+        return {
+            "junctions": len(rows),
+            "total_delay_veh_h": round(sum(s["total_delay_veh_h"] for s in sims), 4),
+            "average_delay_s": round(delay, 4),
+            "max_degree_of_saturation": round(
+                max(s["max_degree_of_saturation"] for s in sims), 4),
+            "bus_passenger_delay_hr": round(
+                sum((row.get("bus") or {}).get("passenger_delay_hr", 0.0) for row in rows), 4),
+            "max_crossing_wait_s": round(
+                max((row.get("crossing") or {}).get("max_average_wait_s", 0.0)
+                    for row in rows), 4),
+        }
+
+    b, s = summary(base), summary(scheme)
+    return {"base": b, "scheme": s,
+            "delta": {key: round(b[key] - s[key], 4) for key in b if key != "junctions"}}
+
+
 def _specialist_reports(scenario: dict) -> dict:
     """Optional junction and validation engines from scenario blocks.
 
     Each block runs only when the scenario supplies its inputs, so the default
     appraisal is unchanged.  A malformed block records its error in the block
-    instead of aborting the appraisal.
+    instead of aborting the appraisal.  ``junction`` may list variants flagged
+    ``in_base``/``in_scheme``; ``junction`` stays the scheme analysis and
+    ``junctions`` carries every variant.
     """
-    out: dict = {"junction": None, "validation": None}
-    if scenario.get("junction"):
-        try:
-            from .junction import analyse_junction, junction_from_dict
+    out: dict = {"junction": None, "junctions": [], "junction_comparison": None,
+                 "validation": None}
+    variants = scenario_junctions(scenario)
+    if variants:
+        from .junction import analyse_junction, junction_from_dict
 
-            block = scenario["junction"]
-            out["junction"] = analyse_junction(
-                junction_from_dict(block),
-                window_h=float(block.get("window_h", 1.0)))
-        except Exception as exc:  # noqa: BLE001 - surfaced in the result
-            out["junction"] = {"error": f"{type(exc).__name__}: {exc}"}
+        analyses = []
+        for block in variants:
+            row = {"id": str(block.get("id", "junction")),
+                   "in_base": bool(block.get("in_base")),
+                   "in_scheme": bool(block.get("in_scheme"))}
+            try:
+                row.update(analyse_junction(
+                    junction_from_dict(block),
+                    window_h=float(block.get("window_h", 1.0))))
+            except Exception as exc:  # noqa: BLE001 - surfaced in the result
+                row["error"] = f"{type(exc).__name__}: {exc}"
+            analyses.append(row)
+        out["junctions"] = analyses
+        scheme = next((a for a in analyses if a["in_scheme"]), analyses[0])
+        out["junction"] = {k: v for k, v in scheme.items()
+                           if k not in ("in_base", "in_scheme")}
+        out["junction_comparison"] = _junction_comparison(analyses)
     if scenario.get("validation"):
         try:
             from .validation import validation_report
@@ -344,6 +394,15 @@ def _observed_data(scenario: dict | None = None, demand=None,
     }
 
 
+def _stations_with_access(stations: dict[str, dict],
+                          penalties: dict[str, float]) -> dict[str, dict]:
+    """Station copies carrying one variant's access penalty minutes."""
+    if not penalties:
+        return stations
+    return {sid: dict(station, access_penalty_min=float(penalties.get(sid, 0.0)))
+            for sid, station in stations.items()}
+
+
 def run_model(scenario: dict, use_osm: bool = True) -> dict:
     """Run the full ImperialTAG model for one scenario (base vs scheme)."""
     base_zones = scenario_zones(scenario, "base")
@@ -351,6 +410,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     base_services = scenario_services(scenario, "base")
     scheme_services = scenario_services(scenario, "scheme")
     stations = {s["id"]: s for s in scenario["stations"]}
+    base_stations = _stations_with_access(stations, scenario_station_access(scenario, "base"))
+    scheme_stations = _stations_with_access(stations, scenario_station_access(scenario, "scheme"))
     values = scenario["assumptions"]["values"]
     hs_block = scenario.get("healthy_streets")
     healthy = evaluate_healthy_streets(hs_block) if hs_block else None
@@ -363,19 +424,50 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
     walk = build_walk_network(scenario, use_osm=use_osm)
     cycle_enabled = (any(sv.get("mode") == "cycle" for sv in scenario["services"])
                      or float((values.get("mode_targets") or {}).get("cycle", 0.0) or 0.0) > 0.0)
-    base_model = TransportModel(base_zones, stations, base_services, walk, values,
-                                cycle_enabled=cycle_enabled, variant="base").build()
+    base_model = TransportModel(
+        base_zones, base_stations, base_services, walk, values,
+        cycle_enabled=cycle_enabled, variant="base",
+        car_penalties=scenario_car_penalties(scenario, "base")).build()
     if healthy:
         uplift = junction_uplift(healthy)
         scheme_values = healthy_streets_adjusted_values(
             values, uplift["walk_weight_factor"], uplift["interchange_penalty_factor"])
     else:
         scheme_values = values
-    scheme_model = TransportModel(scheme_zones, stations, scheme_services, walk,
-                                  scheme_values, cycle_enabled=cycle_enabled,
-                                  variant="scheme").build()
+    scheme_model = TransportModel(
+        scheme_zones, scheme_stations, scheme_services, walk, scheme_values,
+        cycle_enabled=cycle_enabled, variant="scheme",
+        car_penalties=scenario_car_penalties(scenario, "scheme")).build()
 
     demand = build_demand(scenario, base_model, scheme_model)
+    crowding = service_crowding(demand, base_model, scheme_model, values)
+    # Opt-in crowding feedback: peak load factors inflate in-vehicle time, the
+    # demand is recomputed and the loads refreshed until the multipliers settle.
+    iterations = max(int(values.get("crowding_iterations", 0) or 0), 0)
+    tolerance = float(values.get("crowding_tolerance", 0.01))
+    history: list[dict] = []
+    applied: dict[str, dict[str, float]] = {"base": {}, "scheme": {}}
+    for iteration in range(iterations):
+        multipliers = crowding_multipliers(crowding)
+        delta = max((abs(multipliers[v].get(sid, 1.0) - applied[v].get(sid, 1.0))
+                     for v in ("base", "scheme")
+                     for sid in set(multipliers[v]) | set(applied[v])), default=0.0)
+        history.append({"iteration": iteration + 1, "max_multiplier_change": round(delta, 6)})
+        if iteration > 0 and delta <= tolerance:
+            break
+        base_model.crowding_multipliers = multipliers["base"]
+        scheme_model.crowding_multipliers = multipliers["scheme"]
+        applied = multipliers
+        demand = build_demand(scenario, base_model, scheme_model)
+        crowding = service_crowding(demand, base_model, scheme_model, values)
+    crowding["feedback"] = {
+        "enabled": iterations > 0,
+        "iterations": len(history),
+        "max_iterations": iterations,
+        "tolerance": tolerance,
+        "converged": not history or history[-1]["max_multiplier_change"] <= tolerance,
+        "history": history,
+    }
 
     # Accessibility (Hansen) on the composite cost of the commute purpose.
     zone_ids = demand.zone_ids
@@ -469,19 +561,45 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
             curriculum_block["abm_demand"] = {"error": f"{type(exc).__name__}: {exc}"}
 
     # CIVE70120: WP1/WP2 assignment and the Price of Anarchy on the commute OD.
-    # v2.3: an optional scenario "junction" block restrains link travel times by
-    # its approach cost factors (matched on link id or head node).
-    junction_block = scenario.get("junction")
+    # v2.3: optional scenario "junction" variants restrain link travel times by
+    # their approach cost factors (matched on link id or head node); in_base and
+    # in_scheme pick which network each variant restrains.
+    junction_variants = scenario_junctions(scenario)
+    base_junction_factors: dict[str, float] = {}
     junction_factors: dict[str, float] = {}
     junction_summary: dict = {"enabled": False}
-    if junction_block:
-        restraint = capacity_restraint(junction_from_dict(junction_block))
-        junction_factors = {aid: float(row["cost_factor"])
-                            for aid, row in restraint["approaches"].items()}
-        junction_summary = {"enabled": True, "converged": restraint["converged"],
-                            "oversaturated": restraint["oversaturated"],
-                            "total_delay_veh_h": restraint["total_delay_veh_h"],
-                            "cost_factors": junction_factors}
+    if junction_variants:
+        rows = []
+        for block in junction_variants:
+            restraint = capacity_restraint(junction_from_dict(block))
+            factors = {aid: float(row["cost_factor"])
+                       for aid, row in restraint["approaches"].items()}
+            row = {"id": str(block.get("id", "junction")),
+                   "in_base": bool(block.get("in_base")),
+                   "in_scheme": bool(block.get("in_scheme")),
+                   "converged": restraint["converged"],
+                   "oversaturated": restraint["oversaturated"],
+                   "total_delay_veh_h": restraint["total_delay_veh_h"]}
+            rows.append(row)
+            if row["in_base"]:
+                base_junction_factors.update(factors)
+            if row["in_scheme"]:
+                junction_factors.update(factors)
+        scheme_rows = [row for row in rows if row["in_scheme"]]
+        junction_summary = {"enabled": bool(scheme_rows), "cost_factors": junction_factors,
+                            "variants": rows}
+        if scheme_rows:
+            junction_summary.update({
+                "converged": all(row["converged"] for row in scheme_rows),
+                "oversaturated": any(row["oversaturated"] for row in scheme_rows),
+                "total_delay_veh_h": round(
+                    sum(row["total_delay_veh_h"] for row in scheme_rows), 4),
+            })
+        if base_junction_factors:
+            junction_summary["base"] = {
+                "cost_factors": base_junction_factors,
+                "variants": [row["id"] for row in rows if row["in_base"]],
+            }
     junction_links_restrained = 0
     assignment_mode = str(curriculum.get("assignment", "both")).lower()
     link_flows: dict[str, float] = {}
@@ -597,7 +715,9 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                 commute_arrays["T0"] * commute_arrays["p0"][:, :, car_col],
                 commute_arrays["T1"] * commute_arrays["p1"][:, :, car_col], k=2,
                 speed_kmh=float(values.get("car_speed_kmh", 30.0)),
-                occupancy=float(values.get("car_occupancy", 1.0)))
+                occupancy=float(values.get("car_occupancy", 1.0)),
+                base_factors=base_junction_factors or None,
+                scheme_factors=junction_factors or None)
         except Exception as exc:  # parallel module may still be landing
             assignment_block = {"enabled": True, "requested": assignment_mode,
                                 "error": f"{type(exc).__name__}: {exc}"}
@@ -701,6 +821,7 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
         "map": {"zones": zone_rows, "stations": station_rows, "corridors": corridors},
         "appraisal": appraisal,
         "healthy_streets": healthy,
+        "crowding": crowding,
         "safety": safety,
         "curriculum": curriculum_block,
         "assignment": assignment_block,
@@ -708,6 +829,8 @@ def run_model(scenario: dict, use_osm: bool = True) -> dict:
                                          junction=specialists["junction"],
                                          link_flows=link_flows),
         "junction": specialists["junction"],
+        "junctions": specialists["junctions"],
+        "junction_comparison": specialists["junction_comparison"],
         "validation": specialists["validation"],
     }
 

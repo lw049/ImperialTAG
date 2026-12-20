@@ -10,6 +10,11 @@ The eight topics map to the eight capability gaps in the readiness audit
 G7 validation, G8 appraisal).  A topic whose engine is not part of the current
 run still renders: every evidence row reports ``available: false`` instead of
 inventing a number.
+
+Learnability is a design constraint, not a feature: :func:`coverage` checks
+that every top-level block of an assembled result is explained by a lesson or
+declared plumbing in :data:`NON_TEACHING_KEYS`, and the test suite fails when a
+new block joins :data:`KNOWN_TEACHING_GAPS`.
 """
 
 from __future__ import annotations
@@ -151,7 +156,10 @@ TOPICS = (
                      ("Probit SUE", "assignment.probit"),
                      ("Probit convergence", "assignment.probit.convergence"),
                      ("Logit SUE", "assignment.sue"),
-                     ("Price of Anarchy", "assignment.price_of_anarchy")),
+                     ("Price of Anarchy", "assignment.price_of_anarchy"),
+                     ("Crowding max load (scheme)", "crowding.scheme.summary.max_load_factor"),
+                     ("Crowding time, base - scheme", "crowding.delta.crowding_passenger_min"),
+                     ("Over-capacity services", "crowding.scheme.summary.over_capacity")),
         "trace_steps": (),
         "formulas": (
             "t_a(v) = t0*(1 + alpha*(v/C)^gamma)",
@@ -178,6 +186,8 @@ TOPICS = (
                 "Queue_avg = d*q/3600. LOS bands are HCM control-delay thresholds."),
         },
         "evidence": (("Junction analysis", "junction"),
+                     ("Junction variants", "junctions"),
+                     ("Do-minimum vs do-something", "junction_comparison"),
                      ("Healthy Streets overall", "healthy_streets.overall"),
                      ("Red-flag status", "healthy_streets.red_flag_status"),
                      ("Walk-weight coupling", "healthy_streets.uplift")),
@@ -690,6 +700,125 @@ MATHS_BLOCKS = {
 _TOPICS_BY_ID = {topic["id"]: topic for topic in TOPICS}
 _LEVELS_BY_ID = {level["id"]: level for level in LEVELS}
 
+# Scheme archetypes: any project is a bundle of levers, and each bucket has its
+# own appraisal method.  Topics name the lessons that explain a bucket and
+# examples are runnable scenario slugs in this repository.
+BUCKETS = (
+    {
+        "id": "new-link", "title": "New or expanded link",
+        "question": "Does connecting two places create enough travel-time savings?",
+        "levers": ("services", "stations", "zones", "capex/opex"),
+        "appraisal": "CBA on travel-time savings, wider impacts and distribution",
+        "trap": "Optimism bias, and double-counting wider impacts already in time savings",
+        "topics": ("demand", "appraisal"),
+        "examples": ("wlo", "edinburgh-rail-reopening", "southampton-port-access"),
+    },
+    {
+        "id": "service-upgrade", "title": "Service upgrade (frequency, speed, capacity)",
+        "question": "How much of the benefit is time saved versus crowding and reliability?",
+        "levers": ("services: headway, speed, capacity", "reopened stations"),
+        "appraisal": "CBA on user benefits, capacity and operating cost",
+        "trap": "Capacity benefits vanish if crowding is never priced",
+        "topics": ("assignment", "appraisal"),
+        "examples": ("newcastle-metro-renewal", "glasgow-subway-upgrade",
+                     "leeds-mass-transit"),
+    },
+    {
+        "id": "street-reallocation", "title": "Street reallocation and public realm",
+        "question": "Who gains the space, and what happens to displaced people and buses?",
+        "levers": ("services (reroute/remove)", "junction variants",
+                   "healthy_streets", "zones: car_surcharge_gbp"),
+        "appraisal": "Multi-modal CBA: time, health, severance, safety, distribution",
+        "trap": "Counting the walking uplift but not the displaced car and bus delay",
+        "topics": ("junction", "safety", "appraisal"),
+        "examples": ("monument-junction", "sl11"),
+    },
+    {
+        "id": "junction-road-layout", "title": "Junction and road layout",
+        "question": "How much delay does the new layout remove, and for whom?",
+        "levers": ("junction variants (in_base/in_scheme)", "car_network penalties",
+                   "zones"),
+        "appraisal": "Junction delay and capacity, then CBA",
+        "trap": "Average delay hides one oversaturated arm: check v/c, not just LOS",
+        "topics": ("junction", "assignment"),
+        "examples": ("monument-junction",),
+    },
+    {
+        "id": "access-equity", "title": "Access and equity at stations",
+        "question": "Who is excluded today, and does the scheme change that?",
+        "levers": ("station_access penalties", "healthy_streets", "SDI"),
+        "appraisal": "Distributional and equity appraisal; cost-effectiveness",
+        "trap": "Average time savings hide the group who cannot travel at all",
+        "topics": ("safety", "appraisal"),
+        "examples": (),
+    },
+    {
+        "id": "operations-renewal", "title": "Operations, renewal and non-travel works",
+        "question": "Is this a transport benefit at all, or a cost-effectiveness case?",
+        "levers": ("capex/opex", "assumptions"),
+        "appraisal": "Cost-effectiveness, engineering options, risk",
+        "trap": "Forcing asset renewal into a BCR invents benefits: use cost-effectiveness",
+        "topics": ("appraisal",),
+        "examples": (),
+    },
+    {
+        "id": "pricing-demand", "title": "Pricing and demand management",
+        "question": "Does the price change behaviour enough to justify the charge?",
+        "levers": ("assumptions.values", "zones: car_surcharge_gbp", "service fares"),
+        "appraisal": "CBA with revenue, redistribution and elasticity; double-divergence",
+        "trap": "Ignoring what the revenue funds, or the regressive incidence",
+        "topics": ("demand", "appraisal"),
+        "examples": ("cambridge-congestion-charge", "birmingham-caz-hypothecation",
+                     "nottingham-workplace-parking-levy", "manchester-bee-fare-cap"),
+    },
+    {
+        "id": "land-use-development", "title": "Land use and development",
+        "question": "How much is transport benefit, and how much is land use responding?",
+        "levers": ("zones: population/employment", "land_use_growth",
+                   "o_growth_pct/d_growth_pct"),
+        "appraisal": "CBA plus wider economic impacts and land value capture",
+        "trap": "Additionality: growth that would have happened anyway is not a benefit",
+        "topics": ("demand", "appraisal"),
+        "examples": ("cardiff-metro-tod",),
+    },
+)
+
+# Result blocks that teach nothing on their own (rendering and run metadata).
+# Every other top-level key of an assembled result must be referenced by a
+# lesson before it can ship.
+NON_TEACHING_KEYS = {
+    "map": "rendering payload for the map view",
+    "meta": "run metadata (scenario name, timestamp, version)",
+    "report_markdown": "rendered report text",
+    "strategy": "packaged strategy documents",
+}
+
+# Ratchet: blocks that predate the coverage contract.  This set may only
+# shrink - a new result block must be taught by a topic (or declared plumbing
+# in NON_TEACHING_KEYS), never appended here.
+KNOWN_TEACHING_GAPS = frozenset({
+    "amcb", "carbon", "cost_checks", "emdss", "evaluation", "future_mobility",
+    "monte_carlo", "public_accounts", "risk_register", "stakeholders", "tee",
+    "tornado", "vfm",
+})
+
+
+def coverage(result: dict) -> dict:
+    """Which top-level result blocks a lesson explains.
+
+    Returns ``{"covered", "exempt", "uncovered", "complete"}``; ``uncovered``
+    must stay a subset of :data:`KNOWN_TEACHING_GAPS`.
+    """
+    covered = {path.split(".")[0] for topic in TOPICS for _, path in topic["evidence"]}
+    covered |= {path.split(".")[0] for blocks in MATHS_BLOCKS.values()
+                for block in blocks for _, path, _ in block["rows"]}
+    keys = set(result)
+    uncovered = sorted(keys - covered - set(NON_TEACHING_KEYS))
+    return {"covered": sorted(keys & covered),
+            "exempt": sorted(keys & set(NON_TEACHING_KEYS)),
+            "uncovered": uncovered,
+            "complete": not uncovered}
+
 
 def _get(obj, path: str):
     """Read a dotted path from nested dicts/lists; None when absent."""
@@ -719,6 +848,7 @@ def catalogue() -> dict:
     """Topic list, the three progressive levels and the glossary (JSON-safe)."""
     return {"levels": [_public_level(level) for level in LEVELS],
             "topics": [_public_topic(topic) for topic in TOPICS],
+            "buckets": [dict(bucket) for bucket in BUCKETS],
             "glossary": [dict(row) for row in GLOSSARY]}
 
 

@@ -727,3 +727,142 @@ def build_demand(scenario: dict, base_model: TransportModel,
                         mode_share_scheme=weighted(share1_list),
                         asc={p: {m: round(float(v), 6) for m, v in zip(choice_modes, a, strict=True)}
                              for p, a in asc.items()})
+
+
+# Average crowding penalty slope: TAG M3.4 values standing above seated, and
+# crushed conditions above standing, so in-vehicle time is inflated by
+# alpha * max(load_factor - 1, 0).  A daily average load understates the peak.
+CROWDING_ALPHA = 0.3
+CROWDING_PEAK_FACTOR = 1.6
+SERVICE_HOURS_PER_DAY = 16.0
+SEATED_LOAD, STANDING_LOAD = 0.75, 1.0
+
+
+def _service_passenger_hours(demand: DemandResult, model: TransportModel,
+                             t_key: str, p_key: str) -> dict[str, float]:
+    """In-vehicle passenger-hours per boarded service from one variant's demand."""
+    position = {zone_id: i for i, zone_id in enumerate(demand.zone_ids)}
+    hours: dict[str, float] = {}
+    for purpose in PURPOSES:
+        arrays = demand.purposes[purpose]["arrays"]
+        trips_matrix, share = arrays[t_key], arrays[p_key]
+        for mode in ("rail", "bus"):
+            k = mode_index(mode)
+            for (origin, destination), leg in model.legs.get(purpose, {}).get(mode, {}).items():
+                if not leg.available or not leg.services or leg.ivt_min <= 0:
+                    continue
+                i, j = position[origin], position[destination]
+                trips = float(trips_matrix[i, j] * share[i, j, k])
+                if trips <= 0:
+                    continue
+                per_service = leg.ivt_min / len(leg.services) / 60.0
+                for service_id in leg.services:
+                    hours[service_id] = hours.get(service_id, 0.0) + trips * per_service
+    return hours
+
+
+def _crowding_summary(model: TransportModel, passenger_hours: dict[str, float],
+                      hours: float, alpha: float, peak_factor: float) -> dict:
+    """Peak load factors, standing status and crowding time for one variant."""
+    rows = {}
+    for service in model.services:
+        if service.get("mode") not in ("rail", "bus"):
+            continue
+        sid = service["id"]
+        passengers = float(passenger_hours.get(sid, 0.0))
+        frequency = 60.0 / max(float(service.get("headway_min", 10.0)), 0.1)
+        capacity = max(float(service.get("capacity", 0.0) or 0.0), 0.0)
+        capacity_hours = capacity * frequency * hours
+        if passengers <= 0 and capacity_hours <= 0:
+            continue
+        load = passengers / capacity_hours if capacity_hours > 0 else math.inf
+        peak = load * peak_factor
+        if not math.isfinite(peak):
+            status = "no capacity"
+        elif peak <= SEATED_LOAD:
+            status = "seated"
+        elif peak <= STANDING_LOAD:
+            status = "standing"
+        else:
+            status = "crushed"
+        multiplier = 1.0 + alpha * max(peak - 1.0, 0.0) if math.isfinite(peak) else 1.0
+        extra = (passengers * 60.0 * alpha * max(peak - 1.0, 0.0)
+                 if math.isfinite(peak) else 0.0)
+        rows[sid] = {
+            "mode": service.get("mode"),
+            "passenger_hours": round(passengers, 4),
+            "capacity_hours": round(capacity_hours, 4),
+            "load_factor": round(load, 4) if math.isfinite(load) else None,
+            "peak_load_factor": round(peak, 4) if math.isfinite(peak) else None,
+            "status": status,
+            "crowding_multiplier": round(multiplier, 6),
+            "crowding_passenger_min": round(extra, 4),
+        }
+    peaks = [row["peak_load_factor"] for row in rows.values()
+             if row["peak_load_factor"] is not None]
+    total_passengers = sum(row["passenger_hours"] for row in rows.values())
+    total_capacity = sum(row["capacity_hours"] for row in rows.values())
+    return {
+        "services": rows,
+        "summary": {
+            "services": len(rows),
+            "passenger_hours": round(total_passengers, 4),
+            "capacity_hours": round(total_capacity, 4),
+            "mean_load_factor": (round(total_passengers / total_capacity, 4)
+                                 if total_capacity > 0 else 0.0),
+            "mean_peak_load_factor": (
+                round(total_passengers * peak_factor / total_capacity, 4)
+                if total_capacity > 0 else 0.0),
+            "max_load_factor": round(max(peaks), 4) if peaks else 0.0,
+            "crowding_passenger_min": round(
+                sum(row["crowding_passenger_min"] for row in rows.values()), 4),
+            "over_capacity": sorted(sid for sid, row in rows.items()
+                                    if row["status"] == "crushed"),
+            "no_capacity": sorted(sid for sid, row in rows.items()
+                                  if row["status"] == "no capacity"),
+        },
+    }
+
+
+def service_crowding(demand: DemandResult, base_model: TransportModel,
+                     scheme_model: TransportModel, values: dict) -> dict:
+    """Crowding cost per service at the peak: load factors and standing time.
+
+    Passenger-hours come from the modelled daily demand split over each leg's
+    boarded services; capacity-hours are ``capacity * frequency * service
+    hours``.  The peak load is the daily average times ``crowding_peak_factor``,
+    and the crowding penalty inflates in-vehicle time by
+    ``alpha * max(peak_load - 1, 0)`` (TAG M3.4 style).  ``crowding_iterations``
+    in run_model feeds the multipliers back into costs.
+    """
+    hours = float(values.get("service_hours_per_day", SERVICE_HOURS_PER_DAY))
+    alpha = float(values.get("crowding_alpha", CROWDING_ALPHA))
+    peak_factor = float(values.get("crowding_peak_factor", CROWDING_PEAK_FACTOR))
+    base = _crowding_summary(
+        base_model, _service_passenger_hours(demand, base_model, "T0", "p0"),
+        hours, alpha, peak_factor)
+    scheme = _crowding_summary(
+        scheme_model, _service_passenger_hours(demand, scheme_model, "T1", "p1"),
+        hours, alpha, peak_factor)
+    return {
+        "alpha": alpha,
+        "peak_factor": peak_factor,
+        "service_hours_per_day": hours,
+        "unit": "passenger-hours per modelled day",
+        "base": base,
+        "scheme": scheme,
+        "delta": {
+            "passenger_hours": round(base["summary"]["passenger_hours"]
+                                     - scheme["summary"]["passenger_hours"], 4),
+            "crowding_passenger_min": round(base["summary"]["crowding_passenger_min"]
+                                            - scheme["summary"]["crowding_passenger_min"], 4),
+        },
+    }
+
+
+def crowding_multipliers(crowding: dict) -> dict[str, dict[str, float]]:
+    """Per-variant in-vehicle-time multipliers implied by a crowding block."""
+    return {variant: {sid: float(row["crowding_multiplier"])
+                      for sid, row in (crowding.get(variant) or {}).get("services", {}).items()
+                      if row.get("crowding_multiplier") is not None}
+            for variant in ("base", "scheme")}

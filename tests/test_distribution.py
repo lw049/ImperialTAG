@@ -123,3 +123,75 @@ def test_nested_composite_cost_uses_beta():
     # Default beta is lam, so the old behaviour is unchanged.
     _, legacy = nested_mode_choice(costs, np.zeros(3), None, modes, mu=1.0, lam=0.08)
     assert legacy[0, 0] == pytest.approx(-mnl_logsum(utilities) / 0.08)
+
+def test_crowding_summary_bands():
+    from types import SimpleNamespace
+
+    from imperialtag.distribution import _crowding_summary
+
+    model = SimpleNamespace(services=[
+        {"id": "a", "mode": "bus", "headway_min": 10, "capacity": 100},
+        {"id": "b", "mode": "bus", "headway_min": 10, "capacity": 100},
+    ])
+    # 16 h * 6 veh/h * 100 pax = 9,600 capacity-hours per service.
+    summary = _crowding_summary(model, {"a": 7_200.0, "b": 12_000.0}, 16.0, 0.3, 1.0)
+    assert summary["services"]["a"]["status"] == "seated"
+    assert summary["services"]["b"]["status"] == "crushed"
+    assert summary["services"]["b"]["crowding_passenger_min"] > 0
+    assert summary["summary"]["over_capacity"] == ["b"]
+
+    # The peak factor scales the average load: 0.75 * 2 = 1.5 at the peak.
+    peak = _crowding_summary(model, {"a": 7_200.0}, 16.0, 0.3, 2.0)
+    assert peak["services"]["a"]["peak_load_factor"] == pytest.approx(1.5)
+    assert peak["services"]["a"]["status"] == "crushed"
+    assert peak["services"]["a"]["crowding_multiplier"] > summary["services"]["a"]["crowding_multiplier"]
+
+    # A missing capacity is a data gap, not an overload.
+    no_cap = _crowding_summary(SimpleNamespace(services=[
+        {"id": "c", "mode": "bus", "headway_min": 10}]), {"c": 100.0}, 16.0, 0.3, 1.0)
+    assert no_cap["summary"]["no_capacity"] == ["c"]
+    assert no_cap["summary"]["over_capacity"] == []
+
+
+def test_crowding_falls_when_capacity_rises(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+
+    scenario = copy.deepcopy(toy_scenario)
+    for service in scenario["services"]:
+        service["capacity"] = float(service.get("capacity", 90.0))
+    baseline = run_model(scenario, use_osm=False)["crowding"]
+    assert baseline["scheme"]["summary"]["services"] > 0
+    assert baseline["scheme"]["summary"]["max_load_factor"] > 0.0
+
+    upgraded_scenario = copy.deepcopy(scenario)
+    for service in upgraded_scenario["services"]:
+        service["capacity"] *= 3.0
+    upgraded = run_model(upgraded_scenario, use_osm=False)["crowding"]
+    assert (upgraded["scheme"]["summary"]["max_load_factor"]
+            < baseline["scheme"]["summary"]["max_load_factor"])
+
+
+def test_crowding_feedback_reaches_costs(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+
+    scenario = copy.deepcopy(toy_scenario)
+    for service in scenario["services"]:
+        service["capacity"] = 20.0
+    scenario["assumptions"]["values"].update({"crowding_alpha": 1.0,
+                                              "crowding_peak_factor": 2.0,
+                                              "crowding_iterations": 3})
+    feedback = assemble_result(run_model(scenario, use_osm=False))
+    assert feedback["crowding"]["feedback"]["enabled"]
+    assert feedback["crowding"]["feedback"]["iterations"] >= 1
+    assert any(row["crowding_multiplier"] > 1.0
+               for row in feedback["crowding"]["scheme"]["services"].values())
+
+    plain_scenario = copy.deepcopy(scenario)
+    plain_scenario["assumptions"]["values"]["crowding_iterations"] = 0
+    plain = assemble_result(run_model(plain_scenario, use_osm=False))
+    assert feedback["tables"]["mode_share"]["scheme"] != plain["tables"]["mode_share"]["scheme"]

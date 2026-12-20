@@ -1,5 +1,6 @@
 """Teaching layer: lesson registry, evidence extraction and the local API."""
 
+import json
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +19,31 @@ def test_catalogue_has_eight_topics_and_three_levels():
     assert len(cat["topics"]) == 8
     assert len({topic["id"] for topic in cat["topics"]}) == 8
     assert [topic["gap"] for topic in cat["topics"]] == [f"G{i}" for i in range(1, 9)]
+
+
+def test_buckets_reference_real_topics_and_scenarios():
+    from imperialtag.config import resolve_scenario_path
+
+    root = Path(__file__).resolve().parents[1]
+    slugs = {json.loads(path.read_text(encoding="utf-8"))["slug"]
+             for path in (root / "scenarios").rglob("*.json")}
+    topic_ids = {topic["id"] for topic in teaching.TOPICS}
+    ids = [bucket["id"] for bucket in teaching.BUCKETS]
+    assert len(ids) == len(set(ids))
+    for bucket in teaching.BUCKETS:
+        assert set(bucket["topics"]) <= topic_ids, bucket["id"]
+        assert set(bucket["examples"]) <= slugs, bucket["id"]
+        for slug in bucket["examples"]:  # every example must be runnable by slug
+            assert resolve_scenario_path(slug).exists(), slug
+    assert resolve_scenario_path("wlo").parent == root / "scenarios"  # top level first
+    assert [bucket["id"] for bucket in teaching.catalogue()["buckets"]] == ids
+
+
+def test_frontend_renders_scheme_buckets():
+    app = (Path(__file__).resolve().parents[1]
+           / "src" / "imperialtag" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "function teachBuckets(" in app
+    assert "catalogue?.buckets" in app
 
 
 def test_every_topic_has_every_level_and_formulas():

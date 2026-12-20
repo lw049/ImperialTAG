@@ -121,8 +121,13 @@ def resolve_scenario_path(path: str | Path, root: Path | None = None) -> Path:
             return underscored
     # A scenario file need not be named after its slug (e.g. monument_junction.json
     # holds slug "monument-junction"), so fall back to matching the slug field.
+    # Packs live in subdirectories (scenarios/uk_packs/), searched after the top
+    # level so a top-level scenario keeps precedence.
     if not p.suffix:
-        for other in sorted(directory.glob("*.json")):
+        candidates = sorted(directory.glob("*.json"))
+        candidates += sorted(path for path in directory.glob("**/*.json")
+                             if path.parent != directory)
+        for other in candidates:
             try:
                 raw = json.loads(other.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -404,6 +409,11 @@ def validate_scenario(sc: dict) -> list[str]:
                     ("cycle_casualty_gbp_per_km", 0.0, False),
                     ("walk_weight", 0.0, False), ("wait_weight", 0.0, False),
                     ("interchange_penalty_min", 0.0, False),
+                    ("crowding_alpha", 0.0, False),
+                    ("crowding_peak_factor", 0.0, True),
+                    ("service_hours_per_day", 0.0, True),
+                    ("crowding_iterations", 0.0, False),
+                    ("crowding_tolerance", 0.0, False),
                     ("vot_business_hr", 0.0, False), ("vot_commute_hr", 0.0, False),
                     ("vot_leisure_hr", 0.0, False), ("car_occupancy", 0.0, True)):
                 if field not in values:
@@ -525,6 +535,49 @@ def validate_scenario(sc: dict) -> list[str]:
                     float(s[field])
                 except (TypeError, ValueError):
                     errors.append(f"station {s.get('id', '?')}: {field} must be numeric")
+    station_access = sc.get("station_access")
+    if station_access is not None:
+        if not isinstance(station_access, list):
+            errors.append("'station_access' must be a list of station penalties")
+        else:
+            for i, row in enumerate(station_access):
+                if not isinstance(row, dict):
+                    errors.append(f"'station_access[{i}]' must be an object")
+                    continue
+                if row.get("station") not in sset:
+                    errors.append(f"'station_access[{i}].station' must be a known station id")
+                for field in ("base_min", "scheme_min"):
+                    if field not in row:
+                        continue
+                    try:
+                        minutes = float(row[field])
+                    except (TypeError, ValueError):
+                        errors.append(f"'station_access[{i}].{field}' must be numeric")
+                        continue
+                    if not math.isfinite(minutes) or minutes < 0:
+                        errors.append(f"'station_access[{i}].{field}' must be finite and >= 0")
+    car_network = sc.get("car_network")
+    if car_network is not None:
+        if not isinstance(car_network, list):
+            errors.append("'car_network' must be a list of link penalties")
+        else:
+            for i, row in enumerate(car_network):
+                if not isinstance(row, dict):
+                    errors.append(f"'car_network[{i}]' must be an object")
+                    continue
+                for end in ("origin", "destination"):
+                    if row.get(end) not in zset:
+                        errors.append(f"'car_network[{i}].{end}' must be a known zone id")
+                for field in ("in_base", "in_scheme"):
+                    if field in row and not isinstance(row[field], bool):
+                        errors.append(f"'car_network[{i}].{field}' must be true or false")
+                try:
+                    minutes = float(row.get("penalty_min", 0.0))
+                except (TypeError, ValueError):
+                    errors.append(f"'car_network[{i}].penalty_min' must be numeric")
+                    continue
+                if not math.isfinite(minutes) or minutes < 0:
+                    errors.append(f"'car_network[{i}].penalty_min' must be finite and >= 0")
     for sv in sc["services"]:
         for field in ("id", "name", "mode", "stops", "headway_min", "speed_kmh", "fare"):
             if field not in sv:
@@ -694,6 +747,76 @@ def scenario_services(sc: dict, variant: str) -> list[dict]:
                 # else: fewer than two stops remain, so drop the service rather
                 # than keep serving a stop the scheme bypasses.
             out = kept
+    return out
+
+
+def scenario_junctions(sc: dict) -> list[dict]:
+    """Junction variants from ``scenario['junction']`` (object or list).
+
+    Each returned copy carries ``in_base``/``in_scheme`` flags.  A bare object
+    keeps the legacy meaning - the scheme junction only - so existing scenarios
+    are unchanged; list entries default the same way and set ``"in_base": true``
+    for a do-minimum variant.
+    """
+    raw = sc.get("junction")
+    if not raw:
+        return []
+    out = []
+    for block in raw if isinstance(raw, list) else [raw]:
+        if not isinstance(block, dict):
+            continue
+        variant = dict(block)
+        variant.setdefault("in_base", False)
+        variant.setdefault("in_scheme", True)
+        out.append(variant)
+    return out
+
+
+def scenario_station_access(sc: dict, variant: str) -> dict[str, float]:
+    """Station access/egress penalty minutes for the 'base' or 'scheme' variant.
+
+    ``station_access`` is a list of ``{"station": id, "base_min": x,
+    "scheme_min": y}`` rows; a missing or zero value means no penalty.  The
+    penalty represents the extra effort of an inaccessible station (stairs,
+    no lift) and enters door-to-door cost as walking-equivalent minutes.
+    """
+    field = "base_min" if variant == "base" else "scheme_min"
+    out: dict[str, float] = {}
+    for row in sc.get("station_access") or []:
+        if not isinstance(row, dict) or not row.get("station"):
+            continue
+        try:
+            minutes = float(row.get(field, 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if minutes > 0:
+            out[str(row["station"])] = minutes
+    return out
+
+
+def scenario_car_penalties(sc: dict, variant: str) -> dict[tuple[str, str], float]:
+    """Extra car in-vehicle minutes by (origin, destination) zone pair.
+
+    ``car_network`` rows are ``{"origin": id, "destination": id,
+    "penalty_min": x, "in_base": bool, "in_scheme": bool}``; the flags default
+    to both cases.  The model's car network is zone-to-zone, so this penalises
+    the OD pair, not a geometric link - a bridge closure is modelled by
+    penalising the pairs that cross it.
+    """
+    key = "in_base" if variant == "base" else "in_scheme"
+    out: dict[tuple[str, str], float] = {}
+    for row in sc.get("car_network") or []:
+        if not isinstance(row, dict) or not row.get(key, True):
+            continue
+        try:
+            minutes = float(row.get("penalty_min", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        origin, destination = row.get("origin"), row.get("destination")
+        if not origin or not destination or minutes <= 0:
+            continue
+        pair = (str(origin), str(destination))
+        out[pair] = out.get(pair, 0.0) + minutes
     return out
 
 

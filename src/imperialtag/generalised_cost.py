@@ -167,9 +167,12 @@ def _build_mode_adjacency(services: list[dict], stations: dict[str, dict],
                 if s1 == s2:
                     continue
                 # Bus transfers are free under the Hopper fare; rail interchange
-                # pays a 50% marginal fare (a zonal-cap approximation).
+                # pays a 50% marginal fare (a zonal-cap approximation).  An
+                # inaccessible station adds its access penalty to the transfer.
                 fare_inc = 0.0 if mode == "bus" else 0.5 * fares.get(s2, 0.0)
-                transfer_cost = v * (penalties.get(s2, penalty) + w_wait * 0.5 * headway[s2]) + fare_inc
+                access_penalty = float(stations[stop].get("access_penalty_min", 0.0))
+                transfer_cost = v * (penalties.get(s2, penalty) + w_wait * 0.5 * headway[s2]
+                                     + access_penalty) + fare_inc
                 adj[(stop, s1)].append(((stop, s2), transfer_cost, "transfer", 0.5 * headway[s2]))
     # Ensure isolated states exist.
     for stop, svcs in at_stop.items():
@@ -222,7 +225,8 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
         pq: list = []
         counter = 0
         for stop, dist_m in access:
-            walk_min = dist_m / 1000.0 / walk_speed_kmh * 60.0
+            walk_min = (dist_m / 1000.0 / walk_speed_kmh * 60.0
+                        + float(stations[stop].get("access_penalty_min", 0.0)))
             for sid in at_stop[stop]:
                 fare = float(next(s for s in services if s["id"] == sid)["fare"])
                 cost = v * (w_walk * walk_min + w_wait * 0.5 * headway[sid]) + fare
@@ -259,7 +263,8 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
                 continue
             best = None
             for stop, dist_m in egress:
-                walk_min = dist_m / 1000.0 / walk_speed_kmh * 60.0
+                walk_min = (dist_m / 1000.0 / walk_speed_kmh * 60.0
+                            + float(stations[stop].get("access_penalty_min", 0.0)))
                 for sid in at_stop[stop]:
                     state = (stop, sid)
                     if state not in labels:
@@ -288,7 +293,8 @@ def _route_transit(services: list[dict], stations: dict[str, dict], zones: list[
     return results
 
 
-def _route_car(zones: list[dict], values: dict) -> dict:
+def _route_car(zones: list[dict], values: dict,
+               penalties: dict | None = None) -> dict:
     speed = float(values["car_speed_kmh"])
     per_km = float(values["car_cost_per_km"])
     fixed = float(values["car_fixed_cost"])
@@ -301,8 +307,9 @@ def _route_car(zones: list[dict], values: dict) -> dict:
             km = haversine_m(float(o["lon"]), float(o["lat"]),
                              float(d["lon"]), float(d["lat"])) / 1000.0 * route_factor
             surcharge = float(o.get("car_surcharge_gbp", 0.0) or 0.0)
+            extra_min = float((penalties or {}).get((o["id"], d["id"]), 0.0))
             out[(o["id"], d["id"])] = Leg(
-                mode="car", available=True, ivt_min=km / speed * 60.0,
+                mode="car", available=True, ivt_min=km / speed * 60.0 + extra_min,
                 walk_min=0.0, wait_min=0.0, interchanges=0,
                 fare=fixed + per_km * km + surcharge, distance_km=km, services=("car",))
     return out
@@ -428,6 +435,9 @@ class TransportModel:
     # passes one scenario-wide flag so base and scheme always share the choice set.
     cycle_enabled: bool | None = None
     variant: str = "base"
+    car_penalties: dict = field(default_factory=dict)
+    # service id -> in-vehicle-time multiplier from crowding feedback
+    crowding_multipliers: dict = field(default_factory=dict)
 
     def build(self) -> "TransportModel":
         enabled = self.cycle_enabled
@@ -443,7 +453,8 @@ class TransportModel:
             per_purpose: dict[str, dict[tuple[str, str], Leg]] = {}
             for mode in MODES:
                 if mode == "car":
-                    per_purpose[mode] = _route_car(self.zones, self.values)
+                    per_purpose[mode] = _route_car(self.zones, self.values,
+                                                   self.car_penalties)
                 elif mode == "cycle":
                     per_purpose[mode] = cycle_legs
                 else:
@@ -453,12 +464,29 @@ class TransportModel:
         return self
 
     # -- costs -----------------------------------------------------------
+    def _crowding_factor(self, services) -> float:
+        """Mean in-vehicle-time multiplier over a leg's boarded services."""
+        if not self.crowding_multipliers or not services:
+            return 1.0
+        factors = [float(self.crowding_multipliers.get(sid, 1.0)) for sid in services]
+        return sum(factors) / len(factors)
+
     def cost_matrix(self, purpose: str) -> dict[str, dict[tuple[str, str], float]]:
         v = vot_gbp_per_hour(self.values, purpose)
         legs = self.legs.get(purpose, {})
-        return {mode: {key: generalised_cost(leg, v, self.values)
-                       for key, leg in legs.get(mode, {}).items()}
-                for mode in MODES}
+        out = {}
+        for mode in MODES:
+            rows = {}
+            for key, leg in legs.get(mode, {}).items():
+                factor = self._crowding_factor(leg.services)
+                if factor == 1.0:
+                    rows[key] = generalised_cost(leg, v, self.values)
+                else:
+                    adjusted = leg.as_dict()
+                    adjusted["ivt_min"] = float(adjusted["ivt_min"]) * factor
+                    rows[key] = generalised_cost(adjusted, v, self.values)
+            out[mode] = rows
+        return out
 
     def available_modes(self, purpose: str = "commute") -> list[str]:
         return [m for m in MODES if self.legs.get(purpose, {}).get(m)]

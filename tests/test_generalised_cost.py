@@ -60,6 +60,87 @@ def test_transfer_uses_the_service_interchange_penalty():
     assert transfer == pytest.approx(7.0 / 60.0 * (4.0 + 2.0 * 5.0))
 
 
+def test_car_link_penalty_adds_ivt_to_the_named_od_pair():
+    from imperialtag.generalised_cost import _route_car
+
+    zones = [{"id": "a", "lon": 0.0, "lat": 0.0},
+             {"id": "b", "lon": 0.01, "lat": 0.0}]
+    values = {"car_speed_kmh": 30.0, "car_cost_per_km": 0.35, "car_fixed_cost": 4.0}
+    plain = _route_car(zones, values)[("a", "b")]
+    tolled = _route_car(zones, values, {("a", "b"): 5.0})[("a", "b")]
+    assert tolled.ivt_min == pytest.approx(plain.ivt_min + 5.0)
+    assert tolled.fare == pytest.approx(plain.fare)
+
+
+def test_car_network_block_is_validated(toy_scenario):
+    import copy
+
+    from imperialtag.config import scenario_car_penalties, validate_scenario
+
+    scenario = copy.deepcopy(toy_scenario)
+    a, b = scenario["zones"][0]["id"], scenario["zones"][1]["id"]
+    scenario["car_network"] = [{"origin": a, "destination": b, "penalty_min": 5,
+                                "in_base": False, "in_scheme": True}]
+    assert validate_scenario(scenario) == []
+    assert scenario_car_penalties(scenario, "scheme") == {(a, b): 5.0}
+    assert scenario_car_penalties(scenario, "base") == {}
+
+    scenario["car_network"] = [{"origin": "nope", "destination": b, "penalty_min": -1,
+                                "in_base": "no"}]
+    errors = validate_scenario(scenario)
+    assert sum("car_network" in error for error in errors) >= 3
+    assert any("origin" in error for error in errors)
+    assert any("penalty_min" in error for error in errors)
+    assert any("in_base" in error for error in errors)
+
+
+def test_station_access_block_is_validated(toy_scenario):
+    import copy
+
+    from imperialtag.config import validate_scenario
+
+    assert validate_scenario(copy.deepcopy(toy_scenario)) == []
+    scenario = copy.deepcopy(toy_scenario)
+    scenario["station_access"] = [{"station": "missing-station", "base_min": -1}]
+    errors = validate_scenario(scenario)
+    assert any("station_access" in error for error in errors)
+
+
+def test_station_access_penalty_is_variant_specific(toy_scenario):
+    import copy
+
+    from imperialtag.reporting import assemble_result
+
+    baseline = assemble_result(run_model(copy.deepcopy(toy_scenario), use_osm=False))
+    scenario = copy.deepcopy(toy_scenario)
+    scenario["station_access"] = [
+        {"station": scenario["stations"][0]["id"], "base_min": 10.0, "scheme_min": 0.0}]
+    result = assemble_result(run_model(scenario, use_osm=False))
+
+    # The penalty lands in the base only, so the same scheme looks more valuable.
+    assert result["tables"]["mode_share"]["base"] != baseline["tables"]["mode_share"]["base"]
+    assert result["tables"]["mode_share"]["scheme"]["rail"] \
+        > baseline["tables"]["mode_share"]["scheme"]["rail"]
+    assert result["kpis"]["npv_m"] > baseline["kpis"]["npv_m"]
+
+
+def test_transfer_uses_the_station_access_penalty():
+    from imperialtag.generalised_cost import _build_mode_adjacency
+
+    stations = {"s1": {"id": "s1", "lon": 0.0, "lat": 0.0, "access_penalty_min": 3.0},
+                "s2": {"id": "s2", "lon": 0.01, "lat": 0.0}}
+    services = [
+        {"id": "a", "mode": "bus", "stops": ["s1"], "headway_min": 10,
+         "speed_kmh": 20, "fare": 2.0},
+        {"id": "b", "mode": "bus", "stops": ["s1", "s2"], "headway_min": 10,
+         "speed_kmh": 20, "fare": 0.0},
+    ]
+    adj, _, _ = _build_mode_adjacency(services, stations, "bus", VALUES, 7.0)
+    transfer = next(cost for target, cost, kind, _ in adj[("s1", "a")]
+                    if kind == "transfer" and target == ("s1", "b"))
+    assert transfer == pytest.approx(7.0 / 60.0 * (8.0 + 2.0 * 5.0 + 3.0))
+
+
 def test_logit_shares_sum_to_one():
     shares = logit_shares({"rail": 4.0, "bus": 3.0, "car": 8.0}, 0.08, {"bus": 0.2})
     assert sum(shares.values()) == pytest.approx(1.0)

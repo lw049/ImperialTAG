@@ -37,3 +37,19 @@ def test_every_example_referenced_from_readme():
     readme = (TEACHING / "README.md").read_text(encoding="utf-8")
     for example in EXAMPLES:
         assert example.name in readme, f"{example.name} is not referenced from teaching/README.md"
+
+
+def test_every_result_block_is_taught_or_declared_plumbing():
+    """Learning is a merge condition: a new result block needs a lesson."""
+    from imperialtag.config import load_scenario
+    from imperialtag.model import run_model
+    from imperialtag.reporting import assemble_result
+    from imperialtag.teaching import KNOWN_TEACHING_GAPS, coverage
+
+    result = assemble_result(run_model(load_scenario(ROOT / "scenarios" / "wlo.json"),
+                                       use_osm=False))
+    uncovered = set(coverage(result)["uncovered"])
+    assert uncovered == KNOWN_TEACHING_GAPS, (
+        f"untaught result blocks changed: {sorted(uncovered)} - add evidence to a "
+        "topic, declare the key plumbing, or prune KNOWN_TEACHING_GAPS when a gap "
+        "is closed")

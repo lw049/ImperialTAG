@@ -25,8 +25,8 @@ from uuid import uuid4
 from . import __version__
 from . import bid_rent, data_pipeline, flyvbjerg_audit, sifting, teaching, tour_abm
 from .config import (PROJECT_ROOT, SLUG_RE, ScenarioError, apply_overrides, load_scenario,
-                     normalise_scenario, outputs_dir, save_scenario, scenarios_dir,
-                     validate_scenario)
+                     normalise_scenario, outputs_dir, save_scenario, scenario_junctions,
+                     scenarios_dir, validate_scenario)
 from .data_pipeline import _feature_centroid, fallback_tile_png, load_dataset, tile_path
 from .http_common import (LOOPBACK_HOSTS, JsonHandlerMixin, api_version_path,
                           discard_body, is_local_host, writes_allowed)
@@ -694,8 +694,10 @@ def junction_export(slug: str, fmt: str) -> dict[str, str]:
         raise ApiError(400, "Query parameter 'format' must be 'sumo' or 'vissim'")
     _scenario_file(slug)  # reject path separators before touching the filesystem
     scenario = load_scenario(slug)
-    block = scenario.get("junction")
-    if not isinstance(block, dict) or not block:
+    variants = scenario_junctions(scenario)
+    # Export the do-something junction; a base-only scenario exports its first.
+    block = next((v for v in variants if v.get("in_scheme")), variants[0] if variants else None)
+    if not block:
         raise ApiError(404, f"Scenario '{slug}' has no junction block to export")
     from .junction import junction_from_dict
 

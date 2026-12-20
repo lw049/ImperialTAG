@@ -114,3 +114,38 @@ def test_junction_restraint_reaches_the_assignment(toy_scenario):
     assert block["enabled"]
     assert block["cost_factors"]
     assert block["links_restrained"] >= 1
+    assert "base" not in block  # a bare junction keeps the legacy scheme-only meaning
+
+
+def test_junction_variants_compare_base_and_scheme(toy_scenario):
+    import copy
+
+    from imperialtag.model import run_model
+
+    scenario = copy.deepcopy(toy_scenario)
+    zone_ids = [zone["id"] for zone in scenario["zones"]]
+
+    def variant(junction_id, flow, in_base):
+        return {
+            "id": junction_id, "in_base": in_base, "in_scheme": not in_base,
+            "approaches": [{"id": z, "flow_vph": flow, "saturation_vph": 1800}
+                           for z in zone_ids],
+            "stages": [{"id": f"stage-{z}", "movements": [z], "min_green_s": 8}
+                       for z in zone_ids],
+        }
+
+    scenario["junction"] = [variant("do-min", 1600, True),
+                            variant("do-something", 400, False)]
+    result = run_model(scenario, use_osm=False)
+
+    assert result["junction"]["id"] == "do-something"
+    assert [row["id"] for row in result["junctions"]] == ["do-min", "do-something"]
+    comparison = result["junction_comparison"]
+    assert comparison["base"]["junctions"] == 1
+    assert comparison["scheme"]["junctions"] == 1
+    assert comparison["delta"]["total_delay_veh_h"] > 0  # base is slower
+
+    restraint = result["assignment"]["junction_restraint"]
+    assert restraint["enabled"]
+    assert restraint["base"]["variants"] == ["do-min"]
+    assert [row["in_scheme"] for row in restraint["variants"]] == [False, True]

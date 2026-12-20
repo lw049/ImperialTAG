@@ -2788,6 +2788,31 @@
     </section>`;
   }
 
+  function teachBuckets(buckets, topics) {
+    if (!Array.isArray(buckets) || !buckets.length) return '';
+    const topicTitle = (id) => (topics.find((topic) => topic.id === id) || {}).title || id;
+    const rows = buckets.map((bucket) => `<tr>
+      <th scope="row">${esc(bucket.title)}<br><span class="muted">${esc(bucket.question)}</span></th>
+      <td>${esc((bucket.levers || []).join(' · '))}</td>
+      <td>${esc(bucket.appraisal)}</td>
+      <td>${esc(bucket.trap)}</td>
+      <td>${(bucket.topics || []).map((id) => esc(topicTitle(id))).join(', ')}${(bucket.examples || []).length ? `<br>${bucket.examples.map((slug) => `<code>${esc(slug)}</code>`).join(' ')}` : ''}</td>
+    </tr>`).join('');
+    return `<section class="card" aria-labelledby="teach-buckets-title">
+      ${cardHead('Teaching', 'Scheme buckets', 'teach-buckets-title', 'Every project is a bundle of levers, and each kind of bundle has its own appraisal method.')}
+      <details class="teach-glossary">
+        <summary>Show the ${buckets.length} buckets</summary>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Scheme buckets">
+          <table class="data-table">
+            <caption>Project archetypes mapped to the levers they change, how they are appraised and what to watch out for.</caption>
+            <thead><tr><th scope="col">Bucket</th><th scope="col">Levers</th><th scope="col">Appraisal</th><th scope="col">Watch out</th><th scope="col">Lesson · examples</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </details>
+    </section>`;
+  }
+
   function teachGlossary(glossary) {
     if (!Array.isArray(glossary) || !glossary.length) return '';
     const rows = glossary.map((item) => `<tr><th scope="row">${esc(item.term)}</th><td>${esc(item.definition)}</td></tr>`).join('');
@@ -2892,6 +2917,7 @@
         <div class="teach-topics" role="group" aria-label="Teaching topics">${topicButtons || '<span class="muted">Loading topics…</span>'}</div>
       </section>
       ${body}
+      ${teachBuckets(teaching.catalogue?.buckets || [], topics)}
       ${teachGlossary(teaching.catalogue?.glossary || [])}
     </div>`;
   }
