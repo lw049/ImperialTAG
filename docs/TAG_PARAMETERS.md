@@ -1,4 +1,4 @@
-# TAG Parameters for ImperialTAG v2.1
+# TAG Parameters for ImperialTAG
 
 Verified parameter table for UK transport appraisal, prepared 15 December 2026 and
 imported into `src/imperialtag/params.py` (roadmap TAG-02): the registry is now

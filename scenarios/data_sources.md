@@ -385,7 +385,7 @@ The do-minimum bus base is corrected to **10.6 km/h**. Option 2 retains its bus 
 - `scenarios/completed_data_mitigated.json` differs from the committed Option 2 file only at the same 42 numeric paths, two collision strings and two added collision keys, and retains the six Option 2-only numeric fields and the six Option 2-specific values documented in the section above.
 - Every original numeric leaf path in each file appears in this register (see `progress.md` for the automated checks).
 - Both JSON files validate; each loads through `imperialtag.config.load_scenario` and completes a model run. Core BCR: **8.02** for Option 1, **8.01** for Option 2 (retaining the 11.2/11.5/13.0 km/h scheme speeds).
-- Tests in `tests/test_monument_scenario.py` assert the corrected values on both working-tree scenarios (collisions 31/20/10/10, window Dec 2025, uniform 10.6 km/h base bus speed, retained Option 2 SCOOT/iBus 11.2 km/h uplift). Full suite: **198 passed**. Because the corrected files keep the original slugs, `resolve_scenario_path` prefers the underscored filename before slug matching, so `"monument-junction"` resolves to `monument_junction.json` and `"monument-junction-mitigated"` to `monument_junction_mitigated.json`.
+- Tests in `tests/test_monument_scenario.py` assert the corrected values on both working-tree scenarios (collisions 31/20/10/10, window Dec 2025, uniform 10.6 km/h base bus speed, retained Option 2 SCOOT/iBus 11.2 km/h uplift). Because the corrected files keep the original slugs, `resolve_scenario_path` prefers the underscored filename before slug matching, so `"monument-junction"` resolves to `monument_junction.json` and `"monument-junction-mitigated"` to `monument_junction_mitigated.json`.
 
 ---
 

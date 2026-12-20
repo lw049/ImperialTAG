@@ -4,7 +4,7 @@
 
 - [README](../README.md) - install, quick start, scenario schema, web API, method notes.
 - [API](API.md) - the stable Python API, deprecation policy, web API and plugins.
-- [Roadmap](../ROADMAP.md) - releases from v2.0.1 to v3.0.
+- [Roadmap](../ROADMAP.md) - the release plan through v3.0.
 - [Changelog](../CHANGELOG.md) - what shipped in each release.
 
 ## Method and evidence
@@ -26,4 +26,5 @@
 ## Teaching (CIVE70120)
 
 - [Module contract](CIVE70120_CONTRACT.md) - the shared API contract for curriculum work.
+- [Teaching pack](../teaching/README.md) - runnable examples, exercise sheets and marking guidance.
 - [Panel defence](PANEL_DEFENSE.md) and [12-minute script](PRESENTATION_SCRIPT_12MIN.md).

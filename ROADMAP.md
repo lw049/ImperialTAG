@@ -1,25 +1,25 @@
 # ImperialTAG Roadmap
 
 **Horizon:** December 2026 - June 2028, reviewed quarterly.
-**Status:** living document. Last updated 17 December 2026 against `v2.6.0` plus
+**Status:** living document. Last updated 19 December 2026 against `v2.6.0` plus
 the unreleased work recorded in section 10.
 **Assumption:** a small core team plus student contributors. If capacity is one developer,
 do the slices in the order shown and stop after each release.
 
 ---
 
-## 1. Where ImperialTAG stands (verified 16 December 2026)
+## 1. Where ImperialTAG stands (verified 19 December 2026)
 
 | Evidence | Verified state |
 | :--- | :--- |
 | Version | `2.6.0` (`src/imperialtag/__init__.py`, tagged `v2.6.0`) |
-| Code | 50 Python modules (~19k lines) plus an offline HTML/CSS/JS workspace |
-| Tests | 841 collected - all passing (`python -m pytest -q`) |
+| Code | 52 Python modules (~21k lines) plus an offline HTML/CSS/JS workspace |
+| Tests | 949 collected - all passing (`python -m pytest -q`) |
 | Scenarios | 16 JSON schemes: `wlo`, `sl11`, Monument Junction raw/mitigated and 12 UK policy packs |
 | CI | `.github/workflows/tests.yml`: pytest + ruff + coverage, Python 3.11-3.14 (Ubuntu) and 3.12 (Windows) |
 | Data cache | 15 entries; 3 are deterministic fallbacks (`osm_walk`, `osm_drive`, `osm_rail`, pinned to a west-London extent); the tile manifest covers all 2,110 committed PNGs (724 OSM, 61 fallback, 1,325 unrecorded) |
 | Interfaces | CLI, web workspace `:8600`, research UI `:8601`, stdlib HTTP server, localhost-only |
-| Working tree | Unreleased work after `v2.6.0` on `feat/bicycle-mode` (section 10) |
+| Working tree | Clean; unreleased work after `v2.6.0` is recorded in section 10 |
 | Docs | README, DESIGN_SPEC, AGENTS, ROADMAP, CHANGELOG, CONTRIBUTING, LICENSE, CODE_OF_CONDUCT, SECURITY, CITATION; 10 files in `docs/` plus the ADR log |
 
 **Strong:** unusually broad method coverage for one codebase - CBA/Five Cases, SDI A4.2,
@@ -158,7 +158,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 - **MDL-07 Calibration workflow** (P1, M). Wire `estimate_od_matrix` and GEH validation
   into the CLI; add pivot-from-observed-matrix, scale factors and a validation report.
 - **MDL-08 Performance** (P2, M). Vectorise the nested-logit OD loops in `model.py`,
-  cache transport models, and add a benchmark harness (target: all 10 scenarios <= 60 s).
+  cache transport models, and add a benchmark harness (target: all 16 scenarios <= 60 s).
 
 ### Data & evidence (`DAT`)
 
@@ -274,7 +274,7 @@ Sizes: **S** <= 3 days · **M** 1-2 weeks · **L** 3-6 weeks · **XL** quarter+.
 | Currency | 100% of in-scope TAG parameters have source, version and effective date; coverage matrix current each release |
 | Quality | >= 500 tests; coverage >= 85%; zero open P0 bugs older than 30 days |
 | Reproducibility | All benchmarks deterministic; golden BCRs stable to 1e-6 across runs |
-| Performance | Full suite <= 90 s; all 10 scenarios <= 60 s total; web API p95 <= 2 s |
+| Performance | Full suite <= 90 s; all 16 scenarios <= 60 s total; web API p95 <= 2 s |
 | Usability | First run <= 10 min; WCAG 2.2 AA; Lighthouse accessibility >= 95 |
 | Adoption | PyPI + conda-forge packages, 3+ institutions using it in teaching |
 | Cadence | One tagged release per quarter |

@@ -1,10 +1,9 @@
 # CIVE70120 curriculum upgrade — shared API contract
 
-This contract was written for the parallel CIVE70120 curriculum work (branch
-`feat/cive70120-curriculum`); the current checkout is `feat/bicycle-mode` at
-`v2.0.1`.  The API rules below still apply.  During that parallel work each
-subagent owned EXCLUSIVE files: never edit a file owned by another subagent, and
-never run git commands that change state (no commit, checkout, stash, reset).
+This contract records the API agreed for the parallel CIVE70120 curriculum
+work (branch `feat/cive70120-curriculum`). Its rules still apply: new behaviour
+is opt-in or additive, and the documented signatures and result shapes stay
+stable.
 
 ## Conventions
 

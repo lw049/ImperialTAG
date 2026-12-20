@@ -25,7 +25,7 @@ builders in `scripts/`; `[online]` only for live data downloads.
 ## Tests
 
 ```powershell
-python -m pytest -q                 # full suite (~1 min)
+python -m pytest -q                 # full suite (~3 min)
 python -m pytest tests/test_cba.py -q  # one file
 ```
 

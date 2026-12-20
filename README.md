@@ -5,21 +5,6 @@ engine with a UK-wide evidence base and an interactive Imperial-branded web work
 
 Built at Imperial College London.
 
-## What's new in 2.1
-
-- **Teaching layer:** a Teaching tab with eight topics at three levels and a
-  "Show the Maths" drawer backed by the O-D inspector.
-- **TAG A4.2 SDI workflow:** screening, scoping, significance, distributional
-  analysis and mitigation, plus user-group casualty risk.
-- **Signalised junctions, safety and validation:** Webster timing, queues, bus,
-  pedestrian and conflict metrics; Empirical Bayes before-after and casualty
-  risk; GEH and TfL bus-delay benchmarks.
-- **Stochastic assignment:** Dial and probit alongside UE/SO/SUE, with path
-  shares and convergence traces.
-- **Demand-coupled assignment** and scenario-configurable nested-logit nest trees.
-
----
-
 ## What it does
 
 | Capability | Implementation |
@@ -47,7 +32,7 @@ Built at Imperial College London.
 ├── CONTRIBUTING.md             # setup, tests and pull-request rules
 ├── GOVERNANCE.md               # roles, decision process and releases
 ├── pyproject.toml
-├── docs/                       # CIVE70120 module contract, panel defence, 12-min script
+├── docs/                       # documentation index, TAG/API/curriculum references, panel defence, 12-min script
 ├── scripts/                    # python-pptx deck builders (build_deck.py, build_monument_cw2.py)
 ├── scenarios/
 │   ├── wlo.json                # West London Orbital benchmark
@@ -57,7 +42,7 @@ Built at Imperial College London.
 │   ├── data_sources.md         # Monument Junction data audit and source register
 │   └── uk_packs/               # Twelve calibrated UK regional/policy benchmarks
 ├── src/imperialtag/
-│   ├── cli.py                  # init / run / calibrate / data / serve / verify / research
+│   ├── cli.py                  # init / run / calibrate / data / serve / verify / uncertainty / portfolio / export / research
 │   ├── api.py                  # stable public import surface
 │   ├── openapi.py              # OpenAPI 3.1 document for the web API
 │   ├── plugins.py              # extension-point registry and entry-point discovery
@@ -76,6 +61,7 @@ Built at Imperial College London.
 │   ├── carbon.py               # CO2e accounting and the TAG A3.4.1 Carbon Summary Table
 │   ├── uncertainty.py          # TAG M4 proportionality and bespoke uncertainty scenarios
 │   ├── sdi.py                  # TAG A4.2 screening, impact matrix, distributional analysis, mitigation
+│   ├── distributional.py       # A4.2 casualty-risk post-processing and the shared weighted Gini
 │   ├── place_based.py          # TAG A4.3 place profiles, benefit distribution, regeneration scores
 │   ├── evaluation.py           # TAG E1 monitoring and evaluation plan
 │   ├── portfolio.py            # option comparison, efficient frontier, staged decisions
@@ -96,6 +82,7 @@ Built at Imperial College London.
 │   ├── data_fusion.py          # small-thick + large-thin data fusion
 │   ├── consensus.py            # multi-stakeholder consensus (ROC weights)
 │   ├── inspector.py            # glass-box O-D derivation inspector
+│   ├── teaching.py             # progressive WebTAG teaching layer and lesson API
 │   ├── observations.py         # observation record validation (counts, GPS, AVL, SP, ...)
 │   ├── validation.py           # GEH, count validation, bus-delay benchmarks
 │   ├── calibration.py          # count-file calibration against assigned link flows
@@ -265,6 +252,23 @@ A scenario is validated by `imperialtag.config.validate_scenario`:
 
 - `in_base` / `in_scheme` select the do-minimum and do-something networks.
 - `policy_target: true` marks services scaled by the web/CLI levers.
+- `junction` takes one junction object or a list of variants. Each variant may set
+  `in_base` / `in_scheme` (default `false` / `true`, the legacy scheme-only meaning), so
+  a do-minimum and an improved signal plan can be appraised together:
+  `[{"id": "monument-base", "in_base": true, "in_scheme": false, ...},
+    {"id": "monument-scheme", "in_base": false, "in_scheme": true, ...}]`.
+  Variants produce `junction` (the scheme analysis), `junctions` (all) and, when both
+  cases exist, `junction_comparison` (base minus scheme; positive is an improvement).
+  Base factors also restrain the base network in the displaced-traffic reassignment.
+- `station_access` adds walking-equivalent minutes at named stations, separately for
+  the two cases: `[{"station": "st-x", "base_min": 4, "scheme_min": 1}]`. It represents
+  inaccessible stations (stairs, no lift) and enters cost as access/egress walk time
+  and interchange burden.
+- `car_network` adds car minutes to named zone pairs, per case:
+  `[{"origin": "z1", "destination": "z2", "penalty_min": 6, "in_base": false,
+  "in_scheme": true}]`. The car network is zone-to-zone, so this penalises the OD
+  pair, not a geometric link - model a bridge closure by penalising the pairs that
+  cross it.
 - `python -m imperialtag init` writes a complete minimal example.
 
 ### Observed data
@@ -305,6 +309,13 @@ Precedence is **scenario-supplied > cached dataset > deterministic fallback**:
   with values of time Business £35/h, Commute £7/h and Leisure £7/h.
 - **Mode shift:** `P1_ijk ∝ P0_ijk * exp(-lambda * delta_c_ijk)` (WebTAG Unit M2.1), normalised so
   shares sum to one.
+- **Crowding:** the `crowding` result block derives daily in-vehicle passenger-hours per
+  service, average and peak load factors and standing time from the modelled demand.
+  The peak is the daily average times `crowding_peak_factor` (default 1.6);
+  `crowding_alpha` (default 0.3) sets the in-vehicle-time inflation above capacity and
+  `service_hours_per_day` (default 16) the capacity window. `crowding_iterations`
+  (default 0, opt-in) feeds the multipliers back into costs until they settle, with
+  `crowding_tolerance` (default 0.01) as the stopping rule.
 - **Distribution:** `T_ijk = A'_i O_i B'_j D_j exp(-lambda c_ijk)` with the composite
   `C_ij = -(1/beta) ln(sum_k exp(-lambda c_ijk))`, solved by doubly constrained IPF.
 - **Discounting:** the HM Treasury 2026 schedule by default - 3.00% for years 1-30, 2.50%
@@ -352,7 +363,7 @@ The observed-data live sources are fetched only by `python -m imperialtag data -
 python -m pytest -q
 ```
 
-The suite (841 tests) covers the Furness marginal error, logit and M2.1 shares, the Rule
+The suite covers the Furness marginal error, logit and M2.1 shares, the Rule
 of a Half identity, Green Book discount factors, ASC calibration, walksheds and equity flags,
 cache determinism and tamper detection, GraphML round-trips, end-to-end runs of the benchmarks,
 the CLI scaffold, the full web API including ZIP export, UK place search, tile pixel variance, map
@@ -369,10 +380,8 @@ semantic, high-contrast corridor classes.
 
 ## Roadmap
 
-`ROADMAP.md` sets the release plan through mid-2028: v2.0.1 stabilisation, v2.1 TAG 2026
-alignment, v2.2 evidence and calibration, v2.3 model depth, v2.4 distributional and
-place-based appraisal, and v3.0 platform. `CHANGELOG.md` records what shipped in each
-release.
+`ROADMAP.md` is the release plan through mid-2028 (v2.0.1 to v3.0); `CHANGELOG.md`
+records what shipped in each release.
 
 ## Limitations
 

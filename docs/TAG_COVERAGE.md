@@ -1,7 +1,7 @@
 # TAG Coverage Matrix
 
-- **Date:** 15 December 2026
-- **Version:** v2.6 (roadmap item TAG-07).
+- **Date:** 19 December 2026
+- **Version:** v2.6.0 plus the unreleased work in `ROADMAP.md` section 10 (roadmap item TAG-07).
 - **TAG reference:** DfT Transport Analysis Guidance index, last updated 28 May 2026
   (<https://www.gov.uk/guidance/transport-analysis-guidance-webtag>). Unit numbers and
   family names follow that index; only units with a code or test justification are listed.
@@ -114,64 +114,16 @@ further A3 unit numbers to mark.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | E1 | Evaluation | Partial | `src/imperialtag/evaluation.py` | `tests/test_evaluation.py` | Logic model, 12 monitoring indicators derived from the appraisal, evaluation questions, a design recommendation and a five-year reporting plan, rendered into the report. No post-opening data collection yet. |
 
-## Known gaps, prioritised
+## Known gaps
 
-Aligned with `ROADMAP.md` workstreams. Priority codes are the roadmap's: **P0** wrong
-numbers / cannot release, **P1** decision-changing or credibility, **P2** product polish,
-**P3** research bet.
+`ROADMAP.md` section 10 is the authoritative status ledger. Open items that touch a unit in this matrix:
 
-### P0 - v2.1 release blockers
+- **A4.2** - group-level inputs are not derived from Census/IMD (APP-03).
+- **M2.2** - `estimate_od_matrix` has no direct behavioural test.
+- **A5.1 / M5.4** - walking appraisal is opt-in, and the ABM demand engine does not replace gravity demand (MDL-05).
+- **M3.1** - bus priority is analysed at junctions but not yet wired into the appraisal path (MDL-04).
+- **M4** - bespoke uncertainty scenarios exist; the full DfT Uncertainty Toolkit does not (TAG-05).
+- **E1** - the evaluation plan is ex-ante; no post-opening data collection.
+- **Cross-cutting** - the OSM walk/drive/rail graphs remain labelled deterministic fallbacks until a public Overpass mirror works (DAT-01).
 
-1. **TAG-01 Discounting 2026 (A1.1)** - HMT's 28 October 2026 schedule (3.00% years 1-30,
-   2.50% years 31-75, 2.25% after) behind a `discount.vintage` switch, with golden tests
-   that a legacy run reproduces v2.0 BCRs.
-2. **TAG-02 Data Book v2.03 as data (A1.3, A5.4, M2.1)** - done: every scenario
-   default is registered in `params.py` with source, version and effective date
-   (verified Data Book values where they exist, labelled assumptions elsewhere),
-   `to_price_base` converts 2023 prices with the GDP deflator series, and the
-   1.5%/yr real VoT uprating is available (`appraisal.vot_uprating`).
-3. **TAG-03 VfM framework (A1.1)** - the 2024 Initial/Adjusted/Indicative framework and the
-   December 2026 single-BCR presentation, behind a flag, keeping the legacy bands for
-   coursework comparability. `src/imperialtag/vfm.py` holds the 2024 bands; the appraisal
-   uses them by default and the legacy rating stays selectable.
-4. **TAG-07 Coverage matrix (this document)** - keep it current each release.
-
-### P1 - decision-changing or credibility
-
-5. **TAG-04 Carbon valuation (A3)** - replace the flat GBP/vehicle-km greenhouse-gas figure
-   with CO2e tonnes and traded/non-traded low/central/high values; add a Carbon Summary
-   Table and keep air quality and noise separate.
-6. **TAG-05 Uncertainty scenarios 2025/26 (M4)** - scenario-set builder, proportionality
-   table and local-uncertainty guidance in the uncertainty log.
-7. **TAG-06 Cost and optimism bias (A1.2)** - quantified risk register and A1.1/A1.2 cost
-   checks, reusing the Flyvbjerg reference-class module.
-8. **APP-03 A4.2 validation (A4.2)** - check the seven-step workflow against current TAG
-   A4.2 and add group-level inputs from Census/IMD.
-9. **APP-04 A4.3 place-based analysis (A4.3)** - local economy, regeneration, land value
-   and distributional effects across places.
-10. **APP-05 E1 monitoring and evaluation plan (E1)** - ex-ante indicators, data
-    collection plan and evaluation design.
-11. **MDL-01 Assignment upgrade (M3.1)** - column generation or path-set expansion,
-    multi-class loading, convergence diagnostics and junction-fed capacity restraint.
-12. **MDL-02 LUTM feedback (M5.3)** - feed assignment speeds and costs back into land
-    use, with convergence criteria and elasticity estimation.
-13. **MDL-04 Junction coupling (M3.1)** - signal optimisation, roundabout/priority types,
-    bus priority and junction delay in the appraisal path.
-14. **MDL-07 Calibration workflow (M2.2)** - wire `estimate_od_matrix` and GEH validation
-    into the CLI, with pivot-from-observed-matrix, scale factors and a validation report.
-15. **DAT-01 / DAT-02 Real datasets and provenance (cross-cutting)** - replace the
-    deterministic fallbacks and record source, date, licence and attribution per dataset.
-
-### P2/P3 - product depth and research
-
-16. **MDL-03 Demand extensions (M2.1, A5.1)** - time-of-day/peak spreading, tour-based
-    demand, mixed logit, nested-active as a documented option and walking appraisal.
-17. **MDL-05 ABM integration (M5.4)** - synthetic population, tours and intra-household
-    allocation as an opt-in demand engine with validation.
-18. **Not planned** - M5.1 parking, M5.2 smarter choices, A5.2 aviation and A5.5 highway
-    appraisal stay out unless a decision needs them. `ROADMAP.md` explicitly does not
-    promise every TAG unit.
-
-Parameter currency (TAG-01 to TAG-06) is the first theme because it moves every BCR;
-new model depth comes after it. The matrix should be reviewed with each TAG release
-(two to three per year) and each quarterly ImperialTAG release.
+This matrix is reviewed with each TAG release (two to three per year) and each quarterly ImperialTAG release.

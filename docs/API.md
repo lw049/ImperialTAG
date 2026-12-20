@@ -22,7 +22,7 @@ It re-exports scenario handling (`load_scenario`, `save_scenario`,
 `normalise_scenario`, `validate_scenario`, `apply_overrides`), the appraisal
 pipeline (`run_model`, `assemble_result`, `write_outputs`), exports
 (`csv_bundle`, `json_export`, `html_export`, `zip_bundle`, `pptx_export`,
-`export_formats`), and the analysis
+`docx_export`, `pdf_export`, `export_formats`), and the analysis
 blocks (`carbon_summary`, `vfm_rating`, `vfm_summary`, `provenance`,
 `proportionality_assessment`, `bespoke_scenarios`, `scenario_set`,
 `option_record`, `compare_options`, `efficient_frontier`).
